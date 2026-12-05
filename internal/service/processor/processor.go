@@ -323,6 +323,9 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	if len(opts.PDFRedactionBoxes) > 0 {
 		options["redaction_boxes"] = opts.PDFRedactionBoxes
 	}
+	if len(opts.PDFKeepBoxes) > 0 {
+		options["keep_boxes"] = opts.PDFKeepBoxes
+	}
 
 	if len(opts.PDFRedactTerms) > 0 {
 		options["redact_terms"] = opts.PDFRedactTerms

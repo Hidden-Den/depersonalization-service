@@ -54,6 +54,7 @@ class AppState {
   appInfo = $state<AppInfo | null>(null);
   pdfRedactionBoxes = $state<import('../types/domain').PDFRedactionBox[]>([]);
   pdfRedactTerms = $state<string[]>([]);
+  pdfKeepBoxes = $state<import('../types/domain').PDFRedactionBox[]>([]);
 
   private _toastTimer: ReturnType<typeof setTimeout> | null = null;
   private _toastCounter = 0;

@@ -103,37 +103,15 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 	// Collect page-to-content stream mapping for coordinate redaction
 	pageTree := getPDFPageTree(pdfBytes, objMap, objects)
-	boxesByStream := make(map[int][]domain.PDFRedactionBox)
-	drawBoxesByStream := make(map[int][]domain.PDFRedactionBox)
-	if len(redactionBoxes) > 0 {
-		boxesByPage := make(map[int][]domain.PDFRedactionBox)
-		for _, b := range redactionBoxes {
-			p := b.Page
-			if p <= 0 {
-				p = 1
-			}
-			boxesByPage[p] = append(boxesByPage[p], b)
+	// Boxes from the preview mean the user chose what to redact: Go's own
+	// detection stays off, and only the boxes and the terms are removed.
+	keepBoxes := extractKeepBoxes(options)
+	if len(redactionBoxes) > 0 || len(keepBoxes) > 0 {
+		if err := redactPDFInteractive(ctx, objects, objMap, pageTree, fontCMaps, redactionBoxes, keepBoxes, customTerms); err != nil {
+			return err
 		}
-		for _, p := range pageTree {
-			if pBoxes, ok := boxesByPage[p.Num]; ok && len(pBoxes) > 0 && len(p.ContentRefs) > 0 {
-				for _, cID := range p.ContentRefs {
-					boxesByStream[cID] = append(boxesByStream[cID], pBoxes...)
-				}
-				targetID := p.ContentRefs[len(p.ContentRefs)-1]
-				drawBoxesByStream[targetID] = append(drawBoxesByStream[targetID], pBoxes...)
-			}
-		}
-		if len(boxesByStream) == 0 {
-			for i := range objects {
-				if isContentStream(objects[i].DictHeader) && objects[i].HasStream && len(objects[i].StreamData) > 0 {
-					boxesByStream[objects[i].ID] = redactionBoxes
-					drawBoxesByStream[objects[i].ID] = redactionBoxes
-					break
-				}
-			}
-		}
+		return writePDF(w, objects, rootRef)
 	}
-
 	// Process each stream object
 	for i := range objects {
 		select {
@@ -176,22 +154,7 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		var redactedStream []byte
 		var modified bool
 
-		streamBoxes := boxesByStream[obj.ID]
-		isInteractive := len(redactionBoxes) > 0
-
-		redactedStream, modified = redactContentStream(decompressed, customTerms, disabledEntities, fontCMaps, defaultCMap, streamBoxes, isInteractive)
-
-		if isInteractive {
-			if toDraw, ok := drawBoxesByStream[obj.ID]; ok && len(toDraw) > 0 {
-				var rectBuf bytes.Buffer
-				rectBuf.WriteString("\n")
-				for _, b := range toDraw {
-					fmt.Fprintf(&rectBuf, "q 0 0 0 rg %.3f %.3f %.3f %.3f re f Q\n", b.X, b.Y, b.Width, b.Height)
-				}
-				redactedStream = append(redactedStream, rectBuf.Bytes()...)
-				modified = true
-			}
-		}
+		redactedStream, modified = redactContentStream(decompressed, customTerms, disabledEntities, fontCMaps, defaultCMap, nil, false)
 
 		if modified {
 			if obj.Compressed {
@@ -215,7 +178,9 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 type pdfPageTreeEntry struct {
 	Num         int
-	ContentRefs []int
+	ContentRefs []int // page /Contents first, then form XObjects with text
+	NumContents int   // how many of ContentRefs are the page's own /Contents
+	Dict        string
 }
 
 func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObject) []pdfPageTreeEntry {
@@ -269,6 +234,7 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 				cRefs = append(cRefs, cID)
 			}
 
+			numContents := len(cRefs)
 			resDict := dictStr
 			if rrm := reResRef.FindStringSubmatch(dictStr); len(rrm) > 1 {
 				rID, _ := strconv.Atoi(rrm[1])
@@ -288,7 +254,7 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 				}
 			}
 
-			pages = append(pages, pdfPageTreeEntry{Num: len(pages) + 1, ContentRefs: cRefs})
+			pages = append(pages, pdfPageTreeEntry{Num: len(pages) + 1, ContentRefs: cRefs, NumContents: numContents, Dict: dictStr})
 			return
 		}
 
@@ -312,7 +278,7 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 			}
 		}
 		if len(fallbackRefs) > 0 {
-			pages = append(pages, pdfPageTreeEntry{Num: 1, ContentRefs: fallbackRefs})
+			pages = append(pages, pdfPageTreeEntry{Num: 1, ContentRefs: fallbackRefs, NumContents: len(fallbackRefs)})
 		}
 	}
 

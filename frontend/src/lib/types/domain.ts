@@ -124,6 +124,7 @@ export interface ProcessOptions {
   archivePath?: string;
   pdfRedactionBoxes?: PDFRedactionBox[];
   pdfRedactTerms?: string[];
+  pdfKeepBoxes?: PDFRedactionBox[];
 }
 
 export interface ProcessResult {
