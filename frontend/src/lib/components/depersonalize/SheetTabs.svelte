@@ -34,10 +34,10 @@
           {#if isActive}
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
           {/if}
-          <span class="truncate max-w-[200px]" title={sheet.name}>{sheet.name}</span>
+          <span class="truncate max-w-[12.5rem]" title={sheet.name}>{sheet.name}</span>
           {#if disabledCount > 0}
             <span
-              class="text-[10px] font-mono text-stone-500 bg-stone-200 px-1.5 py-0.5 rounded leading-none shrink-0"
+              class="text-[0.625rem] font-mono text-stone-500 bg-stone-200 px-1.5 py-0.5 rounded leading-none shrink-0"
               title="Отключено колонок: {disabledCount}"
             >
               -{disabledCount}

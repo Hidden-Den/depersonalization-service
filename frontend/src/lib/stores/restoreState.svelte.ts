@@ -90,8 +90,9 @@ class RestoreState {
     if (!path) return false;
     const ext = splitPath(path).ext;
     if (!SUPPORTED_EXTS.includes(ext)) {
+      const supportedList = SUPPORTED_EXTS.map((e) => `.${e}`).join(', ');
       appState.showToast(
-        'Пожалуйста, выберите поддерживаемый файл данных (.xlsx, .csv, .tsv, .xlsm, .xlsb, .xls, .ods, .docx, .odt, .txt)',
+        `Пожалуйста, выберите поддерживаемый файл данных (${supportedList})`,
         'warning'
       );
       return false;

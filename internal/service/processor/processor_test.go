@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1212,7 +1213,7 @@ func TestProcessor_PathCollisionsAndAtomicOverwrite(t *testing.T) {
 		t.Fatalf("expected error when OutputPath == ArchivePath")
 	}
 
-	// Atomic overwrite: pre-existing outPath must survive a canceled operation.
+	// Early cancellation returns before any write; pre-existing outPath must remain untouched.
 	sentinel := "ORIGINAL_SENTINEL_CONTENT"
 	if err := os.WriteFile(outPath, []byte(sentinel), 0644); err != nil {
 		t.Fatalf("write sentinel: %v", err)
@@ -1231,6 +1232,63 @@ func TestProcessor_PathCollisionsAndAtomicOverwrite(t *testing.T) {
 	}
 	if string(got) != sentinel {
 		t.Fatalf("pre-existing outPath was modified/deleted on cancel: got %q", string(got))
+	}
+
+	// Post-write staging failure (after output and key are staged) must preserve
+	// both pre-existing outPath and pre-existing keyPath, and leave no .dep-* temp files.
+	keyPath := filepath.Join(tmpDir, "out.csv.depmap")
+	keySentinel := "ORIGINAL_KEY_SENTINEL"
+	if err := os.WriteFile(keyPath, []byte(keySentinel), 0600); err != nil {
+		t.Fatalf("write key sentinel: %v", err)
+	}
+	blockingFile := filepath.Join(tmpDir, "not_a_dir")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0644); err != nil {
+		t.Fatalf("write blocking file: %v", err)
+	}
+	if _, err := proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:       inPath,
+		OutputPath:      outPath,
+		CreateKey:       true,
+		KeyPath:         keyPath,
+		KeyPassword:     "ValidPass123!",
+		CreateArchive:   true,
+		ArchivePath:     filepath.Join(blockingFile, "out.zip"),
+		ArchivePassword: "ValidArchive123!",
+	}, nil); err == nil {
+		t.Fatalf("expected error when archive staging fails")
+	}
+	if gotOut, err := os.ReadFile(outPath); err != nil || string(gotOut) != sentinel {
+		t.Fatalf("pre-existing outPath altered on staging failure: got=%q err=%v", string(gotOut), err)
+	}
+	if gotKey, err := os.ReadFile(keyPath); err != nil || string(gotKey) != keySentinel {
+		t.Fatalf("pre-existing keyPath altered on staging failure: got=%q err=%v", string(gotKey), err)
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".dep-") {
+			t.Fatalf("leftover temp file after failure: %s", e.Name())
+		}
+	}
+
+	// Verify fresh output preserves standard readable permissions (not 0600) on POSIX.
+	if runtime.GOOS != "windows" {
+		freshOut := filepath.Join(tmpDir, "fresh.csv")
+		if _, err := proc.Process(context.Background(), domain.ProcessOptions{
+			InputPath:  inPath,
+			OutputPath: freshOut,
+		}, nil); err != nil {
+			t.Fatalf("fresh Process failed: %v", err)
+		}
+		st, err := os.Stat(freshOut)
+		if err != nil {
+			t.Fatalf("stat freshOut: %v", err)
+		}
+		if st.Mode().Perm()&0044 == 0 {
+			t.Fatalf("expected group/other readable permissions on fresh output, got %04o", st.Mode().Perm())
+		}
 	}
 }
 

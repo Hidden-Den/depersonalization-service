@@ -176,7 +176,7 @@
   aria-label={badgeTitle}
   aria-haspopup="menu"
   aria-expanded={open}
-  class="shrink-0 cursor-pointer text-[10px] px-1.5 py-0.5 rounded font-mono border transition-colors {badgeClass}"
+  class="shrink-0 cursor-pointer text-[0.625rem] px-1.5 py-0.5 rounded font-mono border transition-colors {badgeClass}"
 >
   {badgeLabel}
 </button>

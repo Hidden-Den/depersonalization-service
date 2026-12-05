@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"dep_service/internal/domain"
+	"dep_service/internal/pathutil"
 	"dep_service/internal/service/inspector"
 	"dep_service/internal/service/keymanager"
 	"dep_service/pkg/anonymizer"
@@ -92,13 +92,12 @@ func ValidTargetExtensions(inputExt string) []string {
 // and optional .depmap key container generation.
 func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, reporter domain.ProgressReporter) (res *domain.ProcessResult, err error) {
 	var (
-		sourceHash     string
-		resultHash     string
-		totalRows      int
-		entities       []string
-		keyCreated     bool
-		archiveCreated bool
-		outPath        = opts.OutputPath
+		sourceHash string
+		resultHash string
+		totalRows  int
+		entities   []string
+		keyCreated bool
+		outPath    = opts.OutputPath
 	)
 
 	defer func() {
@@ -187,7 +186,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		}
 	}
 
-	if pathsEqual(opts.InputPath, outPath) {
+	if pathutil.PathsEqual(opts.InputPath, outPath) {
 		return nil, errors.New("output path cannot be the same as input path")
 	}
 
@@ -206,7 +205,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	}
 
 	if opts.CreateKey && ext != ".pdf" {
-		if pathsEqual(opts.InputPath, keyPath) || pathsEqual(outPath, keyPath) {
+		if pathutil.PathsEqual(opts.InputPath, keyPath) || pathutil.PathsEqual(outPath, keyPath) {
 			return nil, errors.New("key path cannot match input or output path")
 		}
 	}
@@ -223,7 +222,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	}
 
 	if opts.CreateArchive {
-		if pathsEqual(opts.InputPath, archivePath) || pathsEqual(outPath, archivePath) || (opts.CreateKey && ext != ".pdf" && pathsEqual(keyPath, archivePath)) {
+		if pathutil.PathsEqual(opts.InputPath, archivePath) || pathutil.PathsEqual(outPath, archivePath) || (opts.CreateKey && ext != ".pdf" && pathutil.PathsEqual(keyPath, archivePath)) {
 			return nil, errors.New("archive path cannot match input, output, or key path")
 		}
 	}
@@ -393,7 +392,9 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		return nil, fmt.Errorf("failed to create output file: %w", err)
 	}
 	tmpOutPath := outFile.Name()
-	outCommitted := false
+	var tmpKeyPath string
+	var tmpArchivePath string
+	committed := false
 
 	var outFileClosed bool
 	closeOutFile := func() error {
@@ -406,14 +407,14 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 
 	cleanup := func() {
 		_ = closeOutFile()
-		if !outCommitted {
+		if !committed {
 			_ = os.Remove(tmpOutPath)
-		}
-		if keyCreated && keyPath != "" {
-			_ = os.Remove(keyPath)
-		}
-		if archiveCreated && archivePath != "" {
-			_ = os.Remove(archivePath)
+			if tmpKeyPath != "" {
+				_ = os.Remove(tmpKeyPath)
+			}
+			if tmpArchivePath != "" {
+				_ = os.Remove(tmpArchivePath)
+			}
 		}
 	}
 
@@ -487,32 +488,50 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		return nil, ctx.Err()
 	}
 
-	// Key generation
+	if err := os.Chmod(tmpOutPath, destFileMode(outPath)); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to set output file permissions: %w", err)
+	}
+
+	// Stage all outputs before committing any destination
+	staged := []stagedFile{{tmp: tmpOutPath, dest: outPath}}
+
+	// Key generation (staged to sibling temp file)
 	var effectivePassword string
 	var keyPasswordGenerated bool
-	if opts.CreateKey && directDepMap != nil {
+	willCreateKey := opts.CreateKey && directDepMap != nil
+	if willCreateKey {
 		if ctx.Err() != nil {
 			cleanup()
 			return nil, ctx.Err()
 		}
+		keyDir := filepath.Dir(keyPath)
+		if err := os.MkdirAll(keyDir, 0755); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create key directory: %w", err)
+		}
+		tmpKeyFile, err := os.CreateTemp(keyDir, ".dep-key-*.tmp")
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create temporary key file: %w", err)
+		}
+		tmpKeyPath = tmpKeyFile.Name()
+		if err := tmpKeyFile.Close(); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to prepare temporary key file: %w", err)
+		}
 		isAuto := strings.TrimSpace(opts.KeyPassword) == ""
-		savedPwd, saveErr := directDepMap.SaveFileWithAutoPassword(keyPath, opts.KeyPassword)
+		savedPwd, saveErr := directDepMap.SaveFileWithAutoPassword(tmpKeyPath, opts.KeyPassword)
 		if saveErr != nil {
 			cleanup()
 			return nil, fmt.Errorf("failed to save key file: %w", saveErr)
 		}
 		effectivePassword = savedPwd
 		keyPasswordGenerated = isAuto
-		keyCreated = true
+		staged = append(staged, stagedFile{tmp: tmpKeyPath, dest: keyPath})
 	}
 
-	if err := os.Rename(tmpOutPath, outPath); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("failed to finalize output file: %w", err)
-	}
-	outCommitted = true
-
-	// Archive generation
+	// Archive generation (staged to sibling temp file)
 	var effectiveArchivePassword string
 	var archivePasswordGenerated bool
 	var finalArchivePath string
@@ -535,17 +554,44 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 			effectiveArchivePassword = pwd
 		}
 
-		if err := ziputil.CreatePasswordZip(ctx, outPath, archivePath, effectiveArchivePassword); err != nil {
+		archDir := filepath.Dir(archivePath)
+		if err := os.MkdirAll(archDir, 0755); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create archive directory: %w", err)
+		}
+		tmpArchFile, err := os.CreateTemp(archDir, ".dep-arch-*.tmp")
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create temporary archive file: %w", err)
+		}
+		tmpArchivePath = tmpArchFile.Name()
+		_ = tmpArchFile.Close()
+		_ = os.Remove(tmpArchivePath)
+
+		if err := ziputil.CreatePasswordZipWithName(ctx, tmpOutPath, filepath.Base(outPath), tmpArchivePath, effectiveArchivePassword); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("failed to create password-protected archive: %w", err)
 		}
-		archiveCreated = true
+		if err := os.Chmod(tmpArchivePath, destFileMode(archivePath)); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to set archive file permissions: %w", err)
+		}
+		staged = append(staged, stagedFile{tmp: tmpArchivePath, dest: archivePath})
 		finalArchivePath = archivePath
 	}
 
 	if ctx.Err() != nil {
 		cleanup()
 		return nil, ctx.Err()
+	}
+
+	if err := commitStagedFiles(staged); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to finalize output files: %w", err)
+	}
+	committed = true
+	if willCreateKey {
+		keyCreated = true
 	}
 
 	if reporter != nil {
@@ -575,24 +621,67 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	return res, nil
 }
 
-func pathsEqual(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if absA, err := filepath.Abs(ca); err == nil {
-		ca = absA
+type stagedFile struct {
+	tmp  string
+	dest string
+}
+
+func destFileMode(dest string) os.FileMode {
+	if st, err := os.Stat(dest); err == nil {
+		return st.Mode().Perm()
 	}
-	if absB, err := filepath.Abs(cb); err == nil {
-		cb = absB
+	return 0644
+}
+
+func commitStagedFiles(files []stagedFile) error {
+	type committedEntry struct {
+		dest   string
+		backup string
 	}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		if strings.EqualFold(ca, cb) {
-			return true
+	committed := make([]committedEntry, 0, len(files))
+
+	rollback := func() {
+		for i := len(committed) - 1; i >= 0; i-- {
+			c := committed[i]
+			_ = os.Remove(c.dest)
+			if c.backup != "" {
+				_ = os.Rename(c.backup, c.dest)
+			}
 		}
-	} else if ca == cb {
-		return true
 	}
-	sa, errA := os.Stat(ca)
-	sb, errB := os.Stat(cb)
-	return errA == nil && errB == nil && os.SameFile(sa, sb)
+
+	for _, f := range files {
+		var backupPath string
+		if _, err := os.Lstat(f.dest); err == nil {
+			bakFile, err := os.CreateTemp(filepath.Dir(f.dest), ".dep-bak-*.tmp")
+			if err != nil {
+				rollback()
+				return err
+			}
+			backupPath = bakFile.Name()
+			_ = bakFile.Close()
+			_ = os.Remove(backupPath)
+			if err := os.Rename(f.dest, backupPath); err != nil {
+				rollback()
+				return err
+			}
+		}
+		if err := os.Rename(f.tmp, f.dest); err != nil {
+			if backupPath != "" {
+				_ = os.Rename(backupPath, f.dest)
+			}
+			rollback()
+			return err
+		}
+		committed = append(committed, committedEntry{dest: f.dest, backup: backupPath})
+	}
+
+	for _, c := range committed {
+		if c.backup != "" {
+			_ = os.Remove(c.backup)
+		}
+	}
+	return nil
 }
 
 func formatBytes(bytes int64) string {

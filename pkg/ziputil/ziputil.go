@@ -43,7 +43,13 @@ func ValidateArchivePassword(password string) error {
 // используя универсальное шифрование PKWARE (zip.StandardEncryption / ZipCrypto).
 // Внутри архива файл сохраняется под своим базовым именем (filepath.Base).
 // Создание выполняется атомарно через временный файл .tmp с проверкой отмены контекста.
-func CreatePasswordZip(ctx context.Context, srcFilePath, destZipPath, password string) (err error) {
+func CreatePasswordZip(ctx context.Context, srcFilePath, destZipPath, password string) error {
+	return CreatePasswordZipWithName(ctx, srcFilePath, filepath.Base(srcFilePath), destZipPath, password)
+}
+
+// CreatePasswordZipWithName упаковывает файл srcFilePath в защищённый паролем ZIP-архив destZipPath,
+// записывая файл в архив под именем entryName (или filepath.Base(srcFilePath), если entryName пуст).
+func CreatePasswordZipWithName(ctx context.Context, srcFilePath, entryName, destZipPath, password string) (err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -88,7 +94,9 @@ func CreatePasswordZip(ctx context.Context, srcFilePath, destZipPath, password s
 
 	zipWriter := zip.NewWriter(tmpFile)
 
-	entryName := filepath.Base(srcFilePath)
+	if entryName == "" {
+		entryName = filepath.Base(srcFilePath)
+	}
 	entryWriter, err := zipWriter.Encrypt(entryName, password, zip.StandardEncryption)
 	if err != nil {
 		return fmt.Errorf("не удалось инициализировать шифрование архива: %w", err)

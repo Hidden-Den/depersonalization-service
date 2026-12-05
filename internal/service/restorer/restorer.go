@@ -8,11 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"dep_service/internal/domain"
+	"dep_service/internal/pathutil"
 	"dep_service/internal/service/keymanager"
 	"dep_service/pkg/audit"
 	"dep_service/pkg/depmap"
@@ -135,10 +135,10 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		destPath = filepath.Join(dir, base+"_restored"+ext)
 	}
 
-	if restorePathsEqual(inputPath, destPath) {
+	if pathutil.PathsEqual(inputPath, destPath) {
 		return nil, errors.New("output path cannot be the same as input path")
 	}
-	if restorePathsEqual(keyPath, destPath) {
+	if pathutil.PathsEqual(keyPath, destPath) {
 		return nil, errors.New("output path cannot be the same as key path")
 	}
 
@@ -351,6 +351,15 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		return nil, ctx.Err()
 	}
 
+	mode := os.FileMode(0644)
+	if st, statErr := os.Stat(destPath); statErr == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := os.Chmod(tmpDestPath, mode); err != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("failed to set destination file permissions: %w", err)
+	}
+
 	if err := os.Rename(tmpDestPath, destPath); err != nil {
 		cleanupTmp()
 		return nil, fmt.Errorf("failed to finalize destination file: %w", err)
@@ -375,24 +384,4 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		RestoredCells: restoredCount,
 		DurationMs:    durationMs,
 	}, nil
-}
-
-func restorePathsEqual(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if absA, err := filepath.Abs(ca); err == nil {
-		ca = absA
-	}
-	if absB, err := filepath.Abs(cb); err == nil {
-		cb = absB
-	}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		if strings.EqualFold(ca, cb) {
-			return true
-		}
-	} else if ca == cb {
-		return true
-	}
-	sa, errA := os.Stat(ca)
-	sb, errB := os.Stat(cb)
-	return errA == nil && errB == nil && os.SameFile(sa, sb)
 }

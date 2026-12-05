@@ -148,7 +148,7 @@
           >
             <!-- Header: Column/Category label + Single Toggle Switch -->
             <div class="flex items-center justify-between gap-2 mb-2">
-              <span class="text-[11px] font-mono font-medium text-[#A8A29E]">
+              <span class="text-[0.6875rem] font-mono font-medium text-[#A8A29E]">
                 {appState.currentFileInfo?.fileType === 'text' || appState.currentFileInfo?.fileType === 'pdf' ? 'Категория' : 'Колонка'} {ent.columnIndex}
               </span>
 
@@ -193,7 +193,7 @@
             <!-- Footer: Type Badge + Description -->
             <div class="flex items-center gap-2 mt-auto pt-1">
               <span
-                class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase {isDisabled
+                class="shrink-0 px-1.5 py-0.5 rounded text-[0.625rem] font-mono font-semibold uppercase {isDisabled
                   ? 'bg-stone-200/70 text-stone-500'
                   : 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'}"
               >

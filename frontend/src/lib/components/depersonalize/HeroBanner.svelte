@@ -81,11 +81,11 @@
     <div class="flex flex-col items-center gap-1 max-w-md">
       <div class="font-semibold text-sm text-[#1C1917] flex items-center justify-center gap-2 flex-wrap">
         <span>Анализ файла:</span>
-        <span class="font-mono text-xs text-[#1C1917] bg-[#F0EFEB] px-2 py-0.5 border border-[#E8E7E3] rounded truncate max-w-[280px]">
+        <span class="font-mono text-xs text-[#1C1917] bg-[#F0EFEB] px-2 py-0.5 border border-[#E8E7E3] rounded truncate max-w-[17.5rem]">
           {appState.loadingFileName}
         </span>
         {#if appState.loadingFileSize}
-          <span class="font-mono text-[11px] text-[#78716C]">
+          <span class="font-mono text-[0.6875rem] text-[#78716C]">
             {appState.loadingFileSize}
           </span>
         {/if}
@@ -122,7 +122,7 @@
     <div class="flex flex-wrap items-center justify-center gap-1.5 max-w-lg">
       {#each supportedFormats as format}
         <span
-          class="text-[11px] font-mono font-medium px-2 py-0.5 rounded bg-white border border-[#E8E7E3] text-[#44403C] shadow-2xs"
+          class="text-[0.6875rem] font-mono font-medium px-2 py-0.5 rounded bg-white border border-[#E8E7E3] text-[#44403C] shadow-2xs"
         >
           {format}
         </span>
@@ -154,7 +154,7 @@
         >
           {appState.currentFileInfo.name}
         </h2>
-        <span class="text-[11px] font-mono font-medium px-2 py-0.5 rounded bg-[#F0EFEB] border border-[#E8E7E3] text-[#44403C] shrink-0">
+        <span class="text-[0.6875rem] font-mono font-medium px-2 py-0.5 rounded bg-[#F0EFEB] border border-[#E8E7E3] text-[#44403C] shrink-0">
           {fileExtBadge}
         </span>
       </div>

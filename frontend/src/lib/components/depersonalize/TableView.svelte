@@ -348,7 +348,7 @@
     style={totalTableWidth > 0 ? `width: ${totalTableWidth}px; min-width: 100%;` : 'width: 100%;'}
   >
     <thead class="sticky top-0 {headerZ} bg-white shadow-[0_1px_0_0_#E8E7E3]">
-      <tr class="bg-white text-[#78716C] font-mono text-[11px] whitespace-nowrap">
+      <tr class="bg-white text-[#78716C] font-mono text-[0.6875rem] whitespace-nowrap">
         <th
           style="width: {tableState.columnWidths[0] || 50}px;"
           class="py-3 px-3 font-normal text-center text-[#A8A29E] bg-[#FAF9F5] border-r border-[#F0EFEB] select-none"
@@ -385,7 +385,7 @@
       </tr>
     </thead>
 
-    <tbody class="divide-y divide-[#F0EFEB] text-[13px]">
+    <tbody class="divide-y divide-[#F0EFEB] text-[0.8125rem]">
       {#if rows.length === 0}
         <tr>
           <td colspan={headers.length + 1} class="py-8 text-center text-xs text-[#78716C] font-mono">
@@ -461,7 +461,7 @@
       </div>
     </div>
 
-    <div id="table-scroll-container" class="overflow-x-auto max-h-[460px] overflow-y-auto custom-scrollbar">
+    <div id="table-scroll-container" class="overflow-x-auto max-h-[28.75rem] overflow-y-auto custom-scrollbar">
       {@render previewTable(mainRows, 'preview-table', 'z-10')}
     </div>
   </div>
@@ -480,7 +480,7 @@
               Полный предпросмотр таблицы
             </span>
             <span
-              class="text-xs font-mono font-semibold text-[#1C1917] bg-[#E8E7E3] px-2 py-0.5 rounded max-w-[160px] sm:max-w-xs md:max-w-md truncate"
+              class="text-xs font-mono font-semibold text-[#1C1917] bg-[#E8E7E3] px-2 py-0.5 rounded max-w-[10rem] sm:max-w-xs md:max-w-md truncate"
               title={appState.currentFileInfo.name}
             >
               {appState.currentFileInfo.name}
@@ -505,7 +505,7 @@
               <button
                 type="button"
                 onclick={() => zoomState.resetZoom()}
-                class="h-full px-2 flex items-center justify-center font-mono text-[11px] font-semibold text-[#1C1917] border-x border-[#E8E7E3] hover:bg-[#FAF9F5] pressable cursor-pointer min-w-[44px] text-center"
+                class="h-full px-2 flex items-center justify-center font-mono text-[0.6875rem] font-semibold text-[#1C1917] border-x border-[#E8E7E3] hover:bg-[#FAF9F5] pressable cursor-pointer min-w-[2.75rem] text-center"
                 title="Сбросить масштаб"
               >
                 <span>{Math.round(zoomState.currentZoom * 100)}%</span>
@@ -531,7 +531,7 @@
             >
               <Icon name="close" class="w-3.5 h-3.5 shrink-0 text-stone-400" />
               <span>Свернуть</span>
-              <kbd class="text-[10px] text-[#A8A29E] font-mono ml-0.5 bg-[#292524] px-1 py-0.5 rounded border border-stone-700">Esc</kbd>
+              <kbd class="text-[0.625rem] text-[#A8A29E] font-mono ml-0.5 bg-[#292524] px-1 py-0.5 rounded border border-stone-700">Esc</kbd>
             </button>
           </div>
         </div>

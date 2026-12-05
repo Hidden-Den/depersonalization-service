@@ -65,19 +65,34 @@ func migrateLegacyAuditLog(legacyPath, defaultPath string) error {
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(defaultPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	out, err := os.CreateTemp(filepath.Dir(defaultPath), ".audit-migrate-*.tmp")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	tmpPath := out.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = out.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}
 	_ = in.Close()
+	if err := out.Sync(); err != nil {
+		return err
+	}
 	if err := out.Close(); err != nil {
 		return err
 	}
+	_ = setSecurePerm(tmpPath, 0600)
+	if err := os.Rename(tmpPath, defaultPath); err != nil {
+		return err
+	}
+	committed = true
 	_ = setSecurePerm(defaultPath, 0600)
 	_ = os.Remove(legacyPath)
 	return nil
