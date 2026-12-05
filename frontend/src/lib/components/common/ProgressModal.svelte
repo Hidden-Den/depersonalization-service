@@ -1,10 +1,23 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { appState } from '../../stores/appState.svelte';
   import { CancelCurrentOperation } from '../../api/wails';
   import Modal from '../ui/Modal.svelte';
   import ModalHeader from '../ui/ModalHeader.svelte';
 
   let isCanceling = $state(false);
+  let cancelFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearCancelFallbackTimer() {
+    if (cancelFallbackTimer !== null) {
+      clearTimeout(cancelFallbackTimer);
+      cancelFallbackTimer = null;
+    }
+  }
+
+  onDestroy(() => {
+    clearCancelFallbackTimer();
+  });
 
   const modalTitle = $derived.by(() => {
     if (appState.progress.title) return appState.progress.title;
@@ -40,7 +53,9 @@
     isCanceling = true;
     try {
       await CancelCurrentOperation();
-      setTimeout(() => {
+      clearCancelFallbackTimer();
+      cancelFallbackTimer = setTimeout(() => {
+        cancelFallbackTimer = null;
         if (appState.showProgressModal && isCanceling) {
           appState.finishProgress();
           isCanceling = false;
@@ -55,6 +70,7 @@
 
   $effect(() => {
     if (!appState.showProgressModal) {
+      clearCancelFallbackTimer();
       isCanceling = false;
     }
   });

@@ -1,9 +1,11 @@
 package formats_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/csv"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1378,5 +1380,76 @@ func TestRestoreTXT_IgnoresNonTokenKeysInsideWords(t *testing.T) {
 	want := "CAT Иванов И.И."
 	if out.String() != want {
 		t.Fatalf("expected %q, got %q", want, out.String())
+	}
+}
+
+func TestRestoreDOCX_And_ODT_RunSplitTokens(t *testing.T) {
+	dm := depmap.New("split")
+	dm.Put("[ФИО_0001]", "Соколов Дмитрий")
+	dm.Put("[Email_0001]", "sokolov@corp.ru")
+
+	// DOCX with split <w:t> runs inside a paragraph
+	var docxBuf bytes.Buffer
+	zw := zip.NewWriter(&docxBuf)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatalf("create docx entry: %v", err)
+	}
+	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>[ФИО_</w:t></w:r><w:r><w:t>0001]</w:t></w:r><w:r><w:t> — [Emai</w:t></w:r><w:r><w:t>l_0001]</w:t></w:r></w:p></w:body></w:document>`))
+	_ = zw.Close()
+
+	var docxOut bytes.Buffer
+	cnt, err := formats.RestoreDOCX(context.Background(), bytes.NewReader(docxBuf.Bytes()), int64(docxBuf.Len()), &docxOut, dm)
+	if err != nil {
+		t.Fatalf("RestoreDOCX failed: %v", err)
+	}
+	if cnt != 2 {
+		t.Fatalf("expected 2 restored tokens in DOCX, got %d", cnt)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(docxOut.Bytes()), int64(docxOut.Len()))
+	if err != nil {
+		t.Fatalf("open restored docx: %v", err)
+	}
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			rc, _ := f.Open()
+			data, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if !strings.Contains(string(data), "Соколов Дмитрий") || !strings.Contains(string(data), "sokolov@corp.ru") {
+				t.Fatalf("expected run-split tokens restored in DOCX, got %s", string(data))
+			}
+		}
+	}
+
+	// ODT with split <text:span> runs inside a paragraph
+	var odtBuf bytes.Buffer
+	ozw := zip.NewWriter(&odtBuf)
+	mw, _ := ozw.CreateHeader(&zip.FileHeader{Name: "mimetype", Method: zip.Store})
+	_, _ = mw.Write([]byte("application/vnd.oasis.opendocument.text"))
+	cw, _ := ozw.Create("content.xml")
+	_, _ = cw.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p><text:span>[ФИО_</text:span><text:span>0001]</text:span></text:p></office:text></office:body></office:document-content>`))
+	_ = ozw.Close()
+
+	var odtOut bytes.Buffer
+	ocnt, err := formats.RestoreODT(context.Background(), bytes.NewReader(odtBuf.Bytes()), int64(odtBuf.Len()), &odtOut, dm)
+	if err != nil {
+		t.Fatalf("RestoreODT failed: %v", err)
+	}
+	if ocnt != 1 {
+		t.Fatalf("expected 1 restored token in ODT, got %d", ocnt)
+	}
+	ozr, err := zip.NewReader(bytes.NewReader(odtOut.Bytes()), int64(odtOut.Len()))
+	if err != nil {
+		t.Fatalf("open restored odt: %v", err)
+	}
+	for _, f := range ozr.File {
+		if f.Name == "content.xml" {
+			rc, _ := f.Open()
+			data, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if !strings.Contains(string(data), "Соколов Дмитрий") {
+				t.Fatalf("expected run-split token restored in ODT, got %s", string(data))
+			}
+		}
 	}
 }

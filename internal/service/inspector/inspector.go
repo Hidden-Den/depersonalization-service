@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
@@ -1014,6 +1016,9 @@ func inspectPDF(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}
 
 	snippets, entities, fullText, pageCount := extractPDFInfo(ctx, pdfBytes)
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 
 	snippetPreview := fullText
 	if len([]rune(snippetPreview)) > 600 {
@@ -1033,9 +1038,15 @@ func inspectPDF(ctx context.Context, path string) (*domain.FileInfo, error) {
 			if start < 0 {
 				start = 0
 			}
+			for start > 0 && !utf8.RuneStart(fullText[start]) {
+				start--
+			}
 			end := idx + len(firstOrig) + 200
 			if end > len(fullText) {
 				end = len(fullText)
+			}
+			for end < len(fullText) && !utf8.RuneStart(fullText[end]) {
+				end++
 			}
 			focused := fullText[start:end]
 			for _, s := range snippets {
@@ -1121,6 +1132,7 @@ func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSni
 		}
 	}
 
+	var extraTypes []string
 	for et, count := range entityTypeCounts {
 		found := false
 		for _, ordered := range entityOrder {
@@ -1130,16 +1142,21 @@ func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSni
 			}
 		}
 		if !found && count > 0 {
-			desc, _ := textEntityDetails(et)
-			entities = append(entities, domain.EntityInfo{
-				ColumnIndex: cardIdx,
-				ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(et), count),
-				Type:        et,
-				Description: desc,
-				Action:      "Черная векторная плашка",
-			})
-			cardIdx++
+			extraTypes = append(extraTypes, et)
 		}
+	}
+	sort.Strings(extraTypes)
+	for _, et := range extraTypes {
+		count := entityTypeCounts[et]
+		desc, _ := textEntityDetails(et)
+		entities = append(entities, domain.EntityInfo{
+			ColumnIndex: cardIdx,
+			ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(et), count),
+			Type:        et,
+			Description: desc,
+			Action:      "Черная векторная плашка",
+		})
+		cardIdx++
 	}
 
 	return snippets, entities, strings.Join(texts, "\n"), pageCount
@@ -1150,11 +1167,11 @@ func formatBytes(bytes int64) string {
 	if bytes < unit {
 		return fmt.Sprintf("%d Б", bytes)
 	}
+	units := []string{"КБ", "МБ", "ГБ", "ТБ"}
 	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
+	for n := bytes / unit; n >= unit && exp < len(units)-1; n /= unit {
 		div *= unit
 		exp++
 	}
-	units := []string{"КБ", "МБ", "ГБ", "ТБ"}
 	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
 }

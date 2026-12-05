@@ -137,9 +137,13 @@
     return tableState.columnWidths.reduce((a, b) => a + b, 0);
   });
 
+  let activeResizeCleanup: (() => void) | null = null;
+
   function initResize(e: MouseEvent, colIndex: number) {
     e.preventDefault();
     e.stopPropagation();
+
+    activeResizeCleanup?.();
 
     const startX = e.pageX;
     const startWidth = tableState.columnWidths[colIndex] || 180;
@@ -154,16 +158,20 @@
       tableState.setColumnWidth(colIndex, newWidth);
     }
 
-    function onMouseUp() {
+    function cleanupResize() {
       resizer?.classList.remove('resizing');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mouseup', cleanupResize);
+      if (activeResizeCleanup === cleanupResize) {
+        activeResizeCleanup = null;
+      }
     }
 
+    activeResizeCleanup = cleanupResize;
     window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mouseup', cleanupResize);
   }
 
   // Automatically pre-load rows to fill the viewport when expanded preview opens
@@ -199,6 +207,7 @@
   onDestroy(() => {
     fetchSeq++;
     clearAutoFillTimer();
+    activeResizeCleanup?.();
     tableState.setIsLoadingRows(false);
   });
 

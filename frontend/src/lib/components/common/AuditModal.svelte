@@ -10,13 +10,17 @@
   let records = $state<AuditRecord[]>([]);
   let isLoading = $state(false);
   let isExporting = $state(false);
+  let loadError = $state<string | null>(null);
 
   async function loadRecords() {
     isLoading = true;
+    loadError = null;
     try {
       records = await GetAuditRecords(50);
     } catch (err) {
       console.error('Failed to load audit records:', err);
+      loadError = String(err || 'Ошибка чтения журнала');
+      appState.showToast('Не удалось загрузить журнал операций', 'error');
     } finally {
       isLoading = false;
     }
@@ -98,6 +102,11 @@
         {#if isLoading}
           <div class="flex items-center justify-center h-48 text-xs font-mono text-[#78716C]">
             Загрузка записей...
+          </div>
+        {:else if loadError}
+          <div class="flex flex-col items-center justify-center h-48 px-4 text-center text-xs text-rose-700 gap-1.5 font-mono">
+            <span>Не удалось загрузить журнал операций</span>
+            <span class="text-[11px] text-[#78716C] break-all">{loadError}</span>
           </div>
         {:else if records.length === 0}
           <div class="flex flex-col items-center justify-center h-48 text-xs text-[#78716C] gap-1.5 font-mono">

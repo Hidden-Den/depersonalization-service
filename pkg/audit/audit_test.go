@@ -336,3 +336,29 @@ func TestDefaultAuditPath_Isolated(t *testing.T) {
 		t.Errorf("expected content %q, got %q", string(testData), string(content))
 	}
 }
+
+func TestAuditLogger_ExportToSelfRejected(t *testing.T) {
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "audit.jsonl")
+	logger, err := audit.NewLogger(logPath)
+	if err != nil {
+		t.Fatalf("NewLogger failed: %v", err)
+	}
+	if err := logger.Log(audit.AuditRecord{Operation: "depersonalize", Status: "success"}); err != nil {
+		t.Fatalf("Log failed: %v", err)
+	}
+	before, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if err := logger.ExportTo(logPath); err == nil {
+		t.Fatalf("expected ExportTo(l.Path()) to fail")
+	}
+	after, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("ReadFile after ExportTo failed: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("audit log was modified on rejected self-export")
+	}
+}

@@ -1184,3 +1184,77 @@ func TestProcessor_PDF_KeepBoxesOnlyDoesNotRedactKeptText(t *testing.T) {
 		t.Fatalf("expected kept PDF text to remain when PDFKeepBoxes is set and PDFRedactionBoxes is empty")
 	}
 }
+
+func TestProcessor_PathCollisionsAndAtomicOverwrite(t *testing.T) {
+	tmpDir := t.TempDir()
+	inPath := filepath.Join(tmpDir, "in.csv")
+	if err := os.WriteFile(inPath, []byte("ФИО\nИванов Иван Иванович\n"), 0644); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+
+	proc := processor.New(keymanager.New())
+	outPath := filepath.Join(tmpDir, "out.csv")
+	if _, err := proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:  inPath,
+		OutputPath: outPath,
+		CreateKey:  true,
+		KeyPath:    outPath,
+	}, nil); err == nil {
+		t.Fatalf("expected error when OutputPath == KeyPath")
+	}
+
+	if _, err := proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:     inPath,
+		OutputPath:    outPath,
+		CreateArchive: true,
+		ArchivePath:   outPath,
+	}, nil); err == nil {
+		t.Fatalf("expected error when OutputPath == ArchivePath")
+	}
+
+	// Atomic overwrite: pre-existing outPath must survive a canceled operation.
+	sentinel := "ORIGINAL_SENTINEL_CONTENT"
+	if err := os.WriteFile(outPath, []byte(sentinel), 0644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := proc.Process(ctx, domain.ProcessOptions{
+		InputPath:  inPath,
+		OutputPath: outPath,
+	}, nil); err == nil {
+		t.Fatalf("expected error on canceled context")
+	}
+	got, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read sentinel after cancel: %v", err)
+	}
+	if string(got) != sentinel {
+		t.Fatalf("pre-existing outPath was modified/deleted on cancel: got %q", string(got))
+	}
+}
+
+func TestProcessor_TextExtensionSupported(t *testing.T) {
+	tmpDir := t.TempDir()
+	inPath := filepath.Join(tmpDir, "note.text")
+	outPath := filepath.Join(tmpDir, "note_anon.text")
+	if err := os.WriteFile(inPath, []byte("Почта: user@example.com\n"), 0644); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	proc := processor.New(keymanager.New(), inspector.New())
+	res, err := proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:  inPath,
+		OutputPath: outPath,
+		Salt:       "salt",
+	}, nil)
+	if err != nil {
+		t.Fatalf("Process .text failed: %v", err)
+	}
+	outBytes, err := os.ReadFile(res.OutputPath)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	if strings.Contains(string(outBytes), "user@example.com") {
+		t.Fatalf("expected email to be tokenized in .text file, got %q", string(outBytes))
+	}
+}

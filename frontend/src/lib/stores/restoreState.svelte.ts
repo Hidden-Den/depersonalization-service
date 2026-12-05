@@ -3,7 +3,7 @@ import { InspectFile, InspectKeyFile, SelectFile, SelectKeyFile } from '../api/w
 import { splitPath } from '../utils/path';
 import { appState } from './appState.svelte';
 
-const SUPPORTED_EXTS = ['xlsx', 'csv', 'tsv', 'xlsm', 'xlsb', 'xls', 'ods', 'docx', 'odt', 'txt'];
+const SUPPORTED_EXTS = ['xlsx', 'csv', 'tsv', 'xlsm', 'xlsb', 'xls', 'ods', 'docx', 'odt', 'txt', 'text'];
 
 class RestoreState {
   dataPath = $state<string>('');

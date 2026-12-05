@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/charmap"
@@ -1286,6 +1287,27 @@ func TestInspect_FreeTextColumnEntity(t *testing.T) {
 	afterComment := info.Sheets[0].PreviewRows[0].After[1]
 	if !strings.Contains(afterComment, "Перезвоните") || !strings.Contains(afterComment, "[ФИО_") || !strings.Contains(afterComment, "[Тел_") {
 		t.Fatalf("expected partial tokenization preserving non-PII text, got %q", afterComment)
+	}
+}
+
+func TestInspect_PDFSnippetValidUTF8OnCyrillic(t *testing.T) {
+	tmpDir := t.TempDir()
+	pdfPath := filepath.Join(tmpDir, "cyrillic.pdf")
+
+	prefix := strings.Repeat("Тестовый длинный кириллический текст без персональных данных. ", 25)
+	stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%suser@example.com %s) Tj ET", prefix, prefix)
+	pdfBytes := fmt.Sprintf("%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Size 6 /Root 1 0 R >>\n%%%%EOF\n", len(stream), stream)
+	if err := os.WriteFile(pdfPath, []byte(pdfBytes), 0644); err != nil {
+		t.Fatalf("write pdf: %v", err)
+	}
+
+	svc := inspector.New()
+	info, err := svc.Inspect(context.Background(), pdfPath)
+	if err != nil {
+		t.Fatalf("Inspect failed: %v", err)
+	}
+	if !utf8.ValidString(info.PDFRedactedSnippet) {
+		t.Fatalf("PDFRedactedSnippet contains invalid UTF-8: %q", info.PDFRedactedSnippet)
 	}
 }
 

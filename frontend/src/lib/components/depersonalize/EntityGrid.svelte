@@ -99,7 +99,11 @@
         <div>
           <div class="font-semibold text-[#1C1917] text-sm">В файле не обнаружено персональных данных</div>
           <div class="text-xs text-[#78716C] mt-0.5 leading-relaxed">
-            В таблице нет колонок ФИО, СНИЛС, ИНН, Паспортов, Телефонов, Почты или Дат. Все исходные колонки будут сохранены без изменений.
+            {#if appState.currentFileInfo?.fileType === 'table'}
+              В таблице нет колонок ФИО, СНИЛС, ИНН, паспортов, телефонов, почты или дат. Все исходные колонки будут сохранены без изменений.
+            {:else}
+              В документе не найдены ФИО, СНИЛС, ИНН, паспорта, телефоны, email, адреса или даты.
+            {/if}
           </div>
         </div>
       </div>
@@ -145,7 +149,7 @@
             <!-- Header: Column/Category label + Single Toggle Switch -->
             <div class="flex items-center justify-between gap-2 mb-2">
               <span class="text-[11px] font-mono font-medium text-[#A8A29E]">
-                {appState.currentFileInfo?.fileType === 'text' ? 'Категория' : 'Колонка'} {ent.columnIndex}
+                {appState.currentFileInfo?.fileType === 'text' || appState.currentFileInfo?.fileType === 'pdf' ? 'Категория' : 'Колонка'} {ent.columnIndex}
               </span>
 
               <!-- Tactile Fluid Toggle Switch -->

@@ -251,19 +251,29 @@ func (a *DesktopApp) SaveArchiveFileDialog(defaultName string) (string, error) {
 
 // OpenContainingFolder opens the folder containing targetPath in the OS file manager.
 func (a *DesktopApp) OpenContainingFolder(targetPath string) error {
-	if strings.TrimSpace(targetPath) == "" {
+	cleanPath := filepath.Clean(strings.TrimSpace(targetPath))
+	if cleanPath == "" || cleanPath == "." {
 		return errors.New("path cannot be empty")
 	}
+	if _, err := os.Stat(cleanPath); err != nil {
+		return fmt.Errorf("path not found: %w", err)
+	}
 
-	dir := filepath.Dir(targetPath)
+	dir := filepath.Dir(cleanPath)
+	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "darwin":
-		return exec.Command("open", "-R", targetPath).Start()
+		cmd = exec.Command("open", "-R", cleanPath)
 	case "windows":
-		return exec.Command("explorer.exe", "/select,", targetPath).Start()
+		cmd = exec.Command("explorer.exe", "/select,"+filepath.FromSlash(cleanPath))
 	default:
-		return exec.Command("xdg-open", dir).Start()
+		cmd = exec.Command("xdg-open", dir)
 	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 func detectOS() string {

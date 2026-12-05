@@ -65,15 +65,16 @@ func CreatePasswordZip(ctx context.Context, srcFilePath, destZipPath, password s
 	}
 	defer srcFile.Close()
 
-	if err := os.MkdirAll(filepath.Dir(destZipPath), 0755); err != nil {
+	destDir := filepath.Dir(destZipPath)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return fmt.Errorf("не удалось создать директорию архива: %w", err)
 	}
 
-	tmpZipPath := destZipPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpZipPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	tmpFile, err := os.CreateTemp(destDir, ".dep-zip-*.tmp")
 	if err != nil {
 		return fmt.Errorf("не удалось создать временный файл архива: %w", err)
 	}
+	tmpZipPath := tmpFile.Name()
 
 	cleanedUp := false
 	cleanup := func() {
