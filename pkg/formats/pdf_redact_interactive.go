@@ -99,7 +99,7 @@ func redactPDFInteractive(ctx context.Context, objects []pdfObject, objMap map[i
 			continue
 		}
 		raw, ok := pdfInflate(obj)
-		if !ok || bytes.Contains(raw, []byte("begincmap")) {
+		if !ok || isCMapStream(raw) {
 			continue
 		}
 
@@ -170,11 +170,18 @@ func redactPDFInteractive(ctx context.Context, objects []pdfObject, objMap map[i
 		if buf.Len() == 0 {
 			continue
 		}
-		first, last := p.ContentRefs[0], p.ContentRefs[p.NumContents-1]
-		if _, ok := data[first]; !ok {
-			continue
+		// The q … Q pair goes around the first and the last stream that can be
+		// rewritten; an empty stream in /Contents must not drop the boxes.
+		first, last := -1, -1
+		for _, id := range p.ContentRefs[:p.NumContents] {
+			if _, ok := data[id]; ok {
+				if first < 0 {
+					first = id
+				}
+				last = id
+			}
 		}
-		if _, ok := data[last]; !ok {
+		if first < 0 {
 			continue
 		}
 		prefix[first] = append(prefix[first], "q\n"...)
@@ -200,12 +207,15 @@ func redactPDFInteractive(ctx context.Context, objects []pdfObject, objMap map[i
 		full = append(full, prefix[obj.ID]...)
 		full = append(full, out...)
 		full = append(full, suffix[obj.ID]...)
-		if obj.Compressed {
+		if obj.Compressed || len(pdfStreamFilters(obj.DictHeader)) > 0 {
+			// Any decoded chain is written back as FlateDecode alone.
 			var buf bytes.Buffer
 			zw := zlib.NewWriter(&buf)
 			_, _ = zw.Write(full)
 			_ = zw.Close()
 			obj.StreamData = buf.Bytes()
+			obj.DictHeader = setFlateFilter(obj.DictHeader)
+			obj.Compressed = true
 		} else {
 			obj.StreamData = full
 		}
@@ -271,4 +281,15 @@ func unplaceRects(rects []BoundingBox, ctm pdfMatrix) []BoundingBox {
 		out = append(out, BoundingBox{X: box.minX, Y: box.minY, W: box.maxX - box.minX, H: box.maxY - box.minY})
 	}
 	return out
+}
+
+var reBTOperator = regexp.MustCompile(`(^|\s)BT(\s|$)`)
+
+// isCMapStream reports whether a stream reached from a page is a CMap program
+// rather than page content: it defines a CMap and draws no text. A page that
+// merely shows the word "begincmap" still has BT and is redacted.
+func isCMapStream(raw []byte) bool {
+	return bytes.Contains(raw, []byte("begincmap")) &&
+		bytes.Contains(raw, []byte("endcmap")) &&
+		!reBTOperator.Match(raw)
 }

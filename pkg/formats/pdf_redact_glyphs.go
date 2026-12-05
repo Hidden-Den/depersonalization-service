@@ -266,6 +266,9 @@ func splitShowString(b []byte, isHex bool, f *pdfFont, fontName string, fallback
 	switch {
 	case f != nil && f.composite:
 		codeLen = 2
+		if hasMap && cm.codeBytes > 0 {
+			codeLen = cm.codeBytes
+		}
 	case hasMap && f != nil:
 		codeLen = 1
 	case hasMap:

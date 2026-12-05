@@ -3,10 +3,13 @@ package formats
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/ascii85"
+	"encoding/hex"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // pdfFont holds what the redactor needs about one font: how to split a
@@ -126,22 +129,103 @@ func pdfStreamBytes(obj *pdfObject) []byte {
 	return data
 }
 
-// pdfInflate inflates a compressed stream; false means it could not be read
-// and the raw data is returned.
+// pdfInflate decodes a stream through its whole /Filter chain (ASCIIHex,
+// ASCII85, Flate); false means it could not be read and the raw data is
+// returned.
 func pdfInflate(obj *pdfObject) ([]byte, bool) {
-	if !obj.Compressed {
-		return obj.StreamData, true
+	filters := pdfStreamFilters(obj.DictHeader)
+	if len(filters) == 0 {
+		if !obj.Compressed {
+			return obj.StreamData, true
+		}
+		filters = []string{"FlateDecode"}
 	}
-	zr, err := zlib.NewReader(bytes.NewReader(obj.StreamData))
-	if err != nil {
+	if len(filters) > 1 && reDecodeParms.Match(obj.DictHeader) {
+		// Parameters for one filter of a chain are not supported.
 		return obj.StreamData, false
 	}
-	defer zr.Close()
-	data, err := io.ReadAll(zr)
-	if err != nil {
-		return obj.StreamData, false
+	data := obj.StreamData
+	for _, f := range filters {
+		var err error
+		switch f {
+		case "FlateDecode", "Fl":
+			var zr io.ReadCloser
+			if zr, err = zlib.NewReader(bytes.NewReader(data)); err == nil {
+				data, err = io.ReadAll(zr)
+				_ = zr.Close()
+			}
+		case "ASCII85Decode", "A85":
+			data, err = decodeASCII85(data)
+		case "ASCIIHexDecode", "AHx":
+			data, err = decodeASCIIHex(data)
+		default:
+			return obj.StreamData, false
+		}
+		if err != nil {
+			return obj.StreamData, false
+		}
 	}
 	return data, true
+}
+
+var (
+	reStreamFilter = regexp.MustCompile(`/Filter\s*(\[[^\]]*\]|/[A-Za-z0-9]+)`)
+	reDecodeParms  = regexp.MustCompile(`/DecodeParms|/DP\b`)
+	reFilterName   = regexp.MustCompile(`/([A-Za-z0-9]+)`)
+)
+
+// pdfStreamFilters returns the filter names of a stream dictionary in order.
+func pdfStreamFilters(dict []byte) []string {
+	m := reStreamFilter.FindSubmatch(dict)
+	if m == nil {
+		return nil
+	}
+	var names []string
+	for _, n := range reFilterName.FindAllSubmatch(m[1], -1) {
+		names = append(names, string(n[1]))
+	}
+	return names
+}
+
+// setFlateFilter makes a stream dictionary declare FlateDecode alone, for a
+// stream decoded from another chain and written back compressed.
+func setFlateFilter(dict []byte) []byte {
+	if !reStreamFilter.Match(dict) {
+		return dict
+	}
+	return reStreamFilter.ReplaceAll(dict, []byte("/Filter /FlateDecode"))
+}
+
+func decodeASCII85(data []byte) ([]byte, error) {
+	s := bytes.TrimSpace(data)
+	s = bytes.TrimPrefix(s, []byte("<~"))
+	if i := bytes.Index(s, []byte("~>")); i >= 0 {
+		s = s[:i]
+	}
+	out := make([]byte, 4*len(s)+4)
+	n, _, err := ascii85.Decode(out, s, true)
+	if err != nil {
+		return nil, err
+	}
+	return out[:n], nil
+}
+
+func decodeASCIIHex(data []byte) ([]byte, error) {
+	var clean []byte
+	for _, c := range data {
+		if c == '>' {
+			break
+		}
+		if !unicode.IsSpace(rune(c)) {
+			clean = append(clean, c)
+		}
+	}
+	if len(clean)%2 == 1 {
+		clean = append(clean, '0')
+	}
+	out := make([]byte, len(clean)/2)
+	_, err := hex.Decode(out, clean)
+	return out, err
 }
 
 // fontNames returns the font resource names a dictionary declares, following

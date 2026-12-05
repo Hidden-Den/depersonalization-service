@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/ascii85"
 	"fmt"
 	"math"
 	"strings"
@@ -293,13 +294,14 @@ func TestPDFRedaction_SplitFontsTermsAndKeptOccurrence(t *testing.T) {
 // page content places it, and text elsewhere in the form stays.
 func TestPDFRedactionBoxes_FormXObjectPlacement(t *testing.T) {
 	form := "BT /F1 10 Tf 0 0 Td (Secret Name) Tj 0 100 Td (Public Line) Tj ET"
+	page := "q 1 0 0 1 100 50 cm /Fm0 Do Q"
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
 	objs := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> /XObject << /Fm0 5 0 R >> >> >>",
-		"<< /Length 34 >>\nstream\nq 1 0 0 1 100 50 cm /Fm0 Do Q\nendstream",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(page), page),
 		fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Matrix [2 0 0 2 0 0] /Resources << /Font << /F1 6 0 R >> >> /Length %d >>\nstream\n%s\nendstream", len(form), form),
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
 	}
@@ -319,5 +321,103 @@ func TestPDFRedactionBoxes_FormXObjectPlacement(t *testing.T) {
 	}
 	if !strings.Contains(text, "PublicLine") {
 		t.Errorf("text outside the box was removed: %q", text)
+	}
+}
+
+// buildCourierPagePDF builds a one-page PDF whose /Contents is the given list
+// of stream objects (dictionary extras and payloads). Courier 10 pt: every
+// glyph is 6 pt wide.
+func buildCourierPagePDF(streams []struct{ extra, data string }) []byte {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	var refs []string
+	for i := range streams {
+		refs = append(refs, fmt.Sprintf("%d 0 R", 5+i))
+	}
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents [" + strings.Join(refs, " ") + "] /Resources << /Font << /F1 4 0 R >> >> >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+	}
+	for _, s := range streams {
+		objs = append(objs, fmt.Sprintf("<< %s/Length %d >>\nstream\n%s\nendstream", s.extra, len(s.data), s.data))
+	}
+	for i, o := range objs {
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	b.WriteString("trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+	return b.Bytes()
+}
+
+// "Secret Name" at x 100..166, baseline 700; "Public Line" at baseline 650.
+const courierPageText = "BT /F1 10 Tf 100 700 Td (Secret Name) Tj 0 -50 Td (Public Line) Tj ET"
+
+var secretNameBox = domain.PDFRedactionBox{Page: 1, X: 98, Y: 696, Width: 70, Height: 14}
+
+func TestPDFRedactionBoxes_ASCII85FlateChain(t *testing.T) {
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, _ = zw.Write([]byte(courierPageText))
+	_ = zw.Close()
+	var a85 bytes.Buffer
+	enc := ascii85.NewEncoder(&a85)
+	_, _ = enc.Write(z.Bytes())
+	_ = enc.Close()
+	a85.WriteString("~>")
+
+	src := buildCourierPagePDF([]struct{ extra, data string }{
+		{"/Filter [/ASCII85Decode /FlateDecode] ", a85.String()},
+	})
+	out := processPDF(t, src, map[string]interface{}{
+		"redaction_boxes": []domain.PDFRedactionBox{secretNameBox},
+	})
+	text := pdfPlainText(t, out)
+	if strings.Contains(text, "Secret") || strings.Contains(text, "Name") {
+		t.Errorf("text under the box survived in an ASCII85+Flate stream: %q", text)
+	}
+	if !strings.Contains(text, "PublicLine") {
+		t.Errorf("text outside the box was removed: %q", text)
+	}
+	if bytes.Contains(out, []byte("/ASCII85Decode")) {
+		t.Error("rewritten stream still declares ASCII85Decode")
+	}
+}
+
+// A page that shows the word "begincmap" is still page content.
+func TestPDFRedactionBoxes_TextMentioningBegincmap(t *testing.T) {
+	data := "BT /F1 10 Tf 100 700 Td (Secret Name) Tj 0 -50 Td (begincmap endcmap) Tj ET"
+	src := buildCourierPagePDF([]struct{ extra, data string }{{"", data}})
+	out := processPDF(t, src, map[string]interface{}{
+		"redaction_boxes": []domain.PDFRedactionBox{secretNameBox},
+	})
+	if text := pdfPlainText(t, out); strings.Contains(text, "Secret") {
+		t.Errorf("stream mentioning begincmap was skipped: %q", text)
+	}
+}
+
+// An empty stream first or last in /Contents must not drop the black boxes.
+func TestPDFRedactionBoxes_EmptyEdgeStreamStillDrawsBoxes(t *testing.T) {
+	src := buildCourierPagePDF([]struct{ extra, data string }{
+		{"", ""}, {"", courierPageText}, {"", ""},
+	})
+	out := processPDF(t, src, map[string]interface{}{
+		"redaction_boxes": []domain.PDFRedactionBox{secretNameBox},
+	})
+	if text := pdfPlainText(t, out); strings.Contains(text, "Secret") {
+		t.Errorf("text under the box survived: %q", text)
+	}
+	if !bytes.Contains(out, []byte("98.000 696.000 70.000 14.000 re f")) {
+		t.Error("black box was not drawn")
+	}
+}
+
+func TestIsCMapStream(t *testing.T) {
+	cmap := "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange endcmap end end"
+	if !isCMapStream([]byte(cmap)) {
+		t.Error("CMap program not recognised")
+	}
+	if isCMapStream([]byte("BT (begincmap endcmap) Tj ET")) {
+		t.Error("page content mistaken for a CMap")
 	}
 }
