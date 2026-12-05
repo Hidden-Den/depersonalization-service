@@ -116,7 +116,7 @@
       return;
     }
 
-    const ext = restoreState.dataPath.split('.').pop() || 'xlsx';
+    const ext = splitPath(restoreState.dataPath).ext || 'xlsx';
     const defaultPath = getDefaultRestoredPath(restoreState.dataPath, ext);
 
     try {
@@ -141,14 +141,17 @@
         appState.updateProgress(0, 0, totalRows);
       }
 
+      const usedKeyPath = restoreState.keyPath;
+      const usedPassword = restoreState.password;
       const res = await RestoreFileTo(
         restoreState.dataPath,
-        restoreState.keyPath,
-        restoreState.password,
+        usedKeyPath,
+        usedPassword,
         destPath
       );
 
       if (res && res.success) {
+        restoreState.clearPassword(usedKeyPath, usedPassword);
         appState.showSuccess(res);
       } else {
         const errMsg = res?.error || 'Неизвестная ошибка восстановления';

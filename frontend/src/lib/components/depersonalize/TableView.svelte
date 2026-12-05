@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
   import { zoomState } from '../../stores/zoomState.svelte';
@@ -184,8 +184,23 @@
     }
   });
 
-  let lastObservedSheet = $state('');
-  let lastObservedFreeTextKey = $state('');
+  let lastObservedSheet = '';
+  let lastObservedFreeTextKey = '';
+  let fetchSeq = 0;
+  let autoFillTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearAutoFillTimer() {
+    if (autoFillTimer !== null) {
+      clearTimeout(autoFillTimer);
+      autoFillTimer = null;
+    }
+  }
+
+  onDestroy(() => {
+    fetchSeq++;
+    clearAutoFillTimer();
+    tableState.setIsLoadingRows(false);
+  });
 
   $effect(() => {
     const currentSheet = sheetName;
@@ -193,6 +208,10 @@
     if (currentSheet !== lastObservedSheet) {
       lastObservedSheet = currentSheet;
       lastObservedFreeTextKey = currentKey;
+      fetchSeq++;
+      clearAutoFillTimer();
+      loadAttemptCompleted = false;
+      tableState.setIsLoadingRows(false);
       // Switching sheets restores the inspector's rows, which ignore manual modes: reapply them.
       if (currentKey && appState.currentFilePath) {
         untrack(() => {
@@ -212,25 +231,33 @@
   });
 
   async function refreshPreviewRows() {
-    if (!appState.currentFilePath) return;
+    const reqPath = appState.currentFilePath;
+    if (!reqPath) return;
+    const reqSheet = sheetName;
+    const seq = ++fetchSeq;
+    clearAutoFillTimer();
     // The refresh reloads at most 50 rows, so let infinite scroll fetch the rest again.
     loadAttemptCompleted = false;
+    tableState.setIsLoadingRows(false);
     try {
       const count = Math.max(10, Math.min(tableState.previewRows.length, 50));
       const updatedRows = await GetSheetRowsWithModes(
-        appState.currentFilePath,
-        sheetName,
+        reqPath,
+        reqSheet,
         0,
         count,
         appState.currentSalt,
         disabledCols,
-        tableState.freeTextCols(sheetName)
+        tableState.freeTextCols(reqSheet)
       );
+      if (seq !== fetchSeq || appState.currentFilePath !== reqPath || sheetName !== reqSheet) return;
       if (updatedRows && updatedRows.length > 0) {
         tableState.setPreviewRows(updatedRows);
       }
     } catch (err) {
-      console.error('Failed to refresh preview rows:', err);
+      if (seq === fetchSeq) {
+        console.error('Failed to refresh preview rows:', err);
+      }
     }
   }
 
@@ -240,7 +267,10 @@
       loadAttemptCompleted = true;
       return;
     }
-    if (!appState.currentFilePath) return;
+    const reqPath = appState.currentFilePath;
+    if (!reqPath) return;
+    const reqSheet = sheetName;
+    const seq = fetchSeq;
 
     tableState.setIsLoadingRows(true);
     let noMore = false;
@@ -248,14 +278,15 @@
       const offset = tableState.previewRows.length;
       const limit = 50;
       const newRows = await GetSheetRowsWithModes(
-        appState.currentFilePath,
-        sheetName,
+        reqPath,
+        reqSheet,
         offset,
         limit,
         appState.currentSalt,
         disabledCols,
-        tableState.freeTextCols(sheetName)
+        tableState.freeTextCols(reqSheet)
       );
+      if (seq !== fetchSeq || appState.currentFilePath !== reqPath || sheetName !== reqSheet) return;
       if (newRows && newRows.length > 0) {
         tableState.appendPreviewRows(newRows);
         if (newRows.length < limit || tableState.previewRows.length >= totalRowCount) {
@@ -264,7 +295,10 @@
 
         // Auto-fill until container has scrollable overflow
         if (!noMore && tableState.isFullscreen && tableState.previewRows.length < totalRowCount) {
-          setTimeout(() => {
+          clearAutoFillTimer();
+          autoFillTimer = setTimeout(() => {
+            autoFillTimer = null;
+            if (seq !== fetchSeq || appState.currentFilePath !== reqPath || sheetName !== reqSheet) return;
             const container = document.getElementById('modal-table-scroll-container');
             if (container && container.scrollHeight <= container.clientHeight + 100) {
               loadMoreRows();
@@ -275,12 +309,16 @@
         noMore = true;
       }
     } catch (err) {
-      console.error('Failed to load table rows batch:', err);
-      noMore = true;
+      if (seq === fetchSeq) {
+        console.error('Failed to load table rows batch:', err);
+        noMore = true;
+      }
     } finally {
-      tableState.setIsLoadingRows(false);
-      if (noMore) {
-        loadAttemptCompleted = true;
+      if (seq === fetchSeq) {
+        tableState.setIsLoadingRows(false);
+        if (noMore) {
+          loadAttemptCompleted = true;
+        }
       }
     }
   }

@@ -34,6 +34,7 @@ type DesktopApp struct {
 	rest        *restorer.Restorer
 	km          *keymanager.KeyManager
 	audit       *audit.AuditLogger
+	auditMu     sync.Mutex
 	cancelMu    sync.Mutex
 	cancel      context.CancelFunc
 	isRunning   bool
@@ -92,13 +93,6 @@ func New(
 // Startup is called at application startup by Wails.
 func (a *DesktopApp) Startup(ctx context.Context) {
 	a.ctx = ctx
-	if ctx != nil && ctx.Value("events") != nil {
-		runtime.OnFileDrop(ctx, func(x, y int, paths []string) {
-			if len(paths) > 0 && paths[0] != "" {
-				emitFileDropped(ctx, paths[0])
-			}
-		})
-	}
 }
 
 // GetAppInfo returns system environment metadata (current operating system, architecture, app version).
@@ -280,28 +274,35 @@ func (a *DesktopApp) SetClipboardText(text string) (bool, error) {
 	return false, fmt.Errorf("context not initialized")
 }
 
-// GetAuditRecords returns the recent audit records up to limit (newest first).
-func (a *DesktopApp) GetAuditRecords(limit int) ([]audit.AuditRecord, error) {
+func (a *DesktopApp) getAuditLogger() (*audit.AuditLogger, error) {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
 	if a.audit == nil {
-		var err error
-		a.audit, err = audit.DefaultLogger()
+		al, err := audit.DefaultLogger()
 		if err != nil {
 			return nil, err
 		}
+		a.audit = al
 	}
-	return a.audit.ReadRecent(limit)
+	return a.audit, nil
+}
+
+// GetAuditRecords returns the recent audit records up to limit (newest first).
+func (a *DesktopApp) GetAuditRecords(limit int) ([]audit.AuditRecord, error) {
+	al, err := a.getAuditLogger()
+	if err != nil {
+		return nil, err
+	}
+	return al.ReadRecent(limit)
 }
 
 // ExportAuditLog exports the entire audit log to destPath.
 func (a *DesktopApp) ExportAuditLog(destPath string) error {
-	if a.audit == nil {
-		var err error
-		a.audit, err = audit.DefaultLogger()
-		if err != nil {
-			return err
-		}
+	al, err := a.getAuditLogger()
+	if err != nil {
+		return err
 	}
-	return a.audit.ExportTo(destPath)
+	return al.ExportTo(destPath)
 }
 
 // ValidateKeyPassword checks password against key security policy requirements.

@@ -97,7 +97,10 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	for i := range objects {
 		objMap[objects[i].ID] = &objects[i]
 	}
-	fontCMaps, _ := extractFontCMaps(objMap)
+	fontCMaps, _, err := extractFontCMapsChecked(objMap)
+	if err != nil {
+		return err
+	}
 	redactionBoxes := extractRedactionBoxes(options)
 
 	pageTree := getPDFPageTree(pdfBytes, objMap, objects)
@@ -514,6 +517,7 @@ func updateStreamLength(dictHeader []byte, newLen int) []byte {
 // parsePDF scans indirect objects and trailer from a PDF byte slice.
 func parsePDF(data []byte) ([]pdfObject, string, error) {
 	var objects []pdfObject
+	idxByID := make(map[int]int)
 	rootRef := ""
 
 	// Find trailer /Root if present
@@ -556,18 +560,19 @@ func parsePDF(data []byte) ([]pdfObject, string, error) {
 		streamTag := []byte("stream")
 		sPos := bytes.Index(objBytes, streamTag)
 
+		var parsed pdfObject
 		if sPos == -1 {
 			// Non-stream object
 			headerPart := objBytes[len(headerMatch[0]):]
 			if idx := bytes.Index(headerPart, []byte("endobj")); idx != -1 {
 				headerPart = headerPart[:idx]
 			}
-			objects = append(objects, pdfObject{
+			parsed = pdfObject{
 				ID:         id,
 				Gen:        gen,
 				DictHeader: bytes.TrimSpace(headerPart),
 				HasStream:  false,
-			})
+			}
 		} else {
 			dictPart := objBytes[len(headerMatch[0]):sPos]
 			streamStart := sPos + len(streamTag)
@@ -608,15 +613,31 @@ func parsePDF(data []byte) ([]pdfObject, string, error) {
 
 			compressed := bytes.Contains(dictPart, []byte("/FlateDecode"))
 
-			objects = append(objects, pdfObject{
+			parsed = pdfObject{
 				ID:         id,
 				Gen:        gen,
 				DictHeader: bytes.TrimSpace(dictPart),
 				StreamData: streamData,
 				HasStream:  true,
 				Compressed: compressed,
-			})
+			}
 		}
+		if prevIdx, exists := idxByID[id]; exists {
+			objects[prevIdx] = parsed
+		} else {
+			idxByID[id] = len(objects)
+			objects = append(objects, parsed)
+		}
+	}
+
+	if freed := parseXrefFreedIDs(data); len(freed) > 0 {
+		filtered := objects[:0]
+		for _, obj := range objects {
+			if !freed[obj.ID] {
+				filtered = append(filtered, obj)
+			}
+		}
+		objects = filtered
 	}
 
 	// Fallback for rootRef: search parsed objects for /Type /Catalog
@@ -635,6 +656,53 @@ func parsePDF(data []byte) ([]pdfObject, string, error) {
 	return objects, rootRef, nil
 }
 
+// parseXrefFreedIDs scans classic PDF xref tables in order and returns object IDs
+// whose latest state is freed ('f').
+func parseXrefFreedIDs(data []byte) map[int]bool {
+	freed := make(map[int]bool)
+	reXrefHeader := regexp.MustCompile(`(?m)^xref\s*$`)
+	reSubHeader := regexp.MustCompile(`^(\d+)\s+(\d+)$`)
+	reEntry := regexp.MustCompile(`^\d{10}\s+\d{5}\s+([fn])\b`)
+
+	for _, loc := range reXrefHeader.FindAllIndex(data, -1) {
+		rest := string(data[loc[1]:])
+		lines := strings.Split(rest, "\n")
+		curID := 0
+		remaining := 0
+		for _, rawLine := range lines {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "trailer") || strings.HasPrefix(line, "startxref") || strings.HasPrefix(line, "%%EOF") {
+				break
+			}
+			if remaining == 0 {
+				if m := reSubHeader.FindStringSubmatch(line); len(m) == 3 {
+					startID, err1 := strconv.Atoi(m[1])
+					count, err2 := strconv.Atoi(m[2])
+					if err1 == nil && err2 == nil && count >= 0 {
+						curID = startID
+						remaining = count
+						continue
+					}
+				}
+				break
+			}
+			if m := reEntry.FindStringSubmatch(line); len(m) == 2 {
+				if curID > 0 {
+					freed[curID] = m[1] == "f"
+				}
+				curID++
+				remaining--
+				continue
+			}
+			break
+		}
+	}
+	return freed
+}
+
 // writePDF generates a valid PDF conforming to the PDF specification with an
 // updated cross-reference table and trailer.
 func writePDF(w io.Writer, objects []pdfObject, rootRef string) error {
@@ -642,18 +710,20 @@ func writePDF(w io.Writer, objects []pdfObject, rootRef string) error {
 	buf.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
 
 	// Sort objects by ID
-	sort.Slice(objects, func(i, j int) bool {
+	sort.SliceStable(objects, func(i, j int) bool {
 		return objects[i].ID < objects[j].ID
 	})
 
 	maxID := 0
 	offsets := make(map[int]int)
+	gens := make(map[int]int)
 
 	for _, obj := range objects {
 		if obj.ID > maxID {
 			maxID = obj.ID
 		}
 		offsets[obj.ID] = buf.Len()
+		gens[obj.ID] = obj.Gen
 
 		fmt.Fprintf(&buf, "%d %d obj\n", obj.ID, obj.Gen)
 		if len(obj.DictHeader) > 0 {
@@ -674,7 +744,7 @@ func writePDF(w io.Writer, objects []pdfObject, rootRef string) error {
 
 	for id := 1; id <= maxID; id++ {
 		if offset, ok := offsets[id]; ok {
-			fmt.Fprintf(&buf, "%010d 00000 n \n", offset)
+			fmt.Fprintf(&buf, "%010d %05d n \n", offset, gens[id])
 		} else {
 			buf.WriteString("0000000000 65535 f \n")
 		}
@@ -685,6 +755,11 @@ func writePDF(w io.Writer, objects []pdfObject, rootRef string) error {
 	_, err := w.Write(buf.Bytes())
 	return err
 }
+
+const (
+	maxPDFStreamDecompressed = 64 * 1024 * 1024 // 64 MB per stream
+	maxCMapRangeSpan         = 65536
+)
 
 type pdfCMap struct {
 	mapping   map[uint32]string
@@ -745,7 +820,7 @@ func parseCMapStream(data []byte) *pdfCMap {
 				if arrMatch := reArr.FindStringSubmatch(line); len(arrMatch) > 3 {
 					startVal, err1 := strconv.ParseUint(arrMatch[1], 16, 32)
 					endVal, err2 := strconv.ParseUint(arrMatch[2], 16, 32)
-					if err1 == nil && err2 == nil {
+					if err1 == nil && err2 == nil && endVal >= startVal {
 						reHex := regexp.MustCompile(`<([0-9A-Fa-f]+)>`)
 						dstMatches := reHex.FindAllStringSubmatch(arrMatch[3], -1)
 						for i, dm := range dstMatches {
@@ -764,7 +839,7 @@ func parseCMapStream(data []byte) *pdfCMap {
 				startVal, err1 := strconv.ParseUint(rMatch[1], 16, 32)
 				endVal, err2 := strconv.ParseUint(rMatch[2], 16, 32)
 				dstStartVal, err3 := strconv.ParseUint(rMatch[3], 16, 32)
-				if err1 == nil && err2 == nil && err3 == nil {
+				if err1 == nil && err2 == nil && err3 == nil && endVal >= startVal && endVal-startVal < maxCMapRangeSpan {
 					count := int(endVal - startVal)
 					for i := 0; i <= count; i++ {
 						srcCode := uint32(startVal) + uint32(i)
@@ -823,6 +898,11 @@ func (cm *pdfCMap) decodeHex(hexStr string) string {
 }
 
 func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap) {
+	fontCMaps, defaultCMap, _ := extractFontCMapsChecked(objMap)
+	return fontCMaps, defaultCMap
+}
+
+func extractFontCMapsChecked(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap, error) {
 	cmaps := make(map[int]*pdfCMap)
 	for id, obj := range objMap {
 		if !obj.HasStream || len(obj.StreamData) == 0 {
@@ -832,9 +912,12 @@ func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap)
 		if obj.Compressed {
 			zr, err := zlib.NewReader(bytes.NewReader(streamData))
 			if err == nil {
-				decomp, readErr := io.ReadAll(zr)
+				decomp, readErr := io.ReadAll(io.LimitReader(zr, maxPDFStreamDecompressed+1))
 				_ = zr.Close()
 				if readErr == nil {
+					if len(decomp) > maxPDFStreamDecompressed {
+						return nil, nil, errPDFStreamTooLarge
+					}
 					streamData = decomp
 				}
 			}
@@ -872,7 +955,7 @@ func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap)
 		break
 	}
 
-	return fontCMaps, defaultCMap
+	return fontCMaps, defaultCMap, nil
 }
 
 func decodePDFString(raw []byte) string {

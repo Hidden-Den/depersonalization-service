@@ -1100,3 +1100,87 @@ func TestProcess_XLS_SemanticTokens(t *testing.T) {
 		t.Errorf("expected semantic token [ФИО_0001] in B2, got %q", val)
 	}
 }
+
+func TestProcessor_TXT_DisabledCols(t *testing.T) {
+	tmpDir := t.TempDir()
+	inPath := filepath.Join(tmpDir, "note.txt")
+	outPath := filepath.Join(tmpDir, "note_out.txt")
+
+	input := "Телефон +7 (916) 234-56-78, почта user@example.com\n"
+	if err := os.WriteFile(inPath, []byte(input), 0644); err != nil {
+		t.Fatalf("failed to write input txt: %v", err)
+	}
+
+	km := keymanager.New()
+	insp := inspector.New()
+	proc := processor.New(km, insp)
+
+	info, err := insp.Inspect(context.Background(), inPath)
+	if err != nil {
+		t.Fatalf("Inspect failed: %v", err)
+	}
+	phoneColIdx := 0
+	for _, e := range info.Entities {
+		if e.Type == "PHONE" {
+			phoneColIdx = e.ColumnIndex
+			break
+		}
+	}
+	if phoneColIdx == 0 {
+		t.Fatalf("expected PHONE entity in inspected txt, got %+v", info.Entities)
+	}
+
+	_, err = proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:    inPath,
+		OutputPath:   outPath,
+		Salt:         "salt",
+		DisabledCols: []int{phoneColIdx},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	gotBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("failed to read output txt: %v", err)
+	}
+	got := string(gotBytes)
+	if !strings.Contains(got, "+7 (916) 234-56-78") {
+		t.Errorf("expected disabled PHONE to remain in txt, got %q", got)
+	}
+	if strings.Contains(got, "user@example.com") {
+		t.Errorf("expected email to be tokenized in txt, got %q", got)
+	}
+}
+
+func TestProcessor_PDF_KeepBoxesOnlyDoesNotRedactKeptText(t *testing.T) {
+	tmpDir := t.TempDir()
+	inPath := filepath.Join(tmpDir, "doc.pdf")
+	outPath := filepath.Join(tmpDir, "doc_out.pdf")
+
+	stream := "BT /F1 12 Tf 72 720 Td (test@example.com) Tj ET"
+	pdfBytes := fmt.Sprintf("%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Size 6 /Root 1 0 R >>\n%%%%EOF\n", len(stream), stream)
+	if err := os.WriteFile(inPath, []byte(pdfBytes), 0644); err != nil {
+		t.Fatalf("failed to write pdf: %v", err)
+	}
+
+	proc := processor.New(keymanager.New(), inspector.New())
+	_, err := proc.Process(context.Background(), domain.ProcessOptions{
+		InputPath:  inPath,
+		OutputPath: outPath,
+		PDFKeepBoxes: []domain.PDFRedactionBox{
+			{Page: 1, X: 70, Y: 710, Width: 200, Height: 25, Text: "test@example.com"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	outBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("failed to read output pdf: %v", err)
+	}
+	if !strings.Contains(string(outBytes), "test@example.com") {
+		t.Fatalf("expected kept PDF text to remain when PDFKeepBoxes is set and PDFRedactionBoxes is empty")
+	}
+}

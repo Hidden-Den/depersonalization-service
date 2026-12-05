@@ -89,3 +89,65 @@ func TestTXTHandler_Inspect(t *testing.T) {
 		t.Errorf("expected 2 document blocks, got %d", len(documentBlocks))
 	}
 }
+
+func TestTXTHandler_DisabledEntities(t *testing.T) {
+	h := NewTXTHandler(anonymizer.New("salt"))
+	input := "Иванов Иван Иванович, телефон +7 (916) 234-56-78, почта test@example.com"
+
+	// Control run with no disabled_entities must tokenize the phone number.
+	ctrlDM := depmap.New("ctrl.txt")
+	var ctrlOut bytes.Buffer
+	if err := h.Process(context.Background(), strings.NewReader(input), &ctrlOut, map[string]interface{}{
+		"depmap": ctrlDM,
+	}); err != nil {
+		t.Fatalf("control Process failed: %v", err)
+	}
+	if strings.Contains(ctrlOut.String(), "+7 (916) 234-56-78") {
+		t.Fatalf("control precondition failed: PHONE was not tokenized, got %q", ctrlOut.String())
+	}
+
+	dm := depmap.New("test.txt")
+	var out bytes.Buffer
+	err := h.Process(context.Background(), strings.NewReader(input), &out, map[string]interface{}{
+		"depmap":            dm,
+		"disabled_entities": []string{"PHONE"},
+	})
+	if err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+	res := out.String()
+	if !strings.Contains(res, "+7 (916) 234-56-78") {
+		t.Errorf("expected disabled PHONE to stay intact, got %q", res)
+	}
+	if strings.Contains(res, "test@example.com") || strings.Contains(res, "Иванов") {
+		t.Errorf("expected FIO and email to be tokenized, got %q", res)
+	}
+	for _, orig := range dm.Mapping {
+		if strings.Contains(orig, "234-56-78") {
+			t.Errorf("disabled PHONE should not be recorded in depmap, got %q", orig)
+		}
+	}
+}
+
+func TestTXTHandler_LongLineRoundTrip(t *testing.T) {
+	h := NewTXTHandler(anonymizer.New("salt"))
+	longLine := strings.Repeat("абвг ", 20000) + "test@example.com"
+	dm := depmap.New("long.txt")
+	var anonOut bytes.Buffer
+	if err := h.Process(context.Background(), strings.NewReader(longLine), &anonOut, map[string]interface{}{
+		"depmap": dm,
+	}); err != nil {
+		t.Fatalf("Process failed on >64KB line: %v", err)
+	}
+	if strings.Contains(anonOut.String(), "test@example.com") {
+		t.Fatalf("email was not tokenized on long line")
+	}
+	var restOut bytes.Buffer
+	count, err := RestoreTXT(context.Background(), strings.NewReader(anonOut.String()), &restOut, dm)
+	if err != nil {
+		t.Fatalf("RestoreTXT failed on >64KB line: %v", err)
+	}
+	if count != 1 || restOut.String() != longLine {
+		t.Fatalf("expected round-trip match (count=%d), len=%d vs %d", count, restOut.Len(), len(longLine))
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"dep_service/pkg/depmap"
 )
 
+var reTXTBracketToken = regexp.MustCompile(`\[[А-ЯЁа-яёA-Za-z0-9_]+\]`)
+
 // RestoreTXT restores de-identified plain text files by looking up tokens in dm.Mapping.
 func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap) (int, error) {
 	if ctx == nil {
@@ -22,10 +24,10 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 	}
 
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	writer := bufio.NewWriter(w)
 	defer writer.Flush()
 
-	reTokens := regexp.MustCompile(`\[[А-Яа-яA-Za-z0-9_]+\]`)
 	restoredCount := 0
 	firstLine := true
 
@@ -37,19 +39,35 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 		}
 
 		line := scanner.Text()
-		matches := reTokens.FindAllString(line, -1)
 		newLine := line
+		lineRestored := 0
 
-		if len(matches) > 0 {
+		if matches := reTXTBracketToken.FindAllStringIndex(line, -1); len(matches) > 0 {
+			var b strings.Builder
+			lastIdx := 0
 			for _, m := range matches {
-				if orig, ok := dm.Get(m); ok {
-					newLine = strings.ReplaceAll(newLine, m, orig)
-					restoredCount++
+				tok := line[m[0]:m[1]]
+				if orig, ok := dm.Get(tok); ok {
+					if b.Cap() == 0 {
+						b.Grow(len(line))
+					}
+					b.WriteString(line[lastIdx:m[0]])
+					b.WriteString(orig)
+					lastIdx = m[1]
+					lineRestored++
 				}
 			}
-		} else if orig, ok := dm.Get(line); ok {
-			newLine = orig
-			restoredCount++
+			if lineRestored > 0 {
+				b.WriteString(line[lastIdx:])
+				newLine = b.String()
+				restoredCount += lineRestored
+			}
+		}
+		if lineRestored == 0 {
+			if orig, ok := dm.Get(line); ok {
+				newLine = orig
+				restoredCount++
+			}
 		}
 
 		if !firstLine {
@@ -65,6 +83,9 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 
 	if err := scanner.Err(); err != nil {
 		return restoredCount, fmt.Errorf("error reading txt stream: %w", err)
+	}
+	if err := writer.Flush(); err != nil {
+		return restoredCount, fmt.Errorf("error flushing restored txt stream: %w", err)
 	}
 
 	return restoredCount, nil

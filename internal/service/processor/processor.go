@@ -233,7 +233,16 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	var entitiesCount int
 	var info *domain.FileInfo
 	if p.inspector != nil {
-		info, _ = p.inspector.Inspect(ctx, opts.InputPath)
+		var inspectErr error
+		info, inspectErr = p.inspector.Inspect(ctx, opts.InputPath)
+		if inspectErr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if len(opts.DisabledCols) > 0 && (ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt") {
+				return nil, fmt.Errorf("failed to inspect file for disabled entities: %w", inspectErr)
+			}
+		}
 		if info != nil {
 			seen := make(map[string]bool)
 			addEntity := func(t string) {
@@ -329,6 +338,9 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 
 	if len(opts.PDFRedactTerms) > 0 {
 		options["redact_terms"] = opts.PDFRedactTerms
+	} else if len(opts.PDFKeepBoxes) > 0 && len(opts.PDFRedactionBoxes) == 0 {
+		// User disabled all detected items in PDF preview: do not fall back to auto-detected snippets.
+		options["redact_terms"] = []string{}
 	} else if len(opts.PDFRedactionBoxes) > 0 {
 		var activeTerms []string
 		termSet := make(map[string]bool)
@@ -365,15 +377,16 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	}
 
 	var outFileClosed bool
-	closeOutFile := func() {
+	closeOutFile := func() error {
 		if !outFileClosed {
-			_ = outFile.Close()
 			outFileClosed = true
+			return outFile.Close()
 		}
+		return nil
 	}
 
 	cleanup := func() {
-		closeOutFile()
+		_ = closeOutFile()
 		_ = os.Remove(outPath)
 		if keyCreated && keyPath != "" {
 			_ = os.Remove(keyPath)
@@ -431,7 +444,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		return nil, fmt.Errorf("%w: %s", domain.ErrUnsupportedFormat, ext)
 	}
 
-	closeOutFile()
+	closeErr := closeOutFile()
 
 	if err != nil {
 		cleanup()
@@ -442,6 +455,10 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 			return nil, err
 		}
 		return nil, fmt.Errorf("anonymization error: %w", err)
+	}
+	if closeErr != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to close output file: %w", closeErr)
 	}
 
 	if ctx.Err() != nil {

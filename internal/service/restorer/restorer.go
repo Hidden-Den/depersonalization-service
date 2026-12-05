@@ -193,16 +193,28 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		if err != nil {
 			return nil, fmt.Errorf("failed to create destination file: %w", err)
 		}
-		defer outFile.Close()
+		outClosed := false
+		closeOut := func() error {
+			if !outClosed {
+				outClosed = true
+				return outFile.Close()
+			}
+			return nil
+		}
+		defer func() { _ = closeOut() }()
 
 		restoredCount, err = formats.RestoreCSV(ctx, inFile, outFile, dm, true)
 		if err != nil {
-			_ = outFile.Close()
+			_ = closeOut()
 			_ = os.Remove(destPath)
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore csv: %w", err)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			_ = os.Remove(destPath)
+			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 		}
 
 	case ".xlsx", ".xlsm", ".xltx", ".xltm":
@@ -237,16 +249,28 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		if err != nil {
 			return nil, fmt.Errorf("failed to create destination file: %w", err)
 		}
-		defer outFile.Close()
+		outClosed := false
+		closeOut := func() error {
+			if !outClosed {
+				outClosed = true
+				return outFile.Close()
+			}
+			return nil
+		}
+		defer func() { _ = closeOut() }()
 
 		restoredCount, err = formats.RestoreODS(ctx, inFile, inStat.Size(), outFile, dm)
 		if err != nil {
-			_ = outFile.Close()
+			_ = closeOut()
 			_ = os.Remove(destPath)
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore ods: %w", err)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			_ = os.Remove(destPath)
+			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 		}
 
 	case ".docx":
@@ -265,16 +289,28 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		if err != nil {
 			return nil, fmt.Errorf("failed to create destination file: %w", err)
 		}
-		defer outFile.Close()
+		outClosed := false
+		closeOut := func() error {
+			if !outClosed {
+				outClosed = true
+				return outFile.Close()
+			}
+			return nil
+		}
+		defer func() { _ = closeOut() }()
 
 		restoredCount, err = formats.RestoreDOCX(ctx, inFile, inStat.Size(), outFile, dm)
 		if err != nil {
-			_ = outFile.Close()
+			_ = closeOut()
 			_ = os.Remove(destPath)
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore docx: %w", err)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			_ = os.Remove(destPath)
+			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 		}
 
 	case ".odt":
@@ -293,16 +329,28 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		if err != nil {
 			return nil, fmt.Errorf("failed to create destination file: %w", err)
 		}
-		defer outFile.Close()
+		outClosed := false
+		closeOut := func() error {
+			if !outClosed {
+				outClosed = true
+				return outFile.Close()
+			}
+			return nil
+		}
+		defer func() { _ = closeOut() }()
 
 		restoredCount, err = formats.RestoreODT(ctx, inFile, inStat.Size(), outFile, dm)
 		if err != nil {
-			_ = outFile.Close()
+			_ = closeOut()
 			_ = os.Remove(destPath)
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore odt: %w", err)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			_ = os.Remove(destPath)
+			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 		}
 
 	case ".txt":
@@ -316,16 +364,28 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		if err != nil {
 			return nil, fmt.Errorf("failed to create destination file: %w", err)
 		}
-		defer outFile.Close()
+		outClosed := false
+		closeOut := func() error {
+			if !outClosed {
+				outClosed = true
+				return outFile.Close()
+			}
+			return nil
+		}
+		defer func() { _ = closeOut() }()
 
 		restoredCount, err = formats.RestoreTXT(ctx, inFile, outFile, dm)
 		if err != nil {
-			_ = outFile.Close()
+			_ = closeOut()
 			_ = os.Remove(destPath)
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore txt: %w", err)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			_ = os.Remove(destPath)
+			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 		}
 
 	default:

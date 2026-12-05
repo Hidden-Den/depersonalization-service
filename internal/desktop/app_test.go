@@ -773,3 +773,36 @@ func TestDesktop_GetSheetRowsWithModes(t *testing.T) {
 		t.Fatalf("original PII left in the cell: %q", cell)
 	}
 }
+
+func TestDesktopApp_ConcurrentGetAuditRecords(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	app := desktop.New(
+		inspector.New(),
+		preview.New(),
+		processor.New(keymanager.New()),
+		restorer.New(keymanager.New()),
+		keymanager.New(),
+	)
+	app.ClearAuditForTest()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := app.GetAuditRecords(10)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent GetAuditRecords failed: %v", err)
+		}
+	}
+}

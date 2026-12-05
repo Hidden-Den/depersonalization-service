@@ -30,13 +30,6 @@ func emitRestoreProgress(ctx context.Context, processed, total, percent int) {
 	}
 }
 
-// emitFileDropped sends an app:file-dropped event to the Wails runtime.
-func emitFileDropped(ctx context.Context, path string) {
-	if ctx != nil && ctx.Value("events") != nil {
-		runtime.EventsEmit(ctx, "app:file-dropped", path)
-	}
-}
-
 // newProcessProgressReporter returns a domain.ProgressReporter that emits "process-progress" events.
 func newProcessProgressReporter(ctx context.Context) domain.ProgressReporter {
 	return func(processed, total, percent int) {

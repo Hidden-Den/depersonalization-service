@@ -1342,3 +1342,41 @@ func TestRestoreCSV_ExhaustiveExternalModifications(t *testing.T) {
 		t.Errorf("row 3 unmapped name corrupted: %q", rows[3][3])
 	}
 }
+
+func TestRestoreTXT_SinglePassDoesNotExpandNestedToken(t *testing.T) {
+	dm := depmap.New("note.txt")
+	dm.Put("[ФИО_0001]", "Иванов [Email_0001]")
+	dm.Put("[Email_0001]", "secret@corp.ru")
+
+	var out bytes.Buffer
+	count, err := formats.RestoreTXT(context.Background(), strings.NewReader("Пользователь: [ФИО_0001]"), &out, dm)
+	if err != nil {
+		t.Fatalf("RestoreTXT failed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 replacement, got %d", count)
+	}
+	want := "Пользователь: Иванов [Email_0001]"
+	if out.String() != want {
+		t.Fatalf("expected %q, got %q", want, out.String())
+	}
+}
+
+func TestRestoreTXT_IgnoresNonTokenKeysInsideWords(t *testing.T) {
+	dm := depmap.New("note.txt")
+	dm.Put("A", "B")
+	dm.Put("[ФИО_0001]", "Иванов И.И.")
+
+	var out bytes.Buffer
+	count, err := formats.RestoreTXT(context.Background(), strings.NewReader("CAT [ФИО_0001]"), &out, dm)
+	if err != nil {
+		t.Fatalf("RestoreTXT failed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 replacement, got %d", count)
+	}
+	want := "CAT Иванов И.И."
+	if out.String() != want {
+		t.Fatalf("expected %q, got %q", want, out.String())
+	}
+}
