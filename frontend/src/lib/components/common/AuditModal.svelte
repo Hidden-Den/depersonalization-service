@@ -10,21 +10,35 @@
   let records = $state<AuditRecord[]>([]);
   let isLoading = $state(false);
   let isExporting = $state(false);
+  let loadError = $state<string | null>(null);
+  let loadSeq = 0;
 
   async function loadRecords() {
+    const seq = ++loadSeq;
     isLoading = true;
+    loadError = null;
     try {
-      records = await GetAuditRecords(50);
+      const res = await GetAuditRecords(50);
+      if (seq !== loadSeq) return;
+      records = res;
     } catch (err) {
+      if (seq !== loadSeq) return;
       console.error('Failed to load audit records:', err);
+      records = [];
+      loadError = String(err || 'Ошибка чтения журнала');
+      appState.showToast('Не удалось загрузить журнал операций', 'error');
     } finally {
-      isLoading = false;
+      if (seq === loadSeq) {
+        isLoading = false;
+      }
     }
   }
 
   $effect(() => {
     if (appState.showAuditModal) {
       loadRecords();
+    } else {
+      loadSeq++;
     }
   });
 
@@ -75,7 +89,7 @@
   >
       <ModalHeader titleId="audit-modal-title" title="Журнал операций" onClose={() => appState.closeAuditModal()}>
         {#snippet badge()}
-          <span class="text-[11px] font-mono text-[#78716C] bg-[#FAF9F5] px-2 py-0.5 rounded border border-[#E8E7E3]">
+          <span class="text-[0.6875rem] font-mono text-[#78716C] bg-[#FAF9F5] px-2 py-0.5 rounded border border-[#E8E7E3]">
             {records.length}
           </span>
         {/snippet}
@@ -94,10 +108,15 @@
       </ModalHeader>
 
       <!-- Table Content Area -->
-      <div class="flex-1 overflow-y-auto border border-[#E8E7E3] bg-white rounded-md custom-scrollbar min-h-[220px]">
+      <div class="flex-1 overflow-y-auto border border-[#E8E7E3] bg-white rounded-md custom-scrollbar min-h-[13.75rem]">
         {#if isLoading}
           <div class="flex items-center justify-center h-48 text-xs font-mono text-[#78716C]">
             Загрузка записей...
+          </div>
+        {:else if loadError}
+          <div class="flex flex-col items-center justify-center h-48 px-4 text-center text-xs text-rose-700 gap-1.5 font-mono">
+            <span>Не удалось загрузить журнал операций</span>
+            <span class="text-[0.6875rem] text-[#78716C] break-all">{loadError}</span>
           </div>
         {:else if records.length === 0}
           <div class="flex flex-col items-center justify-center h-48 text-xs text-[#78716C] gap-1.5 font-mono">
@@ -105,7 +124,7 @@
           </div>
         {:else}
           <table class="w-full text-left text-xs font-mono border-collapse">
-            <thead class="sticky top-0 bg-[#FAF9F5] border-b border-[#E8E7E3] text-[11px] text-[#57534E]">
+            <thead class="sticky top-0 bg-[#FAF9F5] border-b border-[#E8E7E3] text-[0.6875rem] text-[#57534E]">
               <tr>
                 <th class="py-2.5 px-3 font-semibold">Дата</th>
                 <th class="py-2.5 px-3 font-semibold">Операция</th>
@@ -117,25 +136,25 @@
             <tbody class="divide-y divide-[#F0EFEB]">
               {#each records as r}
                 <tr class="hover:bg-[#FAF9F5] transition-colors">
-                  <td class="py-2 px-3 whitespace-nowrap text-[#78716C] text-[11px]">
+                  <td class="py-2 px-3 whitespace-nowrap text-[#78716C] text-[0.6875rem]">
                     {formatTime(r.timestamp)}
                   </td>
                   <td class="py-2 px-3 whitespace-nowrap">
                     {#if r.operation === 'depersonalize'}
-                      <span class="inline-block px-1.5 py-0.5 bg-[#FAF9F5] border border-[#E8E7E3] text-[#1C1917] text-[10px]">
+                      <span class="inline-block px-1.5 py-0.5 bg-[#FAF9F5] border border-[#E8E7E3] text-[#1C1917] text-[0.625rem]">
                         Обезличивание
                       </span>
                     {:else if r.operation === 'restore'}
-                      <span class="inline-block px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-800 text-[10px]">
+                      <span class="inline-block px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-800 text-[0.625rem]">
                         Восстановление
                       </span>
                     {:else}
-                      <span class="inline-block px-1.5 py-0.5 bg-[#FAF9F5] border border-[#E8E7E3] text-[#78716C] text-[10px]">
+                      <span class="inline-block px-1.5 py-0.5 bg-[#FAF9F5] border border-[#E8E7E3] text-[#78716C] text-[0.625rem]">
                         {r.operation}
                       </span>
                     {/if}
                   </td>
-                  <td class="py-2 px-3 max-w-[200px] truncate text-[#1C1917]" title={r.source_file}>
+                  <td class="py-2 px-3 max-w-[12.5rem] truncate text-[#1C1917]" title={r.source_file}>
                     {getFileName(r.source_file)}
                   </td>
                   <td class="py-2 px-3 whitespace-nowrap text-right text-[#57534E]">
@@ -143,15 +162,15 @@
                   </td>
                   <td class="py-2 px-3 whitespace-nowrap text-center">
                     {#if r.status === 'success'}
-                      <span class="inline-block px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold">
+                      <span class="inline-block px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[0.625rem] font-semibold">
                         Успех
                       </span>
                     {:else if r.status === 'canceled'}
-                      <span class="inline-block px-1.5 py-0.5 bg-stone-100 border border-stone-300 text-stone-600 text-[10px]">
+                      <span class="inline-block px-1.5 py-0.5 bg-stone-100 border border-stone-300 text-stone-600 text-[0.625rem]">
                         Отмена
                       </span>
                     {:else}
-                      <span class="inline-block px-1.5 py-0.5 bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold" title={r.error || ''}>
+                      <span class="inline-block px-1.5 py-0.5 bg-rose-50 border border-rose-200 text-rose-700 text-[0.625rem] font-semibold" title={r.error || ''}>
                         Ошибка
                       </span>
                     {/if}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dep_service/internal/domain"
+	"dep_service/internal/pathutil"
 	"dep_service/internal/service/inspector"
 	"dep_service/internal/service/keymanager"
 	"dep_service/pkg/anonymizer"
@@ -77,6 +78,8 @@ func ValidTargetExtensions(inputExt string) []string {
 		return []string{".odt"}
 	case ".txt":
 		return []string{".txt"}
+	case ".text":
+		return []string{".text", ".txt"}
 	case ".pdf":
 		return []string{".pdf"}
 	default:
@@ -89,18 +92,13 @@ func ValidTargetExtensions(inputExt string) []string {
 // and optional .depmap key container generation.
 func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, reporter domain.ProgressReporter) (res *domain.ProcessResult, err error) {
 	var (
-		sourceHash     string
-		resultHash     string
-		totalRows      int
-		entities       []string
-		keyCreated     bool
-		archiveCreated bool
-		outPath        = opts.OutputPath
+		sourceHash string
+		resultHash string
+		totalRows  int
+		entities   []string
+		keyCreated bool
+		outPath    = opts.OutputPath
 	)
-
-	if strings.TrimSpace(opts.InputPath) != "" {
-		sourceHash, _ = audit.ComputeFileSHA256(opts.InputPath)
-	}
 
 	defer func() {
 		if p.audit == nil {
@@ -165,6 +163,8 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		return nil, fmt.Errorf("%w: %s", domain.ErrUnsupportedFormat, ext)
 	}
 
+	sourceHash, _ = audit.ComputeFileSHA256(opts.InputPath)
+
 	defaultTargetExt := validExts[0]
 
 	if strings.TrimSpace(outPath) == "" {
@@ -186,7 +186,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		}
 	}
 
-	if filepath.Clean(opts.InputPath) == filepath.Clean(outPath) {
+	if pathutil.PathsEqual(opts.InputPath, outPath) {
 		return nil, errors.New("output path cannot be the same as input path")
 	}
 
@@ -204,6 +204,12 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		keyPath = outPath + ".depmap"
 	}
 
+	if opts.CreateKey && ext != ".pdf" {
+		if pathutil.PathsEqual(opts.InputPath, keyPath) || pathutil.PathsEqual(outPath, keyPath) {
+			return nil, errors.New("key path cannot match input or output path")
+		}
+	}
+
 	if opts.CreateKey && strings.TrimSpace(opts.KeyPassword) != "" {
 		if err := depmap.ValidatePassword(opts.KeyPassword); err != nil {
 			return nil, err
@@ -213,6 +219,12 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	archivePath := strings.TrimSpace(opts.ArchivePath)
 	if opts.CreateArchive && archivePath == "" {
 		archivePath = strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".zip"
+	}
+
+	if opts.CreateArchive {
+		if pathutil.PathsEqual(opts.InputPath, archivePath) || pathutil.PathsEqual(outPath, archivePath) || (opts.CreateKey && ext != ".pdf" && pathutil.PathsEqual(keyPath, archivePath)) {
+			return nil, errors.New("archive path cannot match input, output, or key path")
+		}
 	}
 
 	if opts.CreateArchive && strings.TrimSpace(opts.ArchivePassword) != "" {
@@ -239,7 +251,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if len(opts.DisabledCols) > 0 && (ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt") {
+			if len(opts.DisabledCols) > 0 && (ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt" || ext == ".text") {
 				return nil, fmt.Errorf("failed to inspect file for disabled entities: %w", inspectErr)
 			}
 		}
@@ -300,7 +312,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		"input_path":                opts.InputPath,
 	}
 
-	if ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt" {
+	if ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt" || ext == ".text" {
 		var disabledEntityTypes []string
 		if len(opts.DisabledCols) > 0 && info != nil {
 			for _, cIdx := range opts.DisabledCols {
@@ -371,10 +383,18 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	}
 	defer inFile.Close()
 
-	outFile, err := os.Create(outPath)
+	outDir := filepath.Dir(outPath)
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create output directory: %w", err)
+	}
+	outFile, err := os.CreateTemp(outDir, ".dep-out-*.tmp")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create output file: %w", err)
 	}
+	tmpOutPath := outFile.Name()
+	var tmpKeyPath string
+	var tmpArchivePath string
+	committed := false
 
 	var outFileClosed bool
 	closeOutFile := func() error {
@@ -387,12 +407,14 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 
 	cleanup := func() {
 		_ = closeOutFile()
-		_ = os.Remove(outPath)
-		if keyCreated && keyPath != "" {
-			_ = os.Remove(keyPath)
-		}
-		if archiveCreated && archivePath != "" {
-			_ = os.Remove(archivePath)
+		if !committed {
+			_ = os.Remove(tmpOutPath)
+			if tmpKeyPath != "" {
+				_ = os.Remove(tmpKeyPath)
+			}
+			if tmpArchivePath != "" {
+				_ = os.Remove(tmpArchivePath)
+			}
 		}
 	}
 
@@ -433,7 +455,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	case ".odt":
 		odtHandler := formats.NewODTHandler(anon)
 		directDepMap, err = odtHandler.Process(ctx, inFile, stat.Size(), outFile, options)
-	case ".txt":
+	case ".txt", ".text":
 		txtHandler := formats.NewTXTHandler(anon)
 		err = txtHandler.Process(ctx, inFile, outFile, options)
 	case ".pdf":
@@ -466,29 +488,50 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		return nil, ctx.Err()
 	}
 
-	// Key generation
+	if err := os.Chmod(tmpOutPath, destFileMode(outPath)); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to set output file permissions: %w", err)
+	}
+
+	// Stage all outputs before committing any destination
+	staged := []stagedFile{{tmp: tmpOutPath, dest: outPath}}
+
+	// Key generation (staged to sibling temp file)
 	var effectivePassword string
 	var keyPasswordGenerated bool
-	if opts.CreateKey {
+	willCreateKey := opts.CreateKey && directDepMap != nil
+	if willCreateKey {
 		if ctx.Err() != nil {
 			cleanup()
 			return nil, ctx.Err()
 		}
+		keyDir := filepath.Dir(keyPath)
+		if err := os.MkdirAll(keyDir, 0755); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create key directory: %w", err)
+		}
+		tmpKeyFile, err := os.CreateTemp(keyDir, ".dep-key-*.tmp")
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create temporary key file: %w", err)
+		}
+		tmpKeyPath = tmpKeyFile.Name()
+		if err := tmpKeyFile.Close(); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to prepare temporary key file: %w", err)
+		}
 		isAuto := strings.TrimSpace(opts.KeyPassword) == ""
-		var savedPwd string
-		if directDepMap != nil {
-			savedPwd, err = directDepMap.SaveFileWithAutoPassword(keyPath, opts.KeyPassword)
-			if err != nil {
-				cleanup()
-				return nil, fmt.Errorf("failed to save key file: %w", err)
-			}
+		savedPwd, saveErr := directDepMap.SaveFileWithAutoPassword(tmpKeyPath, opts.KeyPassword)
+		if saveErr != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to save key file: %w", saveErr)
 		}
 		effectivePassword = savedPwd
 		keyPasswordGenerated = isAuto
-		keyCreated = true
+		staged = append(staged, stagedFile{tmp: tmpKeyPath, dest: keyPath})
 	}
 
-	// Archive generation
+	// Archive generation (staged to sibling temp file)
 	var effectiveArchivePassword string
 	var archivePasswordGenerated bool
 	var finalArchivePath string
@@ -511,17 +554,44 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 			effectiveArchivePassword = pwd
 		}
 
-		if err := ziputil.CreatePasswordZip(ctx, outPath, archivePath, effectiveArchivePassword); err != nil {
+		archDir := filepath.Dir(archivePath)
+		if err := os.MkdirAll(archDir, 0755); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create archive directory: %w", err)
+		}
+		tmpArchFile, err := os.CreateTemp(archDir, ".dep-arch-*.tmp")
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to create temporary archive file: %w", err)
+		}
+		tmpArchivePath = tmpArchFile.Name()
+		_ = tmpArchFile.Close()
+		_ = os.Remove(tmpArchivePath)
+
+		if err := ziputil.CreatePasswordZipWithName(ctx, tmpOutPath, filepath.Base(outPath), tmpArchivePath, effectiveArchivePassword); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("failed to create password-protected archive: %w", err)
 		}
-		archiveCreated = true
+		if err := os.Chmod(tmpArchivePath, destFileMode(archivePath)); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("failed to set archive file permissions: %w", err)
+		}
+		staged = append(staged, stagedFile{tmp: tmpArchivePath, dest: archivePath})
 		finalArchivePath = archivePath
 	}
 
 	if ctx.Err() != nil {
 		cleanup()
 		return nil, ctx.Err()
+	}
+
+	if err := commitStagedFiles(staged); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to finalize output files: %w", err)
+	}
+	committed = true
+	if willCreateKey {
+		keyCreated = true
 	}
 
 	if reporter != nil {
@@ -544,11 +614,74 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		ArchivePassword:          effectiveArchivePassword,
 		ArchivePasswordGenerated: archivePasswordGenerated,
 	}
-	if opts.CreateKey {
+	if keyCreated {
 		res.KeyPath = keyPath
 	}
 
 	return res, nil
+}
+
+type stagedFile struct {
+	tmp  string
+	dest string
+}
+
+func destFileMode(dest string) os.FileMode {
+	if st, err := os.Stat(dest); err == nil {
+		return st.Mode().Perm()
+	}
+	return 0644
+}
+
+func commitStagedFiles(files []stagedFile) error {
+	type committedEntry struct {
+		dest   string
+		backup string
+	}
+	committed := make([]committedEntry, 0, len(files))
+
+	rollback := func() {
+		for i := len(committed) - 1; i >= 0; i-- {
+			c := committed[i]
+			_ = os.Remove(c.dest)
+			if c.backup != "" {
+				_ = os.Rename(c.backup, c.dest)
+			}
+		}
+	}
+
+	for _, f := range files {
+		var backupPath string
+		if _, err := os.Lstat(f.dest); err == nil {
+			bakFile, err := os.CreateTemp(filepath.Dir(f.dest), ".dep-bak-*.tmp")
+			if err != nil {
+				rollback()
+				return err
+			}
+			backupPath = bakFile.Name()
+			_ = bakFile.Close()
+			_ = os.Remove(backupPath)
+			if err := os.Rename(f.dest, backupPath); err != nil {
+				rollback()
+				return err
+			}
+		}
+		if err := os.Rename(f.tmp, f.dest); err != nil {
+			if backupPath != "" {
+				_ = os.Rename(backupPath, f.dest)
+			}
+			rollback()
+			return err
+		}
+		committed = append(committed, committedEntry{dest: f.dest, backup: backupPath})
+	}
+
+	for _, c := range committed {
+		if c.backup != "" {
+			_ = os.Remove(c.backup)
+		}
+	}
+	return nil
 }
 
 func formatBytes(bytes int64) string {
@@ -556,11 +689,11 @@ func formatBytes(bytes int64) string {
 	if bytes < unit {
 		return fmt.Sprintf("%d Б", bytes)
 	}
+	units := []string{"КБ", "МБ", "ГБ", "ТБ"}
 	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
+	for n := bytes / unit; n >= unit && exp < len(units)-1; n /= unit {
 		div *= unit
 		exp++
 	}
-	units := []string{"КБ", "МБ", "ГБ", "ТБ"}
 	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
 }

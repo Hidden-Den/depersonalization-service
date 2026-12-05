@@ -336,3 +336,44 @@ func TestDefaultAuditPath_Isolated(t *testing.T) {
 		t.Errorf("expected content %q, got %q", string(testData), string(content))
 	}
 }
+
+func TestAuditLogger_ExportToSelfRejected(t *testing.T) {
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "audit.jsonl")
+	logger, err := audit.NewLogger(logPath)
+	if err != nil {
+		t.Fatalf("NewLogger failed: %v", err)
+	}
+	if err := logger.Log(audit.AuditRecord{Operation: "depersonalize", Status: "success"}); err != nil {
+		t.Fatalf("Log failed: %v", err)
+	}
+	before, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if err := logger.ExportTo(logPath); err == nil {
+		t.Fatalf("expected ExportTo(l.Path()) to fail")
+	}
+
+	linkPath := filepath.Join(tmpDir, "audit_link.jsonl")
+	if err := os.Symlink(logPath, linkPath); err == nil {
+		if err := logger.ExportTo(linkPath); err == nil {
+			t.Fatalf("expected ExportTo(symlink) to fail")
+		}
+	}
+
+	hardLinkPath := filepath.Join(tmpDir, "audit_hardlink.jsonl")
+	if err := os.Link(logPath, hardLinkPath); err == nil {
+		if err := logger.ExportTo(hardLinkPath); err == nil {
+			t.Fatalf("expected ExportTo(hardlink) to fail")
+		}
+	}
+
+	after, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("ReadFile after ExportTo failed: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("audit log was modified on rejected self-export")
+	}
+}

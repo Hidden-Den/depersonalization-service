@@ -67,8 +67,7 @@ export class ZoomState {
 
   private applyZoom(): void {
     if (typeof document === 'undefined') return;
-    // Apply CSS zoom to document root element
-    document.documentElement.style.zoom = String(this.currentZoom);
+    document.documentElement.style.setProperty('--app-zoom', String(this.currentZoom));
   }
 
   private saveZoom(): void {

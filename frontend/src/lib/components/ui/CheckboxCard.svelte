@@ -29,7 +29,7 @@
     </div>
     <div>
       <span class="font-semibold text-[#1C1917] text-xs">{title}</span>
-      <div class="text-[11px] text-[#78716C] mt-0.5 leading-relaxed font-sans">{description}</div>
+      <div class="text-[0.6875rem] text-[#78716C] mt-0.5 leading-relaxed font-sans">{description}</div>
     </div>
   </label>
 

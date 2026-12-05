@@ -498,7 +498,7 @@
     <!-- Continuous Scroll Viewport Container -->
     <div
       id="pdf-sheet-viewport"
-      class="p-4 sm:p-8 md:p-10 bg-[#EDEBE6] overflow-y-auto max-h-[760px] custom-scrollbar relative flex flex-col items-center gap-6"
+      class="p-4 sm:p-8 md:p-10 bg-[#EDEBE6] overflow-y-auto max-h-[47.5rem] custom-scrollbar relative flex flex-col items-center gap-6"
     >
       {#if isLoading}
         <div class="flex flex-col items-center justify-center py-24 space-y-3">
@@ -510,7 +510,7 @@
           <div class="text-rose-600 font-bold text-sm mb-2">Не удалось отобразить PDF в интерактивном предпросмотре</div>
           <p class="text-xs text-[#78716C] font-mono leading-relaxed mb-3">{loadError}</p>
           {#if fileInfo && fileInfo.size > MAX_PREVIEW_FILE_SIZE}
-            <p class="text-[11px] text-[#A8A29E] leading-relaxed">
+            <p class="text-[0.6875rem] text-[#A8A29E] leading-relaxed">
               Файлы размером свыше 100 МБ не загружаются в браузерный предпросмотр для предотвращения переполнения оперативной памяти. Обезличивание документа по-прежнему доступно по кнопке внизу.
             </p>
           {/if}
@@ -523,7 +523,7 @@
             style="width: {page.width}px; height: {page.height}px;"
           >
             <!-- Page Number Pill -->
-            <div class="absolute top-3 right-3 font-mono text-[10px] text-[#A8A29E] bg-[#FAF9F5] border border-[#E8E7E3] px-2 py-0.5 z-10 pointer-events-none select-none">
+            <div class="absolute top-3 right-3 font-mono text-[0.625rem] text-[#A8A29E] bg-[#FAF9F5] border border-[#E8E7E3] px-2 py-0.5 z-10 pointer-events-none select-none">
               Стр. {page.pageNum} из {pagesData.length}
             </div>
 
@@ -549,7 +549,7 @@
                   onclick={() => toggleInstance(ent)}
                   onmouseenter={(e) => handleChipHover(e, ent)}
                   onmouseleave={handleChipLeave}
-                  class="absolute pointer-events-auto px-1 py-0.5 rounded-[2px] border font-mono font-medium text-[11px] leading-tight cursor-pointer transition-all duration-150 text-left overflow-hidden text-ellipsis whitespace-nowrap {markClass} hover:scale-[1.02]"
+                  class="absolute pointer-events-auto px-1 py-0.5 rounded-[2px] border font-mono font-medium text-[0.6875rem] leading-tight cursor-pointer transition-all duration-150 text-left overflow-hidden text-ellipsis whitespace-nowrap {markClass} hover:scale-[1.02]"
                   style="left: {ent.cssRect.left}px; top: {ent.cssRect.top}px; min-width: {ent.cssRect.width}px; height: {ent.cssRect.height}px;"
                 >
                   {#if isDisabled}
@@ -576,7 +576,7 @@
           class="fixed z-50 pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2 bg-[#1C1917] text-white p-3.5 shadow-2xl border border-stone-700 rounded-none max-w-sm font-sans animate-fade-in"
           style="left: {hoveredEntity.x}px; top: {hoveredEntity.y}px;"
         >
-          <div class="flex items-center justify-between gap-2 border-b border-stone-700 pb-2 mb-2 font-mono text-[10px]">
+          <div class="flex items-center justify-between gap-2 border-b border-stone-700 pb-2 mb-2 font-mono text-[0.625rem]">
             <div class="flex items-center space-x-1.5">
               <span
                 class="px-1.5 py-0.5 {hoveredEntity.isDisabled
@@ -588,32 +588,32 @@
               <span
                 class="px-1.5 py-0.5 {hoveredEntity.isDisabled
                   ? 'bg-stone-800 border border-stone-600 text-stone-400'
-                  : 'bg-emerald-950 border border-emerald-600 text-emerald-300'} text-[9px] font-bold"
+                  : 'bg-emerald-950 border border-emerald-600 text-emerald-300'} text-[0.5625rem] font-bold"
               >
                 {hoveredEntity.isDisabled ? '▫ ОТКЛЮЧЕНО' : '▪ ПДн СКРЫТО'}
               </span>
             </div>
-            <span class="text-stone-400 text-[10px]">
+            <span class="text-stone-400 text-[0.625rem]">
               Вымарывание PDF
             </span>
           </div>
 
           <div class="space-y-1.5 text-xs">
             <div class="flex items-start justify-between gap-2">
-              <span class="text-stone-400 font-mono text-[11px] shrink-0">До:</span>
-              <span class="font-mono text-rose-300 text-[11px] break-all text-right font-medium">
+              <span class="text-stone-400 font-mono text-[0.6875rem] shrink-0">До:</span>
+              <span class="font-mono text-rose-300 text-[0.6875rem] break-all text-right font-medium">
                 {hoveredEntity.original}
               </span>
             </div>
             <div class="flex items-start justify-between gap-2">
-              <span class="text-stone-400 font-mono text-[11px] shrink-0">После сокрытия:</span>
-              <span class="font-mono {hoveredEntity.isDisabled ? 'text-stone-400 line-through' : 'text-emerald-300'} text-[11px] break-all text-right font-medium">
+              <span class="text-stone-400 font-mono text-[0.6875rem] shrink-0">После сокрытия:</span>
+              <span class="font-mono {hoveredEntity.isDisabled ? 'text-stone-400 line-through' : 'text-emerald-300'} text-[0.6875rem] break-all text-right font-medium">
                 {hoveredEntity.isDisabled ? hoveredEntity.original : hoveredEntity.anonymized}
               </span>
             </div>
           </div>
 
-          <div class="mt-2.5 pt-2 border-t border-stone-800 text-[10px] text-stone-400 font-mono flex items-center gap-1.5">
+          <div class="mt-2.5 pt-2 border-t border-stone-800 text-[0.625rem] text-stone-400 font-mono flex items-center gap-1.5">
             <svg class="w-3 h-3 text-stone-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>

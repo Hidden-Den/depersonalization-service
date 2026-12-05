@@ -18,7 +18,7 @@
     </div>
     <div class="flex items-center space-x-2">
       <span class="text-sm font-bold tracking-tight text-[#1C1917]">Деперсонализация</span>
-      <span id="app-env-badge" class="text-[11px] font-mono font-medium px-2 py-0.5 rounded bg-[#F0EFEB] border border-[#E8E7E3] text-[#44403C]">
+      <span id="app-env-badge" class="text-[0.6875rem] font-mono font-medium px-2 py-0.5 rounded bg-[#F0EFEB] border border-[#E8E7E3] text-[#44403C]">
         {envBadge}
       </span>
     </div>
@@ -89,7 +89,7 @@
         id="btn-zoom-reset"
         type="button"
         onclick={() => zoomState.resetZoom()}
-        class="h-full px-2 flex items-center justify-center font-mono text-[11px] font-semibold text-[#1C1917] border-x border-[#E8E7E3] hover:bg-[#F0EFEB] pressable cursor-pointer min-w-[44px] text-center"
+        class="h-full px-2 flex items-center justify-center font-mono text-[0.6875rem] font-semibold text-[#1C1917] border-x border-[#E8E7E3] hover:bg-[#F0EFEB] pressable cursor-pointer min-w-[2.75rem] text-center"
         title="Сбросить масштаб"
       >
         <span>{Math.round(zoomState.currentZoom * 100)}%</span>

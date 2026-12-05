@@ -142,7 +142,7 @@
       </ModalHeader>
 
       <div class="border border-[#E8E7E3] bg-[#FAF9F5] rounded-lg p-3 space-y-2">
-        <div class="text-[11px] font-semibold text-[#78716C] uppercase tracking-wider">
+        <div class="text-[0.6875rem] font-semibold text-[#78716C] uppercase tracking-wider">
           Сохраненные файлы
         </div>
 
@@ -155,7 +155,7 @@
                   <div class="text-xs font-mono font-medium text-[#1C1917] truncate select-all" title={file.path}>
                     {getFileName(file.path)}
                   </div>
-                  <div class="text-[10px] text-[#78716C] font-mono truncate select-all" title={file.path}>
+                  <div class="text-[0.625rem] text-[#78716C] font-mono truncate select-all" title={file.path}>
                     {getDirectory(file.path)}
                   </div>
                 </div>
@@ -163,7 +163,7 @@
               <button
                 type="button"
                 onclick={() => handleRevealFile(file.path)}
-                class="px-2 py-1 bg-[#FAF9F5] hover:bg-[#F5F5F4] border border-[#E8E7E3] hover:border-[#1C1917] text-[#1C1917] text-[11px] font-medium rounded shadow-2xs pressable shrink-0 cursor-pointer"
+                class="px-2 py-1 bg-[#FAF9F5] hover:bg-[#F5F5F4] border border-[#E8E7E3] hover:border-[#1C1917] text-[#1C1917] text-[0.6875rem] font-medium rounded shadow-2xs pressable shrink-0 cursor-pointer"
                 title={file.title}
               >
                 Показать
@@ -196,7 +196,7 @@
             <code>{secret.value}</code>
           </div>
           {#if secret.hint}
-            <div class="text-[11px] text-[#78716C] leading-normal font-sans">{secret.hint}</div>
+            <div class="text-[0.6875rem] text-[#78716C] leading-normal font-sans">{secret.hint}</div>
           {/if}
         </div>
       {/each}

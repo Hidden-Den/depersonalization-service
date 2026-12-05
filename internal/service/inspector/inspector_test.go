@@ -12,12 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/charmap"
 
 	"dep_service/internal/domain"
 	"dep_service/internal/service/inspector"
+	"dep_service/pkg/formats"
 )
 
 func TestInspect_EmptyPath(t *testing.T) {
@@ -1286,6 +1288,32 @@ func TestInspect_FreeTextColumnEntity(t *testing.T) {
 	afterComment := info.Sheets[0].PreviewRows[0].After[1]
 	if !strings.Contains(afterComment, "Перезвоните") || !strings.Contains(afterComment, "[ФИО_") || !strings.Contains(afterComment, "[Тел_") {
 		t.Fatalf("expected partial tokenization preserving non-PII text, got %q", afterComment)
+	}
+}
+
+func TestInspect_PDFSnippetValidUTF8OnCyrillic(t *testing.T) {
+	tmpDir := t.TempDir()
+	pdfPath := filepath.Join(tmpDir, "cyrillic.pdf")
+
+	prefix := strings.Repeat("Тестовый длинный кириллический текст без персональных данных. ", 25)
+	stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%suser@example.com %s) Tj ET", prefix, prefix)
+	if err := os.WriteFile(pdfPath, buildTestPDF(stream), 0644); err != nil {
+		t.Fatalf("write pdf: %v", err)
+	}
+
+	svc := inspector.New()
+	info, err := svc.Inspect(context.Background(), pdfPath)
+	if err != nil {
+		t.Fatalf("Inspect failed: %v", err)
+	}
+	if info.PDFRedactedSnippet == "" || strings.Contains(info.PDFRedactedSnippet, "user@example.com") {
+		t.Fatalf("expected non-empty redacted snippet without raw email, got %q", info.PDFRedactedSnippet)
+	}
+	if !strings.Contains(info.PDFRedactedSnippet, formats.BlackoutMarker) {
+		t.Fatalf("expected blackout marker in PDFRedactedSnippet, got %q", info.PDFRedactedSnippet)
+	}
+	if !utf8.ValidString(info.PDFRedactedSnippet) {
+		t.Fatalf("PDFRedactedSnippet contains invalid UTF-8: %q", info.PDFRedactedSnippet)
 	}
 }
 

@@ -205,13 +205,13 @@
     {#if restoreState.dataPath}
       {@render pill('Готов', 'emerald')}
     {:else}
-      <span class="text-[10px] font-mono text-[#A8A29E]">Таблица / Текст</span>
+      <span class="text-[0.625rem] font-mono text-[#A8A29E]">Таблица / Текст</span>
     {/if}
   {/snippet}
 
   {#snippet keyStatus()}
     {#if !restoreState.keyPath}
-      <span class="text-[10px] bg-stone-100 border border-[#E8E7E3] px-2 py-0.5 rounded whitespace-nowrap text-[#78716C] font-mono">.depmap</span>
+      <span class="text-[0.625rem] bg-stone-100 border border-[#E8E7E3] px-2 py-0.5 rounded whitespace-nowrap text-[#78716C] font-mono">.depmap</span>
     {:else if restoreState.isInspectingKey}
       {@render pill('Проверка...', 'amber', true)}
     {:else if isKeyValid}
@@ -222,7 +222,7 @@
   {/snippet}
 
   {#snippet fileCard(slot: FileSlot)}
-    <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 shadow-xs flex flex-col justify-between min-h-[260px]">
+    <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 shadow-xs flex flex-col justify-between min-h-[16.25rem]">
       <div>
         <div class="flex items-center justify-between text-xs text-[#78716C] mb-3 h-6 shrink-0">
           <span class="font-semibold text-[#1C1917] tracking-tight">{slot.title}</span>
@@ -233,7 +233,7 @@
           <div class="flex flex-col items-center justify-center p-6 text-center bg-[#FAF9F5] border border-[#E8E7E3] rounded-lg gap-2.5 select-none hover-sheen">
             <div class="w-6 h-6 border-2 border-[#E8E7E3] border-t-[#1C1917] rounded-full animate-spin"></div>
             <div class="font-semibold text-xs text-[#1C1917]">Чтение структуры...</div>
-            <div class="text-[11px] text-[#78716C]">Определение строк и колонок</div>
+            <div class="text-[0.6875rem] text-[#78716C]">Определение строк и колонок</div>
           </div>
         {:else if !slot.path}
           <div
@@ -252,7 +252,7 @@
           >
             <Icon name={slot.icon} class="w-8 h-8 text-stone-400 group-hover:text-stone-700 transition-colors mb-2" strokeWidth={1.5} />
             <div class="font-semibold text-xs text-[#1C1917]">{slot.emptyTitle}</div>
-            <div class="text-[11px] text-[#A8A29E] mt-0.5 mb-3.5">{slot.emptyHint}</div>
+            <div class="text-[0.6875rem] text-[#A8A29E] mt-0.5 mb-3.5">{slot.emptyHint}</div>
             <button
               type="button"
               onclick={(e) => {
@@ -341,11 +341,11 @@
     })}
 
     <!-- Пароль и запуск -->
-    <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 shadow-xs flex flex-col justify-between min-h-[260px]">
+    <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 shadow-xs flex flex-col justify-between min-h-[16.25rem]">
       <div>
         <div class="flex items-center justify-between text-xs text-[#78716C] mb-3 h-6 shrink-0">
           <span class="font-semibold text-[#1C1917] tracking-tight">Пароль ключа</span>
-          <span class="text-[10px] bg-stone-100 border border-[#E8E7E3] px-2 py-0.5 rounded whitespace-nowrap text-[#78716C] font-mono">AES-256</span>
+          <span class="text-[0.625rem] bg-stone-100 border border-[#E8E7E3] px-2 py-0.5 rounded whitespace-nowrap text-[#78716C] font-mono">AES-256</span>
         </div>
 
         <div class="space-y-2">
@@ -362,15 +362,15 @@
             }}
           />
           {#if isPasswordError}
-            <p class="text-[11px] text-rose-600 font-sans mt-1.5 flex items-center gap-1">
+            <p class="text-[0.6875rem] text-rose-600 font-sans mt-1.5 flex items-center gap-1">
               <span>Неверный пароль ключа</span>
             </p>
           {:else if isKeyValid}
-            <p class="text-[11px] text-emerald-700 font-sans mt-1.5 flex items-center gap-1">
+            <p class="text-[0.6875rem] text-emerald-700 font-sans mt-1.5 flex items-center gap-1">
               <span>Ключ готов к восстановлению</span>
             </p>
           {:else}
-            <p class="text-[11px] text-[#A8A29E] mt-1.5 font-sans">
+            <p class="text-[0.6875rem] text-[#A8A29E] mt-1.5 font-sans">
               {restoreState.keyPath ? 'Введите пароль для расшифровки' : 'Сначала укажите файл и ключ'}
             </p>
           {/if}

@@ -65,17 +65,34 @@ func migrateLegacyAuditLog(legacyPath, defaultPath string) error {
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(defaultPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	out, err := os.CreateTemp(filepath.Dir(defaultPath), ".audit-migrate-*.tmp")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	tmpPath := out.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = out.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}
 	_ = in.Close()
-	_ = out.Close()
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	_ = setSecurePerm(tmpPath, 0600)
+	if err := os.Rename(tmpPath, defaultPath); err != nil {
+		return err
+	}
+	committed = true
 	_ = setSecurePerm(defaultPath, 0600)
 	_ = os.Remove(legacyPath)
 	return nil
@@ -245,7 +262,7 @@ func (l *AuditLogger) ReadRecent(limit int) ([]AuditRecord, error) {
 	return reversed, nil
 }
 
-// ExportTo copies the audit log file to the specified destPath.
+// ExportTo copies the audit log file to the specified destPath atomically with 0600 permissions.
 func (l *AuditLogger) ExportTo(destPath string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -254,31 +271,67 @@ func (l *AuditLogger) ExportTo(destPath string) error {
 		return errors.New("destination path cannot be empty")
 	}
 
-	src, err := os.Open(l.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return os.WriteFile(destPath, []byte{}, 0644)
-		}
-		return fmt.Errorf("failed to open source audit log: %w", err)
+	absSrc, _ := filepath.Abs(filepath.Clean(l.path))
+	absDst, _ := filepath.Abs(filepath.Clean(destPath))
+	if absSrc == absDst {
+		return errors.New("destination path cannot be the same as active audit log")
 	}
-	defer src.Close()
+	if s1, e1 := os.Stat(l.path); e1 == nil {
+		if s2, e2 := os.Stat(destPath); e2 == nil && os.SameFile(s1, s2) {
+			return errors.New("destination path cannot be the same as active audit log")
+		}
+	}
 
 	destDir := filepath.Dir(destPath)
 	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
-	dst, err := os.Create(destPath)
+	tmpFile, err := os.CreateTemp(destDir, ".audit-export-*.tmp")
 	if err != nil {
-		return fmt.Errorf("failed to create destination file: %w", err)
+		return fmt.Errorf("failed to create temporary export file: %w", err)
 	}
-	defer dst.Close()
+	tmpPath := tmpFile.Name()
+	tmpClosed := false
+	cleanupTmp := func() {
+		if !tmpClosed {
+			tmpClosed = true
+			_ = tmpFile.Close()
+		}
+		_ = os.Remove(tmpPath)
+	}
+	_ = setSecurePerm(tmpPath, 0600)
 
-	if _, err := io.Copy(dst, src); err != nil {
-		return fmt.Errorf("failed to copy audit log: %w", err)
+	src, err := os.Open(l.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			cleanupTmp()
+			return fmt.Errorf("failed to open source audit log: %w", err)
+		}
+	} else {
+		_, copyErr := io.Copy(tmpFile, src)
+		_ = src.Close()
+		if copyErr != nil {
+			cleanupTmp()
+			return fmt.Errorf("failed to copy audit log: %w", copyErr)
+		}
 	}
 
-	return dst.Sync()
+	if err := tmpFile.Sync(); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("failed to sync exported audit log: %w", err)
+	}
+	tmpClosed = true
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to close exported audit log: %w", err)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to finalize exported audit log: %w", err)
+	}
+	_ = setSecurePerm(destPath, 0600)
+	return nil
 }
 
 // ComputeFileSHA256 computes the hex-encoded SHA-256 hash of a file

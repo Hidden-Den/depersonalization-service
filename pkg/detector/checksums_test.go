@@ -85,3 +85,12 @@ func TestCardValidation(t *testing.T) {
 		t.Fatalf("expected short number to be invalid card")
 	}
 }
+
+func TestCleanDigits_ASCIIOnlyAndZeroSNILSRejected(t *testing.T) {
+	if got := CleanDigits("٠١٢٣٤٥٦٧٨٩-123"); got != "123" {
+		t.Fatalf("expected non-ASCII Unicode digits to be ignored, got %q", got)
+	}
+	if ValidateSNILS("000-000-000 00") {
+		t.Fatalf("expected all-zero SNILS 000-000-000 00 to be invalid")
+	}
+}

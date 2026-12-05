@@ -3,15 +3,14 @@ package detector
 import (
 	"strconv"
 	"strings"
-	"unicode"
 )
 
-// CleanDigits extracts only decimal digit characters from s.
+// CleanDigits extracts only ASCII decimal digit characters from s.
 func CleanDigits(s string) string {
 	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsDigit(r) {
-			b.WriteRune(r)
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			b.WriteByte(s[i])
 		}
 	}
 	return b.String()
@@ -27,6 +26,9 @@ func ValidateSNILS(snils string) bool {
 		return false
 	}
 	num, _ := strconv.ParseInt(digits[:9], 10, 64)
+	if num == 0 {
+		return false
+	}
 	if num <= 1001998 {
 		return true
 	}

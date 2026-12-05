@@ -887,3 +887,73 @@ func TestRestorer_Restore_Excel_HeavilyModifiedByExternalPipeline(t *testing.T) 
 		t.Errorf("Risk_Flag corrupted: got %q", riskVal)
 	}
 }
+
+func TestRestorer_KeyPathCollisionAndAtomicOverwrite(t *testing.T) {
+	tmpDir := t.TempDir()
+	inPath := filepath.Join(tmpDir, "anon.text")
+	keyPath := filepath.Join(tmpDir, "anon.depmap")
+	restPath := filepath.Join(tmpDir, "restored.text")
+
+	if err := os.WriteFile(inPath, []byte("Email: [Email_0001]\n"), 0644); err != nil {
+		t.Fatalf("write anon: %v", err)
+	}
+	dm := depmap.New("anon.text")
+	dm.Put("[Email_0001]", "user@example.com")
+	if err := dm.SaveFile(keyPath, "StrongPass!123"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+	origKeyBytes, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read key: %v", err)
+	}
+
+	rest := restorer.New(keymanager.New())
+	if _, err := rest.Restore(context.Background(), domain.RestoreOptions{
+		InputPath:  inPath,
+		KeyPath:    keyPath,
+		Password:   "StrongPass!123",
+		OutputPath: keyPath,
+	}, nil); err == nil {
+		t.Fatalf("expected error when OutputPath == KeyPath")
+	}
+	afterKeyBytes, _ := os.ReadFile(keyPath)
+	if string(afterKeyBytes) != string(origKeyBytes) {
+		t.Fatalf("key file was modified on rejected collision")
+	}
+
+	// Atomic overwrite: pre-existing restPath survives wrong-password failure.
+	sentinel := "KEEP_ME_ON_ERROR"
+	if err := os.WriteFile(restPath, []byte(sentinel), 0644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
+	}
+	if _, err := rest.Restore(context.Background(), domain.RestoreOptions{
+		InputPath:  inPath,
+		KeyPath:    keyPath,
+		Password:   "WrongPass!123",
+		OutputPath: restPath,
+	}, nil); err == nil {
+		t.Fatalf("expected error on wrong password")
+	}
+	gotSentinel, _ := os.ReadFile(restPath)
+	if string(gotSentinel) != sentinel {
+		t.Fatalf("pre-existing OutputPath was overwritten on error: got %q", string(gotSentinel))
+	}
+
+	// Valid .text restore succeeds.
+	res, err := rest.Restore(context.Background(), domain.RestoreOptions{
+		InputPath:  inPath,
+		KeyPath:    keyPath,
+		Password:   "StrongPass!123",
+		OutputPath: restPath,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Restore .text failed: %v", err)
+	}
+	if res.RestoredCells != 1 {
+		t.Errorf("expected 1 restored token, got %d", res.RestoredCells)
+	}
+	restored, _ := os.ReadFile(restPath)
+	if !strings.Contains(string(restored), "user@example.com") {
+		t.Errorf("expected restored email in .text output, got %q", string(restored))
+	}
+}

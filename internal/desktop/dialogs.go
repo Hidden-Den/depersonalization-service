@@ -23,16 +23,16 @@ func (a *DesktopApp) SelectFile() (string, error) {
 	if goruntime.GOOS != "darwin" {
 		filters = []runtime.FileFilter{
 			{
-				DisplayName: "Все поддерживаемые форматы (*.xlsx, *.xlsb, *.ods, *.xods, *.xls, *.csv, *.docx, *.odt, *.txt, *.pdf)",
-				Pattern:     "*.xlsx;*.xlsb;*.ods;*.xods;*.xls;*.csv;*.tsv;*.docx;*.odt;*.txt;*.pdf",
+				DisplayName: "Все поддерживаемые форматы (*.xlsx, *.xlsb, *.ods, *.xods, *.xls, *.csv, *.docx, *.odt, *.txt, *.text, *.pdf)",
+				Pattern:     "*.xlsx;*.xlsb;*.ods;*.xods;*.xls;*.csv;*.tsv;*.docx;*.odt;*.txt;*.text;*.pdf",
 			},
 			{
 				DisplayName: "Таблицы Excel и ODS (*.xlsx, *.xlsb, *.ods, *.xods, *.xls, *.csv)",
 				Pattern:     "*.xlsx;*.xlsb;*.ods;*.xods;*.xls;*.csv;*.tsv",
 			},
 			{
-				DisplayName: "Текстовые документы (*.docx, *.odt, *.txt)",
-				Pattern:     "*.docx;*.odt;*.txt",
+				DisplayName: "Текстовые документы (*.docx, *.odt, *.txt, *.text)",
+				Pattern:     "*.docx;*.odt;*.txt;*.text",
 			},
 			{
 				DisplayName: "Документы PDF (*.pdf)",
@@ -103,9 +103,9 @@ func (a *DesktopApp) SaveFileDialog(defaultName string) (string, error) {
 			filters = []runtime.FileFilter{
 				{DisplayName: "Документ OpenDocument Text (*.odt)", Pattern: "*.odt"},
 			}
-		case ".txt":
+		case ".txt", ".text":
 			filters = []runtime.FileFilter{
-				{DisplayName: "Текстовый документ (*.txt)", Pattern: "*.txt"},
+				{DisplayName: "Текстовый документ (*.txt, *.text)", Pattern: "*.txt;*.text"},
 			}
 		case ".pdf":
 			filters = []runtime.FileFilter{
@@ -254,16 +254,29 @@ func (a *DesktopApp) OpenContainingFolder(targetPath string) error {
 	if strings.TrimSpace(targetPath) == "" {
 		return errors.New("path cannot be empty")
 	}
+	cleanPath := filepath.Clean(targetPath)
+	if cleanPath == "." {
+		return errors.New("path cannot be empty")
+	}
+	if _, err := os.Stat(cleanPath); err != nil {
+		return fmt.Errorf("path not found: %w", err)
+	}
 
-	dir := filepath.Dir(targetPath)
+	dir := filepath.Dir(cleanPath)
+	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "darwin":
-		return exec.Command("open", "-R", targetPath).Start()
+		cmd = exec.Command("open", "-R", cleanPath)
 	case "windows":
-		return exec.Command("explorer.exe", "/select,", targetPath).Start()
+		cmd = exec.Command("explorer.exe", "/select,"+filepath.FromSlash(cleanPath))
 	default:
-		return exec.Command("xdg-open", dir).Start()
+		cmd = exec.Command("xdg-open", dir)
 	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 func detectOS() string {

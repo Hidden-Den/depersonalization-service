@@ -98,30 +98,41 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		var replacements []textReplacement
 
 		for _, p := range paras {
-			for _, n := range p.nodes {
-				curText := n.text
-				totalNodeRestored := 0
-
-				if len(pairs) > 0 {
-					newText, count := replaceTokensSinglePass(curText, pairs)
-					if count > 0 {
-						curText = newText
-						totalNodeRestored += count
+			if len(p.nodes) == 0 || len(pairs) == 0 {
+				continue
+			}
+			// Process contiguous non-element text runs so element nodes (<text:s/>, <text:tab/>, etc.) stay intact.
+			for start := 0; start < len(p.nodes); {
+				if p.nodes[start].isElement {
+					start++
+					continue
+				}
+				end := start + 1
+				for end < len(p.nodes) && !p.nodes[end].isElement {
+					end++
+				}
+				spanNodes := p.nodes[start:end]
+				origTexts := make([]string, len(spanNodes))
+				for i, n := range spanNodes {
+					origTexts[i] = n.text
+				}
+				newTexts, count := restoreRunSplitTokens(origTexts, pairs)
+				if count > 0 {
+					restoredCount += count
+					for i, n := range spanNodes {
+						if newTexts[i] == n.text {
+							continue
+						}
+						var escBuf bytes.Buffer
+						_ = xml.EscapeText(&escBuf, []byte(newTexts[i]))
+						replacements = append(replacements, textReplacement{
+							start:   int(n.startOffset),
+							end:     int(n.endOffset),
+							newText: escBuf.Bytes(),
+						})
 					}
 				}
-
-				if totalNodeRestored > 0 {
-					restoredCount += totalNodeRestored
-
-					var escBuf bytes.Buffer
-					_ = xml.EscapeText(&escBuf, []byte(curText))
-
-					replacements = append(replacements, textReplacement{
-						start:   int(n.startOffset),
-						end:     int(n.endOffset),
-						newText: escBuf.Bytes(),
-					})
-				}
+				start = end
 			}
 		}
 

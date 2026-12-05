@@ -105,36 +105,35 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 		var replacements []textReplacement
 
 		for _, p := range paras {
-			for _, n := range p.nodes {
-				curText := n.text
-				totalNodeRestored := 0
-
-				if len(pairs) > 0 {
-					newText, count := replaceTokensSinglePass(curText, pairs)
-					if count > 0 {
-						curText = newText
-						totalNodeRestored += count
-					}
+			if len(p.nodes) == 0 || len(pairs) == 0 {
+				continue
+			}
+			origTexts := make([]string, len(p.nodes))
+			for i, n := range p.nodes {
+				origTexts[i] = n.text
+			}
+			newTexts, count := restoreRunSplitTokens(origTexts, pairs)
+			if count == 0 {
+				continue
+			}
+			restoredCount += count
+			for i, n := range p.nodes {
+				if newTexts[i] == n.text {
+					continue
 				}
-
-				if totalNodeRestored > 0 {
-					restoredCount += totalNodeRestored
-
-					var replBytes []byte
-					if curText == "" {
-						replBytes = []byte("<w:t></w:t>")
-					} else {
-						var escBuf bytes.Buffer
-						_ = xml.EscapeText(&escBuf, []byte(curText))
-						replBytes = []byte(fmt.Sprintf(`<w:t xml:space="preserve">%s</w:t>`, escBuf.String()))
-					}
-
-					replacements = append(replacements, textReplacement{
-						start:   n.startOffset,
-						end:     n.endOffset,
-						newText: replBytes,
-					})
+				var replBytes []byte
+				if newTexts[i] == "" {
+					replBytes = []byte("<w:t></w:t>")
+				} else {
+					var escBuf bytes.Buffer
+					_ = xml.EscapeText(&escBuf, []byte(newTexts[i]))
+					replBytes = []byte(fmt.Sprintf(`<w:t xml:space="preserve">%s</w:t>`, escBuf.String()))
 				}
+				replacements = append(replacements, textReplacement{
+					start:   n.startOffset,
+					end:     n.endOffset,
+					newText: replBytes,
+				})
 			}
 		}
 
@@ -178,11 +177,24 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 	return restoredCount, nil
 }
 
-// replaceTokensSinglePass replaces tokens with original values in a single pass,
-// ensuring that restored original text is never subject to subsequent token matching (preventing cascade replacement).
-func replaceTokensSinglePass(text string, pairs []tokenOrigPair) (string, int) {
-	if len(pairs) == 0 || len(text) == 0 {
-		return text, 0
+// restoreRunSplitTokens performs single-pass token replacement across a slice of
+// contiguous XML text-run strings, handling tokens split across multiple runs.
+func restoreRunSplitTokens(nodeTexts []string, pairs []tokenOrigPair) ([]string, int) {
+	if len(nodeTexts) == 0 || len(pairs) == 0 {
+		return nodeTexts, 0
+	}
+
+	nodeStarts := make([]int, len(nodeTexts))
+	nodeEnds := make([]int, len(nodeTexts))
+	var fullBuf strings.Builder
+	for i, t := range nodeTexts {
+		nodeStarts[i] = fullBuf.Len()
+		fullBuf.WriteString(t)
+		nodeEnds[i] = fullBuf.Len()
+	}
+	fullText := fullBuf.String()
+	if len(fullText) == 0 {
+		return nodeTexts, 0
 	}
 
 	type match struct {
@@ -190,7 +202,6 @@ func replaceTokensSinglePass(text string, pairs []tokenOrigPair) (string, int) {
 		end   int
 		orig  string
 	}
-
 	var matches []match
 	for _, p := range pairs {
 		if len(p.token) == 0 {
@@ -198,26 +209,20 @@ func replaceTokensSinglePass(text string, pairs []tokenOrigPair) (string, int) {
 		}
 		start := 0
 		for {
-			idx := strings.Index(text[start:], p.token)
+			idx := strings.Index(fullText[start:], p.token)
 			if idx == -1 {
 				break
 			}
 			mStart := start + idx
 			mEnd := mStart + len(p.token)
-			matches = append(matches, match{
-				start: mStart,
-				end:   mEnd,
-				orig:  p.orig,
-			})
+			matches = append(matches, match{start: mStart, end: mEnd, orig: p.orig})
 			start = mEnd
 		}
 	}
-
 	if len(matches) == 0 {
-		return text, 0
+		return nodeTexts, 0
 	}
 
-	// Sort matches: earlier start first, then longer match first
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].start == matches[j].start {
 			return matches[i].end > matches[j].end
@@ -225,7 +230,6 @@ func replaceTokensSinglePass(text string, pairs []tokenOrigPair) (string, int) {
 		return matches[i].start < matches[j].start
 	})
 
-	// Filter overlapping matches
 	var deduped []match
 	lastEnd := -1
 	for _, m := range matches {
@@ -235,17 +239,40 @@ func replaceTokensSinglePass(text string, pairs []tokenOrigPair) (string, int) {
 		}
 	}
 
-	var b strings.Builder
-	b.Grow(len(text))
-	lastIdx := 0
-	restored := 0
-	for _, m := range deduped {
-		b.WriteString(text[lastIdx:m.start])
-		b.WriteString(m.orig)
-		lastIdx = m.end
-		restored++
-	}
-	b.WriteString(text[lastIdx:])
+	updated := make([]string, len(nodeTexts))
+	copy(updated, nodeTexts)
 
-	return b.String(), restored
+	for i := len(deduped) - 1; i >= 0; i-- {
+		m := deduped[i]
+		firstIdx := -1
+		lastIdx := -1
+		for ni := range nodeTexts {
+			if nodeStarts[ni] == nodeEnds[ni] {
+				continue
+			}
+			if firstIdx == -1 && m.start < nodeEnds[ni] {
+				firstIdx = ni
+			}
+			if m.end <= nodeEnds[ni] {
+				lastIdx = ni
+				break
+			}
+		}
+		if firstIdx == -1 || lastIdx == -1 {
+			continue
+		}
+		localStart := m.start - nodeStarts[firstIdx]
+		localEnd := m.end - nodeStarts[lastIdx]
+		if firstIdx == lastIdx {
+			updated[firstIdx] = updated[firstIdx][:localStart] + m.orig + updated[firstIdx][localEnd:]
+		} else {
+			updated[firstIdx] = updated[firstIdx][:localStart] + m.orig
+			for k := firstIdx + 1; k < lastIdx; k++ {
+				updated[k] = ""
+			}
+			updated[lastIdx] = updated[lastIdx][localEnd:]
+		}
+	}
+
+	return updated, len(deduped)
 }

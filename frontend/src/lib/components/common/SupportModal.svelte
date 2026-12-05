@@ -68,7 +68,7 @@
       {/if}
     </div>
 
-    <div class="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+    <div class="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[0.6875rem] leading-relaxed text-amber-900">
       <Icon name="warning" class="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
       <span>Не отправляйте персональные данные: ни в тексте, ни на скриншотах.</span>
     </div>

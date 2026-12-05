@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dep_service/internal/domain"
+	"dep_service/internal/pathutil"
 	"dep_service/internal/service/keymanager"
 	"dep_service/pkg/audit"
 	"dep_service/pkg/depmap"
@@ -64,10 +65,6 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		restoredCount int
 	)
 
-	if strings.TrimSpace(inputPath) != "" {
-		sourceHash, _ = audit.ComputeFileSHA256(inputPath)
-	}
-
 	defer func() {
 		if r.audit == nil {
 			return
@@ -111,12 +108,22 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		return nil, errors.New("key file path cannot be empty")
 	}
 
-	if _, err := os.Stat(inputPath); err != nil {
+	inStat, err := os.Stat(inputPath)
+	if err != nil {
 		return nil, fmt.Errorf("input file not found: %w", err)
 	}
-	if _, err := os.Stat(keyPath); err != nil {
+	if inStat.IsDir() {
+		return nil, fmt.Errorf("input path is a directory: %s", inputPath)
+	}
+	keyStat, err := os.Stat(keyPath)
+	if err != nil {
 		return nil, fmt.Errorf("key file not found: %w", err)
 	}
+	if keyStat.IsDir() {
+		return nil, fmt.Errorf("key path is a directory: %s", keyPath)
+	}
+
+	sourceHash, _ = audit.ComputeFileSHA256(inputPath)
 
 	ext := strings.ToLower(filepath.Ext(inputPath))
 	if strings.TrimSpace(destPath) == "" {
@@ -128,8 +135,11 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		destPath = filepath.Join(dir, base+"_restored"+ext)
 	}
 
-	if filepath.Clean(inputPath) == filepath.Clean(destPath) {
+	if pathutil.PathsEqual(inputPath, destPath) {
 		return nil, errors.New("output path cannot be the same as input path")
+	}
+	if pathutil.PathsEqual(keyPath, destPath) {
+		return nil, errors.New("output path cannot be the same as key path")
 	}
 
 	if ctx != nil && ctx.Err() != nil {
@@ -161,7 +171,7 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		_ = f.Close()
 	}
 	isZip := bytes.Equal(header[:], []byte{'P', 'K', 0x03, 0x04})
-	if (ext == ".csv" || ext == ".tsv" || ext == ".txt") && isZip {
+	if (ext == ".csv" || ext == ".tsv" || ext == ".txt" || ext == ".text") && isZip {
 		// File was saved with a text extension but contains a ZIP package (XLSX, ODS, or DOCX)
 		origExt := strings.ToLower(filepath.Ext(dm.OriginalFileName))
 		if origExt == ".xlsx" || origExt == ".xlsm" || origExt == ".xls" || origExt == ".xlsb" || origExt == "" {
@@ -182,51 +192,65 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 	}
 
 	switch ext {
+	case ".csv", ".tsv", ".xlsx", ".xlsm", ".xltx", ".xltm", ".ods", ".xods", ".docx", ".odt", ".txt", ".text":
+	default:
+		return nil, fmt.Errorf("%w: unsupported file extension for restoration: %s", domain.ErrUnsupportedFormat, ext)
+	}
+
+	destDir := filepath.Dir(destPath)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create destination directory: %w", err)
+	}
+	tmpFile, err := os.CreateTemp(destDir, ".dep-restore-*"+ext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temporary destination file: %w", err)
+	}
+	tmpDestPath := tmpFile.Name()
+	tmpClosed := false
+	closeTmp := func() error {
+		if !tmpClosed {
+			tmpClosed = true
+			return tmpFile.Close()
+		}
+		return nil
+	}
+	cleanupTmp := func() {
+		_ = closeTmp()
+		_ = os.Remove(tmpDestPath)
+	}
+
+	switch ext {
 	case ".csv", ".tsv":
-		inFile, err := os.Open(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open input file: %w", err)
+		inFile, openErr := os.Open(inputPath)
+		if openErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to open input file: %w", openErr)
 		}
 		defer inFile.Close()
 
-		outFile, err := os.Create(destPath)
+		restoredCount, err = formats.RestoreCSV(ctx, inFile, tmpFile, dm, true)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create destination file: %w", err)
-		}
-		outClosed := false
-		closeOut := func() error {
-			if !outClosed {
-				outClosed = true
-				return outFile.Close()
-			}
-			return nil
-		}
-		defer func() { _ = closeOut() }()
-
-		restoredCount, err = formats.RestoreCSV(ctx, inFile, outFile, dm, true)
-		if err != nil {
-			_ = closeOut()
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore csv: %w", err)
 		}
-		if closeErr := closeOut(); closeErr != nil {
-			_ = os.Remove(destPath)
-			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
-		}
 
 	case ".xlsx", ".xlsm", ".xltx", ".xltm":
+		if closeErr := closeTmp(); closeErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to prepare temporary file: %w", closeErr)
+		}
 		var onProg func(pct int, proc, total int)
 		if reporter != nil {
 			onProg = func(pct int, proc, total int) {
 				reporter(proc, total, pct)
 			}
 		}
-		restoredCount, err = formats.RestoreExcel(ctx, inputPath, destPath, dm, onProg)
+		restoredCount, err = formats.RestoreExcel(ctx, inputPath, tmpDestPath, dm, onProg)
 		if err != nil {
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
@@ -234,167 +258,111 @@ func (r *Restorer) Restore(ctx context.Context, opts domain.RestoreOptions, repo
 		}
 
 	case ".ods", ".xods":
-		inStat, err := os.Stat(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat input file: %w", err)
+		inStat, statErr := os.Stat(inputPath)
+		if statErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to stat input file: %w", statErr)
 		}
-
-		inFile, err := os.Open(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open input file: %w", err)
+		inFile, openErr := os.Open(inputPath)
+		if openErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to open input file: %w", openErr)
 		}
 		defer inFile.Close()
 
-		outFile, err := os.Create(destPath)
+		restoredCount, err = formats.RestoreODS(ctx, inFile, inStat.Size(), tmpFile, dm)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create destination file: %w", err)
-		}
-		outClosed := false
-		closeOut := func() error {
-			if !outClosed {
-				outClosed = true
-				return outFile.Close()
-			}
-			return nil
-		}
-		defer func() { _ = closeOut() }()
-
-		restoredCount, err = formats.RestoreODS(ctx, inFile, inStat.Size(), outFile, dm)
-		if err != nil {
-			_ = closeOut()
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore ods: %w", err)
 		}
-		if closeErr := closeOut(); closeErr != nil {
-			_ = os.Remove(destPath)
-			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
-		}
 
 	case ".docx":
-		inStat, err := os.Stat(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat input file: %w", err)
+		inStat, statErr := os.Stat(inputPath)
+		if statErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to stat input file: %w", statErr)
 		}
-
-		inFile, err := os.Open(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open input file: %w", err)
+		inFile, openErr := os.Open(inputPath)
+		if openErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to open input file: %w", openErr)
 		}
 		defer inFile.Close()
 
-		outFile, err := os.Create(destPath)
+		restoredCount, err = formats.RestoreDOCX(ctx, inFile, inStat.Size(), tmpFile, dm)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create destination file: %w", err)
-		}
-		outClosed := false
-		closeOut := func() error {
-			if !outClosed {
-				outClosed = true
-				return outFile.Close()
-			}
-			return nil
-		}
-		defer func() { _ = closeOut() }()
-
-		restoredCount, err = formats.RestoreDOCX(ctx, inFile, inStat.Size(), outFile, dm)
-		if err != nil {
-			_ = closeOut()
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore docx: %w", err)
 		}
-		if closeErr := closeOut(); closeErr != nil {
-			_ = os.Remove(destPath)
-			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
-		}
 
 	case ".odt":
-		inStat, err := os.Stat(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat input file: %w", err)
+		inStat, statErr := os.Stat(inputPath)
+		if statErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to stat input file: %w", statErr)
 		}
-
-		inFile, err := os.Open(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open input file: %w", err)
+		inFile, openErr := os.Open(inputPath)
+		if openErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to open input file: %w", openErr)
 		}
 		defer inFile.Close()
 
-		outFile, err := os.Create(destPath)
+		restoredCount, err = formats.RestoreODT(ctx, inFile, inStat.Size(), tmpFile, dm)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create destination file: %w", err)
-		}
-		outClosed := false
-		closeOut := func() error {
-			if !outClosed {
-				outClosed = true
-				return outFile.Close()
-			}
-			return nil
-		}
-		defer func() { _ = closeOut() }()
-
-		restoredCount, err = formats.RestoreODT(ctx, inFile, inStat.Size(), outFile, dm)
-		if err != nil {
-			_ = closeOut()
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore odt: %w", err)
 		}
-		if closeErr := closeOut(); closeErr != nil {
-			_ = os.Remove(destPath)
-			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
-		}
 
-	case ".txt":
-		inFile, err := os.Open(inputPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open input file: %w", err)
+	case ".txt", ".text":
+		inFile, openErr := os.Open(inputPath)
+		if openErr != nil {
+			cleanupTmp()
+			return nil, fmt.Errorf("failed to open input file: %w", openErr)
 		}
 		defer inFile.Close()
 
-		outFile, err := os.Create(destPath)
+		restoredCount, err = formats.RestoreTXT(ctx, inFile, tmpFile, dm)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create destination file: %w", err)
-		}
-		outClosed := false
-		closeOut := func() error {
-			if !outClosed {
-				outClosed = true
-				return outFile.Close()
-			}
-			return nil
-		}
-		defer func() { _ = closeOut() }()
-
-		restoredCount, err = formats.RestoreTXT(ctx, inFile, outFile, dm)
-		if err != nil {
-			_ = closeOut()
-			_ = os.Remove(destPath)
+			cleanupTmp()
 			if errors.Is(err, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("failed to restore txt: %w", err)
 		}
-		if closeErr := closeOut(); closeErr != nil {
-			_ = os.Remove(destPath)
-			return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
-		}
+	}
 
-	default:
-		return nil, fmt.Errorf("%w: unsupported file extension for restoration: %s", domain.ErrUnsupportedFormat, ext)
+	if closeErr := closeTmp(); closeErr != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("failed to close destination file: %w", closeErr)
 	}
 
 	if ctx != nil && ctx.Err() != nil {
-		_ = os.Remove(destPath)
+		cleanupTmp()
 		return nil, ctx.Err()
+	}
+
+	mode := os.FileMode(0644)
+	if st, statErr := os.Stat(destPath); statErr == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := os.Chmod(tmpDestPath, mode); err != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("failed to set destination file permissions: %w", err)
+	}
+
+	if err := os.Rename(tmpDestPath, destPath); err != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("failed to finalize destination file: %w", err)
 	}
 
 	if reporter != nil {

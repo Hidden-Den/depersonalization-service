@@ -117,7 +117,7 @@
     if (seg.isItalic) classes.push('italic');
     if (seg.isUnderline) classes.push('underline underline-offset-2');
     if (seg.isStrike) classes.push('line-through');
-    if (seg.isCode) classes.push('font-mono bg-stone-100 px-1 py-0.5 rounded text-[13px]');
+    if (seg.isCode) classes.push('font-mono bg-stone-100 px-1 py-0.5 rounded text-[0.8125rem]');
     return classes.join(' ');
   }
 
@@ -251,12 +251,12 @@
       <!-- Word-like Document Canvas (Block-based scrolling container, no height collapse) -->
       <div
         id="word-sheet-viewport"
-        class="p-4 sm:p-8 md:p-10 bg-[#EDEBE6] overflow-y-auto max-h-[720px] custom-scrollbar relative"
+        class="p-4 sm:p-8 md:p-10 bg-[#EDEBE6] overflow-y-auto max-h-[45rem] custom-scrollbar relative"
       >
         <!-- Word Page Sheet (Full Height Block, grows with content) -->
         <div
           id="word-sheet-paper"
-          class="mx-auto w-full max-w-3xl bg-white shadow-lg border border-[#D5D3CC] p-6 sm:p-10 md:p-12 text-[#1C1917] font-sans text-[14px] sm:text-[15px] leading-[1.8] min-h-[300px] h-auto"
+          class="mx-auto w-full max-w-3xl bg-white shadow-lg border border-[#D5D3CC] p-6 sm:p-10 md:p-12 text-[#1C1917] font-sans text-sm sm:text-[0.9375rem] leading-[1.8] min-h-[18.75rem] h-auto"
         >
           {#if documentBlocks.length > 0}
             <!-- Structured Document Blocks: Paragraphs, Headings and Tables -->
@@ -266,7 +266,7 @@
                   <!-- Empty Paragraph Spacer preserving document vertical rhythm -->
                   <div class="h-4 my-1 select-none pointer-events-none"></div>
                 {:else if block.type === 'heading' && block.segments}
-                  <h3 class="mt-6 mb-2 font-bold {block.headingLevel === 1 ? 'text-[18px] sm:text-[19px]' : block.headingLevel === 2 ? 'text-[16px] sm:text-[17px]' : 'text-[15px] sm:text-[16px]'} text-[#1C1917] tracking-tight break-words {getAlignmentClass(block.alignment)}">
+                  <h3 class="mt-6 mb-2 font-bold {block.headingLevel === 1 ? 'text-lg sm:text-[1.1875rem]' : block.headingLevel === 2 ? 'text-base sm:text-[1.0625rem]' : 'text-[0.9375rem] sm:text-base'} text-[#1C1917] tracking-tight break-words {getAlignmentClass(block.alignment)}">
                     {#each block.segments as seg, sIdx}{#if !seg.isEntity}<span class="{getSegmentStyleClass(seg)}">{seg.text}</span>{:else}{@const gIdx = entityIndexMap[`${bIdx}_${sIdx}`] || 0}{@const isTypeDisabled = isEntityTypeDisabled(seg.type || '')}{@const markClass = isTypeDisabled
                         ? 'bg-stone-100 text-stone-600 border-dashed border-stone-400 hover:bg-stone-200 hover:border-stone-600'
                         : !isBefore
@@ -277,7 +277,7 @@
                         onmouseenter={(e) => handleMarkHover(e, seg)}
                         onmouseleave={handleMarkLeave}
                         onclick={() => toggleEntityType(seg.type || '')}
-                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[13.5px] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
+                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[0.84375rem] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
                       >{#if isTypeDisabled}<span class="line-through decoration-stone-400">{seg.original || seg.text}</span>{:else if !isBefore}{seg.anonymized || seg.text}{:else}{seg.original || seg.text}{/if}</button>{/if}{/each}
                   </h3>
                 {:else if block.type === 'paragraph' && block.segments}
@@ -292,7 +292,7 @@
                         onmouseenter={(e) => handleMarkHover(e, seg)}
                         onmouseleave={handleMarkLeave}
                         onclick={() => toggleEntityType(seg.type || '')}
-                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[13.5px] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
+                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[0.84375rem] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
                       >{#if isTypeDisabled}<span class="line-through decoration-stone-400">{seg.original || seg.text}</span>{:else if !isBefore}{seg.anonymized || seg.text}{:else}{seg.original || seg.text}{/if}</button>{/if}{/each}
                   </p>
                 {:else if block.type === 'table' && block.table}
@@ -314,7 +314,7 @@
                                     onmouseenter={(e) => handleMarkHover(e, seg)}
                                     onmouseleave={handleMarkLeave}
                                     onclick={() => toggleEntityType(seg.type || '')}
-                                    class="inline px-1 py-0.5 rounded-[3px] border font-medium text-[12px] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
+                                    class="inline px-1 py-0.5 rounded-[3px] border font-medium text-xs font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} {getSegmentStyleClass(seg)} hover:scale-[1.02]"
                                   >{#if isTypeDisabled}<span class="line-through decoration-stone-400">{seg.original || seg.text}</span>{:else if !isBefore}{seg.anonymized || seg.text}{:else}{seg.original || seg.text}{/if}</button>{/if}{/each}
                               </td>
                             {/each}
@@ -349,7 +349,7 @@
                         onmouseenter={(e) => handleMarkHover(e, seg)}
                         onmouseleave={handleMarkLeave}
                         onclick={() => toggleEntityType(seg.type || '')}
-                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[13.5px] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} hover:scale-[1.02]"
+                        class="inline px-1.5 py-0.5 rounded-[3px] border font-medium text-[0.84375rem] font-mono shadow-xs transition-all duration-150 cursor-pointer text-left align-baseline {markClass} hover:scale-[1.02]"
                       >
                         {#if isTypeDisabled}
                           <!-- When disabled, always show original text -->
@@ -379,7 +379,7 @@
                     <button
                       type="button"
                       onclick={() => toggleEntityType(snip.type)}
-                      class="bg-stone-100 text-stone-600 font-medium px-1.5 py-0.5 rounded-[3px] border border-dashed border-stone-400 transition hover:bg-stone-200 cursor-pointer font-mono text-[13px] line-through"
+                      class="bg-stone-100 text-stone-600 font-medium px-1.5 py-0.5 rounded-[3px] border border-dashed border-stone-400 transition hover:bg-stone-200 cursor-pointer font-mono text-[0.8125rem] line-through"
                     >
                       {snip.original}
                     </button>
@@ -387,7 +387,7 @@
                     <button
                       type="button"
                       onclick={() => toggleEntityType(snip.type)}
-                      class="bg-emerald-100/90 text-emerald-950 border-emerald-300 hover:bg-emerald-200 font-medium px-1.5 py-0.5 rounded-[3px] border transition cursor-pointer font-mono text-[13px]"
+                      class="bg-emerald-100/90 text-emerald-950 border-emerald-300 hover:bg-emerald-200 font-medium px-1.5 py-0.5 rounded-[3px] border transition cursor-pointer font-mono text-[0.8125rem]"
                     >
                       {snip.anonymized}
                     </button>
@@ -395,7 +395,7 @@
                     <button
                       type="button"
                       onclick={() => toggleEntityType(snip.type)}
-                      class="bg-amber-100/90 text-amber-950 font-medium px-1.5 py-0.5 rounded-[3px] border border-amber-300 transition hover:bg-amber-200 cursor-pointer font-mono text-[13px]"
+                      class="bg-amber-100/90 text-amber-950 font-medium px-1.5 py-0.5 rounded-[3px] border border-amber-300 transition hover:bg-amber-200 cursor-pointer font-mono text-[0.8125rem]"
                     >
                       {snip.original}
                     </button>
@@ -412,7 +412,7 @@
             class="fixed z-50 pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2 bg-[#1C1917] text-white p-3.5 shadow-2xl border border-stone-700 rounded-none max-w-sm font-sans animate-fade-in"
             style="left: {hoveredEntity.x}px; top: {hoveredEntity.y}px;"
           >
-            <div class="flex items-center justify-between gap-2 border-b border-stone-700 pb-2 mb-2 font-mono text-[10px]">
+            <div class="flex items-center justify-between gap-2 border-b border-stone-700 pb-2 mb-2 font-mono text-[0.625rem]">
               <div class="flex items-center space-x-1.5">
                 <span
                   class="px-1.5 py-0.5 {hoveredEntity.isDisabled
@@ -424,32 +424,32 @@
                 <span
                   class="px-1.5 py-0.5 {hoveredEntity.isDisabled
                     ? 'bg-amber-950 border border-amber-600 text-amber-300'
-                    : 'bg-emerald-950 border border-emerald-600 text-emerald-300'} text-[9px] font-bold"
+                    : 'bg-emerald-950 border border-emerald-600 text-emerald-300'} text-[0.5625rem] font-bold"
                 >
                   {hoveredEntity.isDisabled ? '▫ ОТКЛЮЧЕНО' : '▪ ЗАМЕНЯЕТСЯ'}
                 </span>
               </div>
-              <span class="text-stone-400 text-[10px]">
+              <span class="text-stone-400 text-[0.625rem]">
                 {getEntityAction(hoveredEntity.type)}
               </span>
             </div>
 
             <div class="space-y-1.5 text-xs">
               <div class="flex items-start justify-between gap-2">
-                <span class="text-stone-400 font-mono text-[11px] shrink-0">До:</span>
-                <span class="font-mono text-rose-300 text-[11px] break-all text-right font-medium">
+                <span class="text-stone-400 font-mono text-[0.6875rem] shrink-0">До:</span>
+                <span class="font-mono text-rose-300 text-[0.6875rem] break-all text-right font-medium">
                   {hoveredEntity.original}
                 </span>
               </div>
               <div class="flex items-start justify-between gap-2">
-                <span class="text-stone-400 font-mono text-[11px] shrink-0">После:</span>
-                <span class="font-mono {hoveredEntity.isDisabled ? 'text-stone-400 line-through' : 'text-emerald-300'} text-[11px] break-all text-right font-medium">
+                <span class="text-stone-400 font-mono text-[0.6875rem] shrink-0">После:</span>
+                <span class="font-mono {hoveredEntity.isDisabled ? 'text-stone-400 line-through' : 'text-emerald-300'} text-[0.6875rem] break-all text-right font-medium">
                   {hoveredEntity.isDisabled ? hoveredEntity.original : hoveredEntity.anonymized}
                 </span>
               </div>
             </div>
 
-            <div class="mt-2.5 pt-2 border-t border-stone-800 text-[10px] text-stone-400 font-mono flex items-center gap-1.5">
+            <div class="mt-2.5 pt-2 border-t border-stone-800 text-[0.625rem] text-stone-400 font-mono flex items-center gap-1.5">
               <Icon name="info" class="w-3 h-3 text-stone-400 shrink-0" />
               <span>Кликните для {hoveredEntity.isDisabled ? 'включения' : 'отключения'} замены</span>
             </div>
