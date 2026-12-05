@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg: #FBFBFA;
+  --surface: #FFFFFF;
+  --border: #E8E7E3;
+  --border-subtle: #F0EFEB;
+  --ink: #1C1917;
+  --ink-muted: #78716C;
+  --ink-faint: #A8A29E;
+  --accent: #0F172A;
+  --safe-bg: #ECFDF5;
+  --safe-border: #A7F3D0;
+  --safe-text: #065F46;
+  --risk-bg: #FEF2F2;
+  --risk-border: #FECACA;
+  --risk-text: #991B1B;
+
+  /* Apple Fluid Easing & Material 3 Physics */
+  --ease-apple-fluid: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-apple-press: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-m3-emphasized: cubic-bezier(0.2, 0.0, 0.0, 1.0);
+  --ease-m3-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+  --ease-m3-accelerate: cubic-bezier(0.4, 0.0, 1.0, 1.0);
+
+  /* Kinetic Durations */
+  --dur-micro: 120ms;
+  --dur-reveal: 180ms;
+  --dur-surface: 260ms;
+  --dur-exit: 120ms;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  letter-spacing: -0.011em;
+}
+
+/* Custom Clean Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #F5F5F4;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #D6D3D1;
+  border-radius: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #A8A29E;
+}
+
+.overscroll-contain {
+  overscroll-behavior: contain !important;
+}
+
+.redaction-bar {
+  background-color: #18181B;
+  color: #FAFAFA;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  display: inline-block;
+  user-select: none;
+}
+
+/* Resizable Table & Columns */
+.resizable-table {
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.resizable-table th {
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.resizable-table td {
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 0;
+}
+
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  z-index: 20;
+}
+
+.col-resizer:hover, .col-resizer.resizing {
+  background-color: #1C1917;
+}
+
+
+@keyframes loading-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(50%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-loading-bar {
+  animation: loading-progress 1.5s ease-in-out infinite;
+}
+
+/* Apple Tactile Micro-Press */
+.pressable {
+  transition: transform var(--dur-micro) var(--ease-apple-press),
+              background-color var(--dur-micro) ease-out,
+              border-color var(--dur-micro) ease-out,
+              box-shadow var(--dur-micro) ease-out;
+  will-change: transform;
+}
+.pressable:active {
+  transform: scale(0.985);
+}
+
+/* Frosted Liquid Glass */
+.liquid-glass {
+  background-color: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border);
+  border-top: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+}
+
+/* Hover Sheen for Cards */
+.hover-sheen {
+  transition: border-color var(--dur-micro) ease-out,
+              box-shadow var(--dur-micro) ease-out,
+              background-color var(--dur-micro) ease-out;
+}
+.hover-sheen:hover {
+  border-color: rgba(28, 25, 23, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+/* Spatial Origin Modal Enter Animation */
+@keyframes surface-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-surface-enter {
+  animation: surface-enter var(--dur-reveal) var(--ease-apple-fluid) forwards;
+  will-change: transform, opacity;
+}
+
+/* Animated Checkbox SVG Path */
+.checkmark-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  transition: stroke-dashoffset 160ms var(--ease-apple-fluid);
+}
+.checked .checkmark-path {
+  stroke-dashoffset: 0;
+}
+
+/* Fluid Progress Bar */
+.progress-fill {
+  transition: width var(--dur-surface) var(--ease-apple-fluid);
+}
+
+/* Toggle Switch Thumb Kinetics */
+.toggle-thumb {
+  transition: translate 160ms var(--ease-apple-fluid),
+              background-color 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable,
+  .animate-surface-enter,
+  .progress-fill,
+  .checkmark-path,
+  .toggle-thumb {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+

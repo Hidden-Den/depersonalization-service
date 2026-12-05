@@ -1,0 +1,1160 @@
+package inspector
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+
+	"dep_service/internal/domain"
+	"dep_service/pkg/anonymizer"
+	"dep_service/pkg/detector"
+	"dep_service/pkg/formats"
+)
+
+const defaultPreviewSalt = "preview-salt-152fz"
+
+const (
+	// xlsxInspectSampleRows is how many leading rows are read to detect the header block.
+	xlsxInspectSampleRows = 40
+	// xlsxPreviewRowLimit is the number of before/after rows shown on the inspection screen.
+	xlsxPreviewRowLimit = 10
+)
+
+// Inspector provides document analysis and inspection across supported formats.
+type Inspector struct{}
+
+// New creates a new Inspector instance.
+func New() *Inspector {
+	return &Inspector{}
+}
+
+// Inspect inspects CSV, XLSX, ODS, XLSB, XLS, DOCX, ODT, or PDF files:
+// - Determines extension and row/page count.
+// - Detects PII columns or entities using pkg/detector and pkg/formats.
+// - Generates preview rows (first rows: headers, original before values, anonymized after values).
+// - Returns domain.FileInfo.
+func (i *Inspector) Inspect(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("file path cannot be empty")
+	}
+
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("file not found: %w", err)
+	}
+	if stat.IsDir() {
+		return nil, fmt.Errorf("%w: path is a directory", domain.ErrUnsupportedFormat)
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".pdf" && stat.Size() > domain.MaxPDFInteractiveFileSize {
+		return nil, fmt.Errorf("%w: размер PDF документа (%s) превышает допустимый лимит безопасности %s во избежание переполнения оперативной памяти при рендеринге",
+			domain.ErrFileTooLarge,
+			formatBytes(stat.Size()),
+			formatBytes(domain.MaxPDFInteractiveFileSize),
+		)
+	}
+	switch ext {
+	case ".csv", ".tsv":
+		return inspectCSV(ctx, path)
+	case ".xlsx", ".xlsm", ".xltx", ".xltm":
+		return inspectXLSX(ctx, path)
+	case ".ods", ".xods":
+		return inspectODS(ctx, path)
+	case ".xlsb":
+		return inspectXLSB(ctx, path)
+	case ".xls":
+		return inspectXLS(ctx, path)
+	case ".docx":
+		return inspectDOCX(ctx, path)
+	case ".odt":
+		return inspectODT(ctx, path)
+	case ".txt", ".text":
+		return inspectTXT(ctx, path)
+	case ".pdf":
+		return inspectPDF(ctx, path)
+	default:
+		return nil, fmt.Errorf("%w: %s", domain.ErrUnsupportedFormat, ext)
+	}
+}
+
+// columnTypeDetails returns user-friendly metadata for each PII ColumnType.
+func columnTypeDetails(colType formats.ColumnType) (typeName, desc, action string) {
+	switch colType {
+	case formats.ColFIO:
+		return "FIO", "Фамилии, имена и отчества", "Обезличивание ФИО"
+	case formats.ColLastName:
+		return "LAST_NAME", "Фамилии", "Обезличивание фамилий"
+	case formats.ColFirstName:
+		return "FIRST_NAME", "Имена", "Обезличивание имён"
+	case formats.ColPatronymic:
+		return "PATRONYMIC", "Отчества", "Обезличивание отчеств"
+	case formats.ColSNILS:
+		return "SNILS", "Страховые номера РФ", "Обезличивание СНИЛС"
+	case formats.ColINN:
+		return "INN", "Идентификационный номер налогоплательщика", "Обезличивание ИНН"
+	case formats.ColPassport:
+		return "PASSPORT", "Серия и номер гражданина РФ", "Обезличивание паспортов"
+	case formats.ColPhone:
+		return "PHONE", "Мобильные операторы РФ", "Обезличивание телефонов"
+	case formats.ColCard:
+		return "BANK_CARD", "Банковские карты", "Обезличивание карт"
+	case formats.ColDate:
+		return "DATE", "Даты и периоды", "Обезличивание дат"
+	case formats.ColEmail:
+		return "EMAIL", "Корпоративная и личная почта", "Обезличивание email"
+	case formats.ColAddress:
+		return "ADDRESS", "Адреса проживания и регистрации", "Обезличивание адресов"
+	case formats.ColGrade:
+		return "GRADE", "Грейды и квалификационные разряды", "Обезличивание грейдов"
+	case formats.ColEmployeeID:
+		return "EMPLOYEE_ID", "Табельные номера сотрудников", "Обезличивание табельных номеров"
+	case formats.ColFreeText:
+		return "FREE_TEXT", "Свободный текст: заменяются только найденные ПДн", "Токены внутри текста"
+	default:
+		return "UNKNOWN", "Обычное поле", "Без изменений"
+	}
+}
+
+func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open csv file: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat file: %w", err)
+	}
+
+	csvReader, _, err := formats.NewEncodingAwareCSVReader(file, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open csv reader: %w", err)
+	}
+
+	var sample [][]string
+	for len(sample) < 40 {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		rec, err := csvReader.Read()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			break
+		}
+		sample = append(sample, rec)
+	}
+
+	if len(sample) == 0 {
+		return nil, errors.New("csv file is empty")
+	}
+
+	bounds := formats.DetectHeaderBounds(sample, nil)
+	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sample) {
+		sampleData = sample[bounds.DataStartIdx:]
+	}
+	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	var entities []domain.EntityInfo
+	for i, ct := range colTypes {
+		if ct != formats.ColUnknown {
+			typeName, desc, action := columnTypeDetails(ct)
+			colName := ""
+			if i < len(headers) {
+				colName = headers[i]
+			}
+			entities = append(entities, domain.EntityInfo{
+				ColumnIndex: i + 1,
+				ColumnName:  colName,
+				Type:        typeName,
+				Description: desc,
+				Action:      action,
+			})
+		}
+	}
+
+	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
+	var previewRows []domain.PreviewRow
+	rowCount := 0
+
+	for i := bounds.DataStartIdx; i < len(sample); i++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		rowCount++
+		if len(previewRows) < 10 {
+			cols := sample[i]
+			before := make([]string, len(headers))
+			after := make([]string, len(headers))
+			for j := 0; j < len(headers); j++ {
+				val := ""
+				if j < len(cols) {
+					val = cols[j]
+				}
+				before[j] = val
+				ct := formats.ColUnknown
+				if j < len(colTypes) {
+					ct = colTypes[j]
+				}
+				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+			}
+			previewRows = append(previewRows, domain.PreviewRow{
+				Index:  rowCount,
+				Before: before,
+				After:  after,
+			})
+		}
+	}
+
+	for {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		record, err := csvReader.Read()
+		if err != nil {
+			break
+		}
+		rowCount++
+		if len(previewRows) < 10 {
+			before := make([]string, len(headers))
+			after := make([]string, len(headers))
+			for j := 0; j < len(headers); j++ {
+				val := ""
+				if j < len(record) {
+					val = record[j]
+				}
+				before[j] = val
+				ct := formats.ColUnknown
+				if j < len(colTypes) {
+					ct = colTypes[j]
+				}
+				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+			}
+			previewRows = append(previewRows, domain.PreviewRow{
+				Index:  rowCount,
+				Before: before,
+				After:  after,
+			})
+		}
+	}
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
+		FileType:               "table",
+		Format:                 "csv",
+		SupportedExportFormats: []string{"csv"},
+		Size:                   stat.Size(),
+		RowCount:               rowCount,
+		PageCount:              1,
+		Entities:               entities,
+		Headers:                headers,
+		PreviewRows:            previewRows,
+	}, nil
+}
+
+func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string, sheetIndex int, anon *anonymizer.Anonymizer) (*domain.SheetInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	// Sample up to 40 rows to find table header row (skipping preamble metadata if present)
+	sampleIter, err := xl.Rows(sheetName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
+	var sample [][]string
+	for len(sample) < xlsxInspectSampleRows && sampleIter.Next() {
+		if ctx != nil && ctx.Err() != nil {
+			_ = sampleIter.Close()
+			return nil, ctx.Err()
+		}
+		cols, err := sampleIter.Columns()
+		if err != nil {
+			_ = sampleIter.Close()
+			return nil, fmt.Errorf("failed to read row %d of sheet %s: %w", len(sample)+1, sheetName, err)
+		}
+		sample = append(sample, cols)
+	}
+	// A short sample must mean the sheet really ended, not that reading failed.
+	if err := sampleIter.Error(); err != nil {
+		_ = sampleIter.Close()
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
+	_ = sampleIter.Close()
+
+	if len(sample) == 0 {
+		return &domain.SheetInfo{
+			Name:        sheetName,
+			Index:       sheetIndex,
+			RowCount:    0,
+			Headers:     nil,
+			Entities:    nil,
+			PreviewRows: nil,
+		}, nil
+	}
+
+	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	bounds := formats.DetectHeaderBounds(sample, merges)
+	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sample) {
+		sampleData = sample[bounds.DataStartIdx:]
+	}
+	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	var entities []domain.EntityInfo
+	for i, ct := range colTypes {
+		if ct != formats.ColUnknown {
+			typeName, desc, action := columnTypeDetails(ct)
+			colName := ""
+			if i < len(headers) {
+				colName = headers[i]
+			}
+			entities = append(entities, domain.EntityInfo{
+				ColumnIndex: i + 1,
+				ColumnName:  colName,
+				Type:        typeName,
+				Description: desc,
+				Action:      action,
+			})
+		}
+	}
+
+	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
+	var previewRows []domain.PreviewRow
+	sheetInfo := func(rowCount int) *domain.SheetInfo {
+		return &domain.SheetInfo{
+			Name:        sheetName,
+			Index:       sheetIndex,
+			RowCount:    rowCount,
+			Headers:     headers,
+			Entities:    entities,
+			PreviewRows: previewRows,
+		}
+	}
+	addPreviewRow := func(cols []string) {
+		before := make([]string, len(headers))
+		after := make([]string, len(headers))
+		for j := 0; j < len(headers); j++ {
+			val := ""
+			if j < len(cols) {
+				val = cols[j]
+			}
+			before[j] = val
+			ct := formats.ColUnknown
+			if j < len(colTypes) {
+				ct = colTypes[j]
+			}
+			after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+		}
+		previewRows = append(previewRows, domain.PreviewRow{
+			Index:  len(previewRows) + 1,
+			Before: before,
+			After:  after,
+		})
+	}
+
+	// Preview rows from the already-read sample.
+	for i := bounds.DataStartIdx; i < len(sample) && len(previewRows) < xlsxPreviewRowLimit; i++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		addPreviewRow(sample[i])
+	}
+
+	sampleDataRows := len(sample) - bounds.DataStartIdx
+	if sampleDataRows < 0 {
+		sampleDataRows = 0
+	}
+	rowCount := sampleDataRows
+
+	// The sample stopped before the limit: the whole sheet is already read.
+	if len(sample) < xlsxInspectSampleRows {
+		return sheetInfo(rowCount), nil
+	}
+
+	// excelize.Rows yields empty rows for gaps, so sample index i is worksheet row i+1 and the
+	// last row of the <dimension> ref maps directly onto it. The dimension is metadata written by
+	// the producing application, so it is trusted only when it is consistent with the rows already
+	// read (a stale or truncated ref falls back to an exact scan).
+	dimLastRow := worksheetDimensionLastRow(xl, sheetName)
+	dimensionTrusted := dimLastRow >= len(sample)
+	if dimensionTrusted {
+		rowCount = dimLastRow - bounds.DataStartIdx
+		if len(previewRows) >= xlsxPreviewRowLimit {
+			return sheetInfo(rowCount), nil
+		}
+	}
+
+	// Read past the sample: fill the preview (e.g. after a long preamble) and, when the
+	// dimension cannot be trusted, count the remaining rows exactly.
+	iter, err := xl.Rows(sheetName)
+	if err != nil {
+		return sheetInfo(rowCount), nil
+	}
+	defer iter.Close()
+	extraRows := 0
+	for rowIdx := 0; iter.Next(); rowIdx++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if rowIdx < len(sample) {
+			continue
+		}
+		extraRows++
+		if len(previewRows) < xlsxPreviewRowLimit {
+			cols, colErr := iter.Columns()
+			if colErr != nil {
+				return nil, fmt.Errorf("failed to read row %d of sheet %s: %w", rowIdx+1, sheetName, colErr)
+			}
+			addPreviewRow(cols)
+		} else if dimensionTrusted {
+			break
+		}
+	}
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
+	if !dimensionTrusted {
+		rowCount = sampleDataRows + extraRows
+	}
+
+	return sheetInfo(rowCount), nil
+}
+
+// worksheetDimensionLastRow returns the last row of the sheet's <dimension> ref
+// (e.g. 120000 for "A1:K120000"), or 0 when the ref is absent or a single cell.
+func worksheetDimensionLastRow(xl *excelize.File, sheetName string) int {
+	dim, err := xl.GetSheetDimension(sheetName)
+	if err != nil {
+		return 0
+	}
+	parts := strings.Split(dim, ":")
+	if len(parts) != 2 {
+		return 0
+	}
+	_, lastRow, err := excelize.SplitCellName(parts[1])
+	if err != nil {
+		return 0
+	}
+	return lastRow
+}
+
+func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat file: %w", err)
+	}
+
+	xl, err := excelize.OpenFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open xlsx file: %w", err)
+	}
+	defer xl.Close()
+
+	sheets := xl.GetSheetList()
+	if len(sheets) == 0 {
+		return nil, errors.New("xlsx file has no sheets")
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	var allSheets []domain.SheetInfo
+	for idx, sName := range sheets {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		sInfo, err := inspectSingleSheet(ctx, xl, sName, idx, anon)
+		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		if sInfo != nil {
+			allSheets = append(allSheets, *sInfo)
+		}
+	}
+
+	if len(allSheets) == 0 {
+		return nil, errors.New("xlsx file has no readable sheets")
+	}
+
+	primarySheet := allSheets[0]
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
+		FileType:               "table",
+		Format:                 "xlsx",
+		SupportedExportFormats: []string{"xlsx"},
+		Size:                   stat.Size(),
+		RowCount:               primarySheet.RowCount,
+		PageCount:              len(sheets),
+		Entities:               primarySheet.Entities,
+		Headers:                primarySheet.Headers,
+		PreviewRows:            primarySheet.PreviewRows,
+		Sheets:                 allSheets,
+		ActiveSheet:            primarySheet.Name,
+	}, nil
+}
+
+func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, anon *anonymizer.Anonymizer) domain.SheetInfo {
+	if len(sampleRows) == 0 {
+		return domain.SheetInfo{
+			Name:        sheetName,
+			Index:       sheetIndex,
+			RowCount:    rowCount,
+			Headers:     nil,
+			Entities:    nil,
+			PreviewRows: nil,
+		}
+	}
+
+	bounds := formats.DetectHeaderBounds(sampleRows, nil)
+	headers := formats.BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sampleRows) {
+		sampleData = sampleRows[bounds.DataStartIdx:]
+	}
+	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	var entities []domain.EntityInfo
+	for i, ct := range colTypes {
+		if ct != formats.ColUnknown {
+			typeName, desc, action := columnTypeDetails(ct)
+			colName := ""
+			if i < len(headers) {
+				colName = headers[i]
+			}
+			entities = append(entities, domain.EntityInfo{
+				ColumnIndex: i + 1,
+				ColumnName:  colName,
+				Type:        typeName,
+				Description: desc,
+				Action:      action,
+			})
+		}
+	}
+
+	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
+	var previewRows []domain.PreviewRow
+	limit := 10
+	currRow := 0
+	for i := bounds.DataStartIdx; i < len(sampleRows); i++ {
+		currRow++
+		if len(previewRows) < limit {
+			cols := sampleRows[i]
+			before := make([]string, len(headers))
+			after := make([]string, len(headers))
+			for j := 0; j < len(headers); j++ {
+				val := ""
+				if j < len(cols) {
+					val = cols[j]
+				}
+				before[j] = val
+				ct := formats.ColUnknown
+				if j < len(colTypes) {
+					ct = colTypes[j]
+				}
+				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+			}
+			previewRows = append(previewRows, domain.PreviewRow{
+				Index:  currRow,
+				Before: before,
+				After:  after,
+			})
+		}
+	}
+
+	return domain.SheetInfo{
+		Name:        sheetName,
+		Index:       sheetIndex,
+		RowCount:    rowCount,
+		Headers:     headers,
+		Entities:    entities,
+		PreviewRows: previewRows,
+	}
+}
+
+func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open ods file: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat ods file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewODSHandler(anon)
+	sheets, samples, err := handler.InspectRows(file, stat.Size(), 40)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect ods file: %w", err)
+	}
+	if len(sheets) == 0 {
+		return nil, errors.New("ods file has no sheets")
+	}
+
+	var allSheets []domain.SheetInfo
+	for _, s := range sheets {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		sampleRows := samples[s.Name]
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		allSheets = append(allSheets, sInfo)
+	}
+
+	primarySheet := allSheets[0]
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "ods",
+		FileType:               "table",
+		Format:                 "ods",
+		SupportedExportFormats: []string{"ods", "xlsx"},
+		Size:                   stat.Size(),
+		RowCount:               primarySheet.RowCount,
+		PageCount:              len(allSheets),
+		Entities:               primarySheet.Entities,
+		Headers:                primarySheet.Headers,
+		PreviewRows:            primarySheet.PreviewRows,
+		Sheets:                 allSheets,
+		ActiveSheet:            primarySheet.Name,
+	}, nil
+}
+
+func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat xlsb file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewXLSBHandler(anon)
+	sheets, samples, err := handler.InspectRows(path, 40)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect xlsb file: %w", err)
+	}
+	if len(sheets) == 0 {
+		return nil, errors.New("xlsb file has no sheets")
+	}
+
+	var allSheets []domain.SheetInfo
+	for _, s := range sheets {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		sampleRows := samples[s.Name]
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		allSheets = append(allSheets, sInfo)
+	}
+
+	primarySheet := allSheets[0]
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "xlsb",
+		FileType:               "table",
+		Format:                 "xlsb",
+		SupportedExportFormats: []string{"xlsx"},
+		Size:                   stat.Size(),
+		RowCount:               primarySheet.RowCount,
+		PageCount:              len(allSheets),
+		Entities:               primarySheet.Entities,
+		Headers:                primarySheet.Headers,
+		PreviewRows:            primarySheet.PreviewRows,
+		Sheets:                 allSheets,
+		ActiveSheet:            primarySheet.Name,
+	}, nil
+}
+
+func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat xls file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewXLSHandler(anon)
+	sheets, samples, err := handler.InspectRows(path, 40)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect xls file: %w", err)
+	}
+	if len(sheets) == 0 {
+		return nil, errors.New("xls file has no sheets")
+	}
+
+	var allSheets []domain.SheetInfo
+	for _, s := range sheets {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		sampleRows := samples[s.Name]
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		allSheets = append(allSheets, sInfo)
+	}
+
+	primarySheet := allSheets[0]
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "xls",
+		FileType:               "table",
+		Format:                 "xls",
+		SupportedExportFormats: []string{"xlsx"},
+		Size:                   stat.Size(),
+		RowCount:               primarySheet.RowCount,
+		PageCount:              len(allSheets),
+		Entities:               primarySheet.Entities,
+		Headers:                primarySheet.Headers,
+		PreviewRows:            primarySheet.PreviewRows,
+		Sheets:                 allSheets,
+		ActiveSheet:            primarySheet.Name,
+	}, nil
+}
+
+func textEntityTypeName(t string) string {
+	switch t {
+	case "FIO":
+		return "ФИО"
+	case "LAST_NAME":
+		return "Фамилия"
+	case "FIRST_NAME":
+		return "Имя"
+	case "PATRONYMIC":
+		return "Отчество"
+	case "SNILS":
+		return "СНИЛС"
+	case "PASSPORT":
+		return "Паспорт РФ"
+	case "PHONE":
+		return "Телефон"
+	case "INN":
+		return "ИНН"
+	case "BANK_CARD":
+		return "Банковская карта"
+	case "DATE":
+		return "Дата"
+	case "EMAIL":
+		return "Email"
+	case "ADDRESS":
+		return "Адрес"
+	case "GRADE":
+		return "Грейд"
+	case "EMPLOYEE_ID":
+		return "Табельный номер"
+	default:
+		return t
+	}
+}
+
+func textEntityDetails(t string) (desc, action string) {
+	switch t {
+	case "FIO":
+		return "Фамилии, имена и отчества", "Обезличивание ФИО"
+	case "LAST_NAME":
+		return "Фамилии", "Обезличивание фамилий"
+	case "FIRST_NAME":
+		return "Имена", "Обезличивание имён"
+	case "PATRONYMIC":
+		return "Отчества", "Обезличивание отчеств"
+	case "SNILS":
+		return "Страховые номера РФ (модуль 101)", "Обезличивание СНИЛС"
+	case "PASSPORT":
+		return "Серия и номер гражданина РФ", "Обезличивание паспортов"
+	case "PHONE":
+		return "Мобильные операторы РФ", "Обезличивание телефонов"
+	case "INN":
+		return "ИНН физлица (алгоритм ФНС)", "Обезличивание ИНН"
+	case "BANK_CARD":
+		return "Номера банковских карт", "Обезличивание карт"
+	case "DATE":
+		return "Даты и периоды", "Обезличивание дат"
+	case "EMAIL":
+		return "Корпоративная и личная почта", "Обезличивание email"
+	case "ADDRESS":
+		return "Адреса проживания и регистрации", "Обезличивание адресов"
+	case "GRADE":
+		return "Грейды и квалификационные разряды", "Обезличивание грейдов"
+	case "EMPLOYEE_ID":
+		return "Табельные номера сотрудников", "Обезличивание табельных номеров"
+	default:
+		return "Персональные данные", "Обезличивание данных"
+	}
+}
+
+func inspectDOCX(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open docx file: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat docx file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewDOCXHandler(anon)
+	paramCount, entitiesCounts, snippets, paragraphPreviews, documentBlocks, err := handler.Inspect(file, stat.Size())
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect docx file: %w", err)
+	}
+
+	var entities []domain.EntityInfo
+	for i, ec := range entitiesCounts {
+		desc, action := textEntityDetails(ec.Type)
+		entities = append(entities, domain.EntityInfo{
+			ColumnIndex: i + 1,
+			ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(ec.Type), ec.Count),
+			Type:        ec.Type,
+			Description: desc,
+			Action:      action,
+		})
+	}
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "docx",
+		FileType:               "text",
+		Format:                 "docx",
+		SupportedExportFormats: []string{"docx"},
+		Size:                   stat.Size(),
+		RowCount:               paramCount,
+		ParagraphCount:         paramCount,
+		PageCount:              1,
+		Entities:               entities,
+		Headers:                []string{"Тип сущности", "Количество", "Действие"},
+		TextSnippets:           snippets,
+		ParagraphPreviews:      paragraphPreviews,
+		DocumentBlocks:         documentBlocks,
+	}, nil
+}
+
+func inspectODT(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open odt file: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat odt file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewODTHandler(anon)
+	paramCount, entitiesCounts, snippets, paragraphPreviews, documentBlocks, err := handler.Inspect(file, stat.Size())
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect odt file: %w", err)
+	}
+
+	var entities []domain.EntityInfo
+	for i, ec := range entitiesCounts {
+		desc, action := textEntityDetails(ec.Type)
+		entities = append(entities, domain.EntityInfo{
+			ColumnIndex: i + 1,
+			ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(ec.Type), ec.Count),
+			Type:        ec.Type,
+			Description: desc,
+			Action:      action,
+		})
+	}
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "odt",
+		FileType:               "text",
+		Format:                 "odt",
+		SupportedExportFormats: []string{"odt"},
+		Size:                   stat.Size(),
+		RowCount:               paramCount,
+		ParagraphCount:         paramCount,
+		PageCount:              1,
+		Entities:               entities,
+		Headers:                []string{"Тип сущности", "Количество", "Действие"},
+		TextSnippets:           snippets,
+		ParagraphPreviews:      paragraphPreviews,
+		DocumentBlocks:         documentBlocks,
+	}, nil
+}
+
+func inspectTXT(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open txt file: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat txt file: %w", err)
+	}
+
+	anon := anonymizer.New(defaultPreviewSalt)
+	handler := formats.NewTXTHandler(anon)
+	paramCount, entitiesCounts, snippets, paragraphPreviews, documentBlocks, err := handler.Inspect(file)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect txt file: %w", err)
+	}
+
+	var entities []domain.EntityInfo
+	for i, ec := range entitiesCounts {
+		desc, action := textEntityDetails(ec.Type)
+		entities = append(entities, domain.EntityInfo{
+			ColumnIndex: i + 1,
+			ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(ec.Type), ec.Count),
+			Type:        ec.Type,
+			Description: desc,
+			Action:      action,
+		})
+	}
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "txt",
+		FileType:               "text",
+		Format:                 "txt",
+		SupportedExportFormats: []string{"txt"},
+		Size:                   stat.Size(),
+		RowCount:               paramCount,
+		ParagraphCount:         paramCount,
+		PageCount:              1,
+		Entities:               entities,
+		Headers:                []string{"Тип сущности", "Количество", "Действие"},
+		TextSnippets:           snippets,
+		ParagraphPreviews:      paragraphPreviews,
+		DocumentBlocks:         documentBlocks,
+	}, nil
+}
+
+func inspectPDF(ctx context.Context, path string) (*domain.FileInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	pdfBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read pdf: %w", err)
+	}
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		return nil, errors.New("invalid PDF file: missing %PDF- header")
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	snippets, entities, fullText, pageCount := extractPDFInfo(ctx, pdfBytes)
+
+	snippetPreview := fullText
+	if len([]rune(snippetPreview)) > 600 {
+		snippetPreview = string([]rune(snippetPreview)[:600]) + "..."
+	}
+
+	snippetRedacted := snippetPreview
+	for _, s := range snippets {
+		if strings.Contains(snippetRedacted, s.Original) {
+			snippetRedacted = strings.ReplaceAll(snippetRedacted, s.Original, formats.BlackoutMarker)
+		}
+	}
+	if !strings.Contains(snippetRedacted, formats.BlackoutMarker) && len(snippets) > 0 {
+		firstOrig := snippets[0].Original
+		if idx := strings.Index(fullText, firstOrig); idx != -1 {
+			start := idx - 100
+			if start < 0 {
+				start = 0
+			}
+			end := idx + len(firstOrig) + 200
+			if end > len(fullText) {
+				end = len(fullText)
+			}
+			focused := fullText[start:end]
+			for _, s := range snippets {
+				if strings.Contains(focused, s.Original) {
+					focused = strings.ReplaceAll(focused, s.Original, formats.BlackoutMarker)
+				}
+			}
+			snippetRedacted = focused
+		}
+	}
+
+	return &domain.FileInfo{
+		Path:                   path,
+		Name:                   filepath.Base(path),
+		Extension:              "pdf",
+		FileType:               "pdf",
+		Format:                 "pdf",
+		SupportedExportFormats: []string{"pdf"},
+		Size:                   int64(len(pdfBytes)),
+		RowCount:               0,
+		ParagraphCount:         0,
+		PageCount:              pageCount,
+		Entities:               entities,
+		Headers:                []string{"Тип сущности", "Количество", "Действие"},
+		TextSnippets:           snippets,
+		PDFTextSnippet:         snippetPreview,
+		PDFRedactedSnippet:     snippetRedacted,
+	}, nil
+}
+
+// extractPDFInfo runs the shared Go detector over the text of every page. It is
+// the only PII detection for PDF: the preview only places overlays on what it returns.
+func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSnippet, []domain.EntityInfo, string, int) {
+	pages, err := formats.ExtractPDFPageTexts(pdfBytes)
+	pageCount := 0
+	texts := make([]string, 0, len(pages))
+	for _, p := range pages {
+		if p.Page > 0 {
+			pageCount++
+		}
+		if p.Text != "" {
+			texts = append(texts, p.Text)
+		}
+	}
+	if err != nil || pageCount == 0 {
+		pageCount = 1
+	}
+
+	entityTypeCounts := make(map[string]int)
+	var snippets []formats.DocxTextSnippet
+
+	for _, p := range pages {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		for _, m := range detector.FindTextMatches(p.Text) {
+			entityTypeCounts[string(m.EntityType)]++
+			snippets = append(snippets, formats.DocxTextSnippet{
+				Original:   m.Value,
+				Anonymized: formats.BlackoutMarker,
+				Type:       string(m.EntityType),
+				Page:       p.Page,
+			})
+		}
+	}
+
+	entityOrder := []string{"FIO", "SNILS", "PASSPORT", "PHONE", "INN", "BANK_CARD", "CARD", "EMAIL", "ADDRESS", "DATE"}
+	var entities []domain.EntityInfo
+	cardIdx := 1
+
+	for _, et := range entityOrder {
+		count, ok := entityTypeCounts[et]
+		if ok && count > 0 {
+			desc, _ := textEntityDetails(et)
+			entities = append(entities, domain.EntityInfo{
+				ColumnIndex: cardIdx,
+				ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(et), count),
+				Type:        et,
+				Description: desc,
+				Action:      "Черная векторная плашка",
+			})
+			cardIdx++
+		}
+	}
+
+	for et, count := range entityTypeCounts {
+		found := false
+		for _, ordered := range entityOrder {
+			if ordered == et {
+				found = true
+				break
+			}
+		}
+		if !found && count > 0 {
+			desc, _ := textEntityDetails(et)
+			entities = append(entities, domain.EntityInfo{
+				ColumnIndex: cardIdx,
+				ColumnName:  fmt.Sprintf("%s (%d)", textEntityTypeName(et), count),
+				Type:        et,
+				Description: desc,
+				Action:      "Черная векторная плашка",
+			})
+			cardIdx++
+		}
+	}
+
+	return snippets, entities, strings.Join(texts, "\n"), pageCount
+}
+
+func formatBytes(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d Б", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	units := []string{"КБ", "МБ", "ГБ", "ТБ"}
+	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
+}

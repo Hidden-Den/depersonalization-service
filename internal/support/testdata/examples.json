@@ -1,0 +1,13 @@
+[
+  { "name": "все четыре поля", "input": { "product": "depers", "version": "0.2.1", "os": "altlinux-p10", "err": "ERR_4F2A" }, "want": "https://bot.nuter.space/support?product=depers&version=0.2.1&os=altlinux-p10&err=ERR_4F2A" },
+  { "name": "без полей — адрес бота", "input": {}, "want": "https://bot.nuter.space/support" },
+  { "name": "регистр продукта и ОС приводится к нижнему, пробелы по краям убираются", "input": { "product": " Depers ", "os": "MacOS-15" }, "want": "https://bot.nuter.space/support?product=depers&os=macos-15" },
+  { "name": "неизвестный продукт пропускается, остальное остаётся", "input": { "product": "other", "version": "1.0.0" }, "want": "https://bot.nuter.space/support?version=1.0.0" },
+  { "name": "плюс в версии кодируется", "input": { "product": "depers", "version": "2026.12.1+build5" }, "want": "https://bot.nuter.space/support?product=depers&version=2026.12.1%2Bbuild5" },
+  { "name": "предрелиз и префикс v", "input": { "version": "v1.4.0-rc.2" }, "want": "https://bot.nuter.space/support?version=v1.4.0-rc.2" },
+  { "name": "путь файла в коде ошибки отбрасывается", "input": { "product": "depers", "err": "/home/ivanov/clients.xlsx" }, "want": "https://bot.nuter.space/support?product=depers" },
+  { "name": "текст ошибки вместо кода отбрасывается", "input": { "err": "Не удалось открыть файл Иванова" }, "want": "https://bot.nuter.space/support" },
+  { "name": "email в версии отбрасывается", "input": { "version": "user@corp.ru" }, "want": "https://bot.nuter.space/support" },
+  { "name": "попытка дописать параметры отбрасывается", "input": { "os": "windows-11&email=x@y.ru" }, "want": "https://bot.nuter.space/support" },
+  { "name": "слишком длинное значение отбрасывается", "input": { "err": "ERR_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "want": "https://bot.nuter.space/support" }
+]

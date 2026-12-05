@@ -1,0 +1,4 @@
+# No line-ending conversion on checkout: every file stays byte-for-byte as committed
+# on macOS, Windows and Linux. Test fixtures (CSV, TXT, Go files with base64 data)
+# are compared byte-for-byte, and CRLF on Windows checkouts broke them.
+* -text

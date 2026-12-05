@@ -1,0 +1,197 @@
+name: CI
+
+# Правки только документации программу не меняют — CI на них не запускается.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Все Go-зависимости завендорены (air-gapped сборка).
+  GOFLAGS: -mod=vendor
+  # Точные версии: инструменты скачиваются один раз в кэш раннера и дальше берутся из него.
+  GO_VERSION: "1.27.1"
+  NODE_VERSION: "22.23.5"
+
+jobs:
+  # Образ Alt p10 с GTK3 и WebKit2GTK для задачи alt. Тег — хэш Dockerfile:
+  # образ собирается и публикуется, только если такого тега ещё нет в ghcr.io.
+  image:
+    name: CI-образ Alt p10
+    # Только свои раннеры Hidden-Den. PR из чужих форков пропускаются.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      # Без actions/checkout: на Linux-раннерах рабочая папка содержит файлы,
+      # оставленные контейнерными задачами от root, и checkout на хосте падает.
+      # Dockerfile берём через API во временную папку раннера.
+      - name: Dockerfile и конфиг Docker
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Свой конфиг Docker на задачу: токен не попадает в общий ~/.docker.
+          mkdir -p "$RUNNER_TEMP/docker-config" "$RUNNER_TEMP/ci-image"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
+          curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/.github/ci/alt-p10.Dockerfile?ref=$GITHUB_SHA" \
+            -o "$RUNNER_TEMP/ci-image/Dockerfile"
+
+      - name: Тег образа
+        id: tag
+        run: |
+          # Хэш Dockerfile и текущего месяца: образ пересобирается раз в месяц
+          # (свежие обновления ALT p10) и при правке Dockerfile.
+          hash=$( { cat "$RUNNER_TEMP/ci-image/Dockerfile"; date -u +%Y-%m; } | sha256sum | cut -c1-12)
+          echo "image=ghcr.io/hidden-den/depersonalizer-ci:p10-$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Вход в ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Сборка и публикация, если образа нет
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "Образ $IMAGE уже есть"
+            exit 0
+          fi
+          docker build --pull -t "$IMAGE" "$RUNNER_TEMP/ci-image"
+          docker push "$IMAGE"
+
+      - name: Выход из ghcr.io
+        if: always()
+        run: docker logout ghcr.io
+
+  macos:
+    name: macOS — проверки и сборка
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Без кэша GitHub: кэш модулей и сборки Go остаётся на диске раннера.
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      # npm ci берёт пакеты из ~/.npm на диске раннера, кэш GitHub выключен.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Интерфейс — npm ci
+        run: npm --prefix frontend ci --no-audit --no-fund
+
+      - name: Интерфейс — svelte-check
+        run: npm --prefix frontend run check
+
+      - name: gofmt
+        run: |
+          files=$(gofmt -l $(git ls-files '*.go' | grep -v '^vendor/'))
+          test -z "$files" || { echo "Не отформатированы:"; echo "$files"; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+      - name: Интерфейс — сборка
+        run: npm --prefix frontend run build
+
+      # Нативная компиляция с тегами релиза. Universal-сборка и .app — только в релизе.
+      - name: Сборка macOS
+        run: go build -tags desktop,production -ldflags "-extldflags '-framework UniformTypeIdentifiers'" -o "$RUNNER_TEMP/depersonalizer" ./cmd/app
+
+  windows:
+    name: Windows — тесты и сборка .exe
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      # Раннер переиспользует рабочую папку, а checkout не перезаписывает файлы,
+      # которые не менялись в git. Файлы из прошлых checkout с CRLF остались бы
+      # как есть, поэтому рабочая копия пересоздаётся из индекса (без сети).
+      - name: Рабочая копия без CRLF
+        run: |
+          git rm -q -r --cached .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git reset -q --hard
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: go test
+        run: go test ./...
+
+      # Флаги как в make build-windows; иконка .syso уже лежит в репозитории.
+      - name: Сборка .exe
+        env:
+          CGO_ENABLED: "0"
+        run: go build -tags desktop,production,wv2runtime.error -ldflags "-s -w -H windowsgui" -o "$env:RUNNER_TEMP\depersonalizer-windows-amd64.exe" ./cmd/app
+
+  alt:
+    name: Alt Linux p10 — тесты и сборка
+    needs: image
+    runs-on: [self-hosted, Linux]
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 30
+    env:
+      # Кэш сборки Go в рабочей папке раннера (/__w смонтирована с хоста) — переживает контейнер.
+      GOCACHE: /__w/_cache/go-build
+    steps:
+      - uses: actions/checkout@v7
+
+      # Рабочая папка смонтирована с хоста и принадлежит другому пользователю:
+      # без safe.directory git не отвечает, и go build не может вписать коммит.
+      - name: Git в контейнере
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: go test
+        run: go test ./...
+
+      # Как в build/altlinux/Dockerfile: CGO + GTK3 + WebKit2GTK, glibc 2.32.
+      - name: Сборка бинарника Alt Linux
+        env:
+          CGO_ENABLED: "1"
+        run: go build -tags desktop,production -ldflags "-s -w" -o "$RUNNER_TEMP/depersonalizer-altlinux-amd64" ./cmd/app

@@ -1,0 +1,264 @@
+package formats
+
+import (
+	"testing"
+
+	"dep_service/pkg/anonymizer"
+)
+
+func TestDetectColumnType_SeparateNames(t *testing.T) {
+	tests := []struct {
+		header   string
+		expected ColumnType
+	}{
+		{"Фамилия", ColLastName},
+		{"фамилия сотрудника", ColLastName},
+		{"Имя", ColFirstName},
+		{"имя_клиента", ColFirstName},
+		{"Отчество", ColPatronymic},
+		{"отчество", ColPatronymic},
+		{"ФИО", ColFIO},
+		{"фио", ColFIO},
+		{"Полное имя", ColFIO},
+		{"Логин", ColEmail},
+		{"login", ColEmail},
+		{"Почта", ColEmail},
+		{"Email", ColEmail},
+		{"Телефон", ColPhone},
+	}
+
+	for _, tt := range tests {
+		got := DetectColumnType(tt.header)
+		if got != tt.expected {
+			t.Errorf("DetectColumnType(%q) = %v; want %v", tt.header, got, tt.expected)
+		}
+	}
+}
+
+func TestDetectColumnTypeWithSamples_EmailLogin(t *testing.T) {
+	// Custom header "Логин(вторичныйключ)" with email sample values
+	header := "Логин(вторичныйключ)"
+	samples := []string{
+		"petr_sergeev_01@example.ru",
+		"lion777@example.com",
+		"olga.berezkina97@example.org",
+	}
+
+	got := DetectColumnTypeWithSamples(header, samples)
+	if got != ColEmail {
+		t.Fatalf("expected ColEmail for header %q with email samples, got %v", header, got)
+	}
+}
+
+func TestDetectColumnType_ExclusionsAndNewTypes(t *testing.T) {
+	tests := []struct {
+		header   string
+		expected ColumnType
+	}{
+		{"Имя штатной единицы", ColUnknown},
+		{"Имя штатной единицы руководителя", ColUnknown},
+		{"Структурное подразделение - системное имя", ColUnknown},
+		{"Наименование должности", ColUnknown},
+		{"Код должности", ColUnknown},
+		{"Таб. №", ColEmployeeID},
+		{"Табельный номер", ColEmployeeID},
+		{"Грейд", ColGrade},
+		{"Грейд (новый)", ColGrade},
+		{"Адрес регистрации", ColAddress},
+		{"Адрес расположения на назначении", ColAddress},
+		{"Город (Адрес расположения на назначении)", ColAddress},
+		{"Регион (Адрес расположения на назначении)", ColAddress},
+		{"Ф.И.О.", ColFIO},
+		{"ФИО руководителя", ColFIO},
+	}
+
+	for _, tt := range tests {
+		got := DetectColumnType(tt.header)
+		if got != tt.expected {
+			t.Errorf("DetectColumnType(%q) = %v; want %v", tt.header, got, tt.expected)
+		}
+	}
+}
+
+func TestDetectColumnTypeWithSamples_AddressAndDisqualification(t *testing.T) {
+	// 1. Column with generic header but address samples
+	addrSamples := []string{
+		"610000, Кировская обл., г. Киров, ул. Садовая, д. 5, корп. 1, кв. 12",
+		"610001, Кировская обл., г. Киров, ул. Маршала И.И.Петрова, д. 7, кв. 40",
+	}
+	gotAddr := DetectColumnTypeWithSamples("Местонахождение", addrSamples)
+	if gotAddr != ColAddress {
+		t.Errorf("expected ColAddress for address samples, got %v", gotAddr)
+	}
+
+	// 2. Disqualify False Name if sample has hierarchy ID / organizational markers
+	falseNameSamples := []string{
+		"Руководитель направления.100001.1",
+		"Руководитель группы.100002.1",
+	}
+	gotFalseName := DetectColumnTypeWithSamples("Имя", falseNameSamples)
+	if gotFalseName != ColUnknown {
+		t.Errorf("expected ColUnknown for false name samples, got %v", gotFalseName)
+	}
+}
+
+func TestDetectColumnTypeWithSamples_AuthorRecordAndDWH(t *testing.T) {
+	// 1. "Автор записи" with corporate emails and index row
+	authorSamples := []string{
+		"21",
+		"IVANOVA.ANNA@CORP.EXAMPLE.RU",
+		"PETROVA.MARIA@CORP.EXAMPLE.RU",
+		"IVANOVA.ANNA@CORP.EXAMPLE.RU",
+		"OLGA.SIDOROVA",
+		"SMIRNOVA.ELENA@CORP.EXAMPLE.RU",
+		"IVANOVA.ANNA@CORP.EXAMPLE.RU",
+	}
+	gotAuthor := DetectColumnTypeWithSamples("Автор записи", authorSamples)
+	if gotAuthor != ColEmail {
+		t.Errorf("expected ColEmail for 'Автор записи' with emails, got %v", gotAuthor)
+	}
+
+	// 2. Arbitrary SQL / DWH technical column names with structured PII
+	dwhEmail := DetectColumnTypeWithSamples("usr_account_alias_v1", []string{
+		"admin@corp.example.ru",
+		"user.dev@test.org",
+		"support@service.ru",
+	})
+	if dwhEmail != ColEmail {
+		t.Errorf("expected ColEmail for DWH column, got %v", dwhEmail)
+	}
+
+	dwhPhone := DetectColumnTypeWithSamples("fld_val_99", []string{
+		"+7 999 123-45-67",
+		"8 (926) 000-11-22",
+		"+79031112233",
+	})
+	if dwhPhone != ColPhone {
+		t.Errorf("expected ColPhone for DWH column, got %v", dwhPhone)
+	}
+
+	dwhSNILS := DetectColumnTypeWithSamples("col_doc_num", []string{
+		"112-233-445 95",
+		"001-001-001 30",
+		"123-456-789 01",
+	})
+	if dwhSNILS != ColSNILS {
+		t.Errorf("expected ColSNILS for DWH column, got %v", dwhSNILS)
+	}
+
+	dwhFIO := DetectColumnTypeWithSamples("Инициатор (куратор) ГПХ", []string{
+		"Зайцева Анастасия Ивановна",
+		"Волков Роман Михайлович",
+		"Соловьева Мария Романовна",
+	})
+	if dwhFIO != ColFIO {
+		t.Errorf("expected ColFIO for 'Инициатор (куратор) ГПХ', got %v", dwhFIO)
+	}
+}
+
+func TestApplyCell_SemanticTokens(t *testing.T) {
+	ts := anonymizer.NewTokenSession("salt")
+
+	cases := []struct {
+		colType ColumnType
+		val     string
+		want    string
+	}{
+		{ColFIO, "Иванов Иван", "[ФИО_0001]"},
+		{ColPassport, "4508 123456", "[Паспорт_0001]"},
+		{ColEmployeeID, "824988", "[Табель_0001]"},
+		{ColGrade, "15", "[Грейд_0001]"},
+	}
+	for _, c := range cases {
+		got, changed := ApplyCell(ts, c.colType, c.val, nil)
+		if !changed || got != c.want {
+			t.Fatalf("ApplyCell(%v, %q) = %q, %v; want %q, true", c.colType, c.val, got, changed, c.want)
+		}
+	}
+
+	if got, changed := ApplyCell(ts, ColFIO, "", nil); changed || got != "" {
+		t.Fatalf("expected empty cell untouched, got %q", got)
+	}
+	if got, changed := ApplyCell(ts, ColUnknown, "Simple Text", nil); changed || got != "Simple Text" {
+		t.Fatalf("expected untouched text for ColUnknown, got %q", got)
+	}
+}
+
+func TestDetectColumnType_ParticipantAndCompetencies(t *testing.T) {
+	// 1. Participant header
+	if got := DetectColumnType("Участник"); got != ColFIO {
+		t.Errorf("expected ColFIO for 'Участник', got %v", got)
+	}
+	if got := DetectColumnType("Участник тестирования"); got != ColFIO {
+		t.Errorf("expected ColFIO for 'Участник тестирования', got %v", got)
+	}
+	if got := DetectColumnTypeWithSamples("Участник", []string{"ФИО1", "ФИО2", "ФИО3"}); got != ColFIO {
+		t.Errorf("expected ColFIO for 'Участник' with 'ФИО1' samples, got %v", got)
+	}
+
+	// 2. Innovation headers must NOT be classified as INN
+	if got := DetectColumnType("Создаёт инновационные решения"); got == ColINN {
+		t.Errorf("expected NOT ColINN for 'Создаёт инновационные решения', got %v", got)
+	}
+	if got := DetectColumnType("Инноватор"); got == ColINN {
+		t.Errorf("expected NOT ColINN for 'Инноватор', got %v", got)
+	}
+	if got := DetectColumnTypeWithSamples("Создаёт инновационные решения", []string{"8", "4", "3", "9"}); got != ColUnknown {
+		t.Errorf("expected ColUnknown for 'Создаёт инновационные решения' with score samples, got %v", got)
+	}
+
+	// 3. True INN headers
+	if got := DetectColumnType("ИНН"); got != ColINN {
+		t.Errorf("expected ColINN for 'ИНН', got %v", got)
+	}
+	if got := DetectColumnType("ИНН сотрудника"); got != ColINN {
+		t.Errorf("expected ColINN for 'ИНН сотрудника', got %v", got)
+	}
+	if got := DetectColumnType("Номер ИНН"); got != ColINN {
+		t.Errorf("expected ColINN for 'Номер ИНН', got %v", got)
+	}
+
+	// 4. Competency statements with 'сроки' must NOT be classified as Date when containing numeric ratings
+	compHeader := "Планирует действия, определяет приоритеты и учитывает сроки"
+	if got := DetectColumnType(compHeader); got == ColDate {
+		t.Errorf("expected NOT ColDate for competency header, got %v", got)
+	}
+	if got := DetectColumnTypeWithSamples(compHeader, []string{"2.5", "1", "3.5", "2"}); got != ColUnknown {
+		t.Errorf("expected ColUnknown for competency with ratings, got %v", got)
+	}
+
+	// 5. True Date and DateTime headers
+	if got := DetectColumnType("Срок действия карты"); got != ColDate {
+		t.Errorf("expected ColDate for 'Срок действия карты', got %v", got)
+	}
+	if got := DetectColumnType("Окончание заполнения"); got != ColDate {
+		t.Errorf("expected ColDate for 'Окончание заполнения', got %v", got)
+	}
+	if got := DetectColumnTypeWithSamples("Окончание заполнения", []string{"24.03.2026 05:31:55", "24.03.2026 06:43:23"}); got != ColDate {
+		t.Errorf("expected ColDate for 'Окончание заполнения' with timestamps, got %v", got)
+	}
+
+	// 6. Hierarchical parent categories should not suppress leaf PII
+	if got := DetectColumnType("Группа / Имя"); got != ColFirstName {
+		t.Errorf("expected ColFirstName for 'Группа / Имя', got %v", got)
+	}
+	if got := DetectColumnType("Отдел / Сотрудник"); got != ColFIO {
+		t.Errorf("expected ColFIO for 'Отдел / Сотрудник', got %v", got)
+	}
+
+	// 7. Generic "Персонал" and "Персональные данные" must NOT be ColFIO
+	if got := DetectColumnType("Персонал"); got == ColFIO {
+		t.Errorf("expected NOT ColFIO for 'Персонал', got %v", got)
+	}
+	if got := DetectColumnType("Персональные данные"); got == ColFIO {
+		t.Errorf("expected NOT ColFIO for 'Персональные данные', got %v", got)
+	}
+	if got := DetectColumnType("Персона"); got != ColFIO {
+		t.Errorf("expected ColFIO for standalone 'Персона', got %v", got)
+	}
+
+	// 8. Date with unformatted Excel serials (e.g. 45292) must not be disqualified as numeric score
+	if got := DetectColumnTypeWithSamples("Дата рождения", []string{"45292", "45293"}); got != ColDate {
+		t.Errorf("expected ColDate for date header with serials, got %v", got)
+	}
+}
