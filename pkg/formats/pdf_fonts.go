@@ -22,15 +22,9 @@ type pdfFont struct {
 	cidWidths map[uint32]float64 // composite font: /W, 1/1000 em
 	dw        float64            // composite font: /DW
 	missing   float64            // simple font: /MissingWidth
-	std       *stdFontMetrics    // standard font without /Widths
-	stdWin    bool               // its /Encoding is WinAnsiEncoding
+	std       *[256]uint16       // standard font without /Widths: widths by code under its encoding
+	stdOther  float64            // its width for codes the encoding leaves out
 	mono      bool               // Courier without /Widths: 600 everywhere
-}
-
-// stdFontMetrics are the widths of a standard 14 font by code.
-type stdFontMetrics struct {
-	std [256]uint16 // StandardEncoding (the built-in encoding of Symbol and ZapfDingbats)
-	win [256]uint16 // WinAnsiEncoding; empty for Symbol and ZapfDingbats
 }
 
 // width returns the advance of a code in 1/1000 em.
@@ -54,56 +48,89 @@ func (f *pdfFont) width(code uint32) float64 {
 		return 600
 	}
 	if f.std != nil {
-		table := &f.std.std
-		if f.stdWin {
-			table = &f.std.win
-		}
-		if code < 256 && table[code] > 0 {
-			return float64(table[code])
+		if code < 256 && f.std[code] > 0 {
+			return float64(f.std[code])
 		}
 		// A code the encoding leaves out (bytes of UTF-8 text written with a
 		// standard font, say): the width of a lower-case letter.
-		return float64(f.std.std['o'])
+		return f.stdOther
 	}
 	return 500
 }
 
-var reEncodingWinAnsi = regexp.MustCompile(`/(Base)?Encoding\s*/WinAnsiEncoding\b`)
+// Names of the standard 14 fonts and of the TrueType faces with the same
+// metrics (Arial for Helvetica, Times New Roman for Times, Courier New), with
+// the styles their names carry. Other faces of these families (Arial Narrow,
+// Arial Black, Helvetica Neue) have other widths and are not matched.
+var (
+	reStdHelvetica = regexp.MustCompile(`^(?:Helvetica(?:-(Bold|Oblique|BoldOblique))?|Arial(?:MT)?(?:[-,](Bold|Italic|BoldItalic)(?:MT)?)?)$`)
+	reStdTimes     = regexp.MustCompile(`^(?:Times-(Roman|Bold|Italic|BoldItalic)|TimesNewRoman(?:PS)?(?:MT)?(?:[-,](Bold|Italic|BoldItalic)(?:MT)?)?)$`)
+	reStdCourier   = regexp.MustCompile(`^Courier(?:New)?(?:PS)?(?:MT)?(?:[-,](?:Bold|Oblique|Italic|BoldOblique|BoldItalic)(?:MT)?)?$`)
+	reEncodingName = regexp.MustCompile(`/(?:Base)?Encoding\s*/([A-Za-z]+)`)
+	reDifferences  = regexp.MustCompile(`(?s)/Differences\s*\[(.*?)\]`)
+)
 
-// standardFont returns the metrics of the standard 14 font a /BaseFont names,
-// with a subset prefix or under its common TrueType name (Arial, Times New
-// Roman), and whether it is Courier.
-func standardFont(base string) (*stdFontMetrics, bool) {
+// standardFont returns the name of the standard 14 font whose metrics a
+// /BaseFont uses ("" if none), and whether it is Courier.
+func standardFont(base string) (string, bool) {
 	if i := strings.IndexByte(base, '+'); i == 6 {
 		base = base[i+1:]
 	}
-	bold := strings.Contains(base, "Bold")
-	italic := strings.Contains(base, "Italic") || strings.Contains(base, "Oblique")
-	switch {
-	case strings.HasPrefix(base, "Courier"):
-		return nil, true
-	case strings.HasPrefix(base, "Times"):
-		name := "Times-Roman"
-		switch {
-		case bold && italic:
-			name = "Times-BoldItalic"
-		case bold:
-			name = "Times-Bold"
-		case italic:
-			name = "Times-Italic"
-		}
-		return stdFontWidths[name], false
-	case strings.HasPrefix(base, "Helvetica"), strings.HasPrefix(base, "Arial"):
-		if bold {
-			return stdFontWidths["Helvetica-Bold"], false
-		}
-		return stdFontWidths["Helvetica"], false
-	case strings.HasPrefix(base, "Symbol"):
-		return stdFontWidths["Symbol"], false
-	case strings.HasPrefix(base, "ZapfDingbats"):
-		return stdFontWidths["ZapfDingbats"], false
+	if reStdCourier.MatchString(base) {
+		return "", true
 	}
-	return nil, false
+	if m := reStdHelvetica.FindStringSubmatch(base); m != nil {
+		if strings.HasPrefix(m[1]+m[2], "Bold") {
+			return "Helvetica-Bold", false
+		}
+		return "Helvetica", false
+	}
+	if m := reStdTimes.FindStringSubmatch(base); m != nil {
+		switch style := m[1] + m[2]; style {
+		case "Bold", "Italic", "BoldItalic":
+			return "Times-" + style, false
+		}
+		return "Times-Roman", false
+	}
+	if base == "Symbol" || base == "ZapfDingbats" {
+		return base, false
+	}
+	return "", false
+}
+
+// stdWidthsByCode returns the widths by code of standard font name under the
+// encoding of a font dictionary (its indirect /Encoding appended): the base
+// encoding (StandardEncoding unless named) with /Differences applied. Symbol
+// and ZapfDingbats keep their built-in encodings.
+func stdWidthsByCode(name, fontDict string) (*[256]uint16, float64) {
+	if w, ok := stdBuiltinWidths[name]; ok {
+		return w, 500
+	}
+	glyphs := stdGlyphWidths[name]
+	names := *pdfLatinEncodings["StandardEncoding"]
+	if m := reEncodingName.FindStringSubmatch(fontDict); m != nil {
+		if enc, ok := pdfLatinEncodings[m[1]]; ok {
+			names = *enc
+		}
+	}
+	if m := reDifferences.FindStringSubmatch(fontDict); m != nil {
+		code := -1
+		for _, tok := range strings.Fields(strings.ReplaceAll(m[1], "/", " /")) {
+			if n, err := strconv.Atoi(tok); err == nil {
+				code = n
+				continue
+			}
+			if strings.HasPrefix(tok, "/") && code >= 0 && code < 256 {
+				names[code] = tok[1:]
+				code++
+			}
+		}
+	}
+	var widths [256]uint16
+	for c, n := range names {
+		widths[c] = glyphs[n]
+	}
+	return &widths, float64(glyphs["o"])
 }
 
 var (
@@ -429,8 +456,10 @@ func (fs *pdfFontSet) font(id int) *pdfFont {
 			f.widths = append(f.widths, w)
 		}
 		if m := reBaseFont.FindStringSubmatch(d); len(m) > 1 {
-			f.std, f.mono = standardFont(m[1])
-			f.stdWin = f.std != nil && f.std.win['a'] > 0 && reEncodingWinAnsi.MatchString(fs.encodingDict(d))
+			var name string
+			if name, f.mono = standardFont(m[1]); name != "" {
+				f.std, f.stdOther = stdWidthsByCode(name, fs.encodingDict(d))
+			}
 		}
 		if m := reFontDescRef.FindStringSubmatch(d); len(m) > 1 {
 			did, _ := strconv.Atoi(m[1])

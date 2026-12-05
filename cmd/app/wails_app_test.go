@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -247,17 +248,21 @@ func TestApp_InspectAndProcessPDF(t *testing.T) {
 	if !strings.Contains(text, "СНИЛС") || !strings.Contains(text, "Паспорт") {
 		t.Errorf("labels were removed from the text layer: %s", text)
 	}
-	// The values are blacked out where they stood, after the labels at x = 72;
-	// no marker text is written.
-	boxes := regexp.MustCompile(`0 0 0 rg ([\d.]+) ([\d.]+) [\d.]+ [\d.]+ re f`).FindAllStringSubmatch(string(outPdf), -1)
-	if len(boxes) < 2 {
-		t.Fatalf("want a black box over each value, got %d", len(boxes))
+	// One black box over each value, where it stood. The page names no font,
+	// so every byte is 500/1000 em: 6 pt at 12 pt. "СНИЛС " is 11 bytes, so
+	// the SNILS starts at 72 + 66 = 138 and is 14 × 6 = 84 wide; the passport
+	// starts 16 bytes later, at 318, and is 66 wide. Boxes have 1 pt of margin.
+	boxes := regexp.MustCompile(`0 0 0 rg ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f`).FindAllStringSubmatch(string(outPdf), -1)
+	want := [][2]float64{{137, 86}, {317, 68}}
+	if len(boxes) != len(want) {
+		t.Fatalf("want %d black boxes, got %d: %q", len(want), len(boxes), boxes)
 	}
-	for _, b := range boxes {
+	for i, b := range boxes {
 		x, _ := strconv.ParseFloat(b[1], 64)
 		y, _ := strconv.ParseFloat(b[2], 64)
-		if x <= 72 || y > 712 || y < 700 {
-			t.Errorf("black box at (%v, %v) is not over a value on the line at y 712", x, y)
+		w, _ := strconv.ParseFloat(b[3], 64)
+		if math.Abs(x-want[i][0]) > 0.01 || math.Abs(w-want[i][1]) > 0.01 || y > 712 || y < 700 {
+			t.Errorf("black box %d at x %v, y %v, width %v; want x %v, width %v on the line at y 712", i, x, y, w, want[i][0], want[i][1])
 		}
 	}
 	if strings.Contains(string(outPdf), formats.BlackoutMarker) {

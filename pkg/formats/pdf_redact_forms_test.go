@@ -147,9 +147,14 @@ func TestPDFRedactionTerms_FormOnTwoPagesNotCopied(t *testing.T) {
 	if bytes.Contains(out, []byte("_r1")) {
 		t.Error("form copied although every placement gives the same result")
 	}
-	// The black box is drawn in the form, over "Secret Name".
-	if !bytes.Contains(out, []byte("re f")) {
-		t.Error("no black box over the removed term")
+	// The black box is drawn once, in the form's space, over "Secret Name"
+	// (x 0..66, from 2 pt under the baseline to 8 pt above, 1 pt of margin).
+	streams, _ := extractAllStreamContents(out)
+	if n := strings.Count(streams, "re f"); n != 1 {
+		t.Errorf("want one black box, got %d:\n%s", n, streams)
+	}
+	if !strings.Contains(streams, "q 0 0 0 rg -1.000 -3.000 68.000 12.000 re f Q") {
+		t.Errorf("black box is not over Secret Name:\n%s", streams)
 	}
 }
 
@@ -213,6 +218,58 @@ func TestPDFRedactionBoxes_InheritedResources(t *testing.T) {
 		out := processPDF(t, src, map[string]interface{}{"redaction_boxes": []domain.PDFRedactionBox{box}})
 		if got := pageTexts(t, out); got[0] != "WWWWWWWW" || got[1] != "WWWWWWWWSecret" {
 			t.Fatalf("want Secret removed from page 1 only, got %q", got)
+		}
+	}
+}
+
+func TestStandardFontNames(t *testing.T) {
+	for base, want := range map[string]string{
+		"Helvetica":                           "Helvetica",
+		"Helvetica-BoldOblique":               "Helvetica-Bold",
+		"ArialMT":                             "Helvetica",
+		"Arial-BoldMT":                        "Helvetica-Bold",
+		"Arial,Bold":                          "Helvetica-Bold",
+		"ABCDEF+TimesNewRomanPS-BoldItalicMT": "Times-BoldItalic",
+		"TimesNewRomanPSMT":                   "Times-Roman",
+		"Times-Italic":                        "Times-Italic",
+		"Symbol":                              "Symbol",
+		"ArialNarrow":                         "",
+		"Arial-Black":                         "",
+		"HelveticaNeue":                       "",
+		"Helvetica-Narrow":                    "",
+		"TimesTen-Roman":                      "",
+	} {
+		if got, _ := standardFont(base); got != want {
+			t.Errorf("standardFont(%q) = %q, want %q", base, got, want)
+		}
+	}
+	if _, mono := standardFont("CourierNewPS-BoldMT"); !mono {
+		t.Error("Courier New is not monospaced")
+	}
+}
+
+// The widths follow the font's encoding and its /Differences.
+func TestStandardFontEncodings(t *testing.T) {
+	cases := []struct {
+		dict string
+		code byte
+		want uint16
+	}{
+		{"/BaseFont /Times-Roman", 'W', 944},
+		{"/BaseFont /Times-Roman", 0x8E, 0},                               // not in StandardEncoding
+		{"/BaseFont /Times-Roman", 0xE9, 722},                             // Oslash in StandardEncoding
+		{"/BaseFont /Times-Roman /Encoding /WinAnsiEncoding", 0xE9, 444},  // eacute
+		{"/BaseFont /Times-Roman /Encoding /MacRomanEncoding", 0x8E, 444}, // eacute
+		{"/BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [ 65 /W /i 200/eacute ] >>", 'A', 944},
+		{"/BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [ 65 /W /i 200/eacute ] >>", 'B', 278},
+		{"/BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [ 65 /W /i 200/eacute ] >>", 200, 444},
+		{"/BaseFont /Symbol /Encoding /WinAnsiEncoding", 'a', 631}, // alpha: Symbol keeps its own encoding
+	}
+	for _, c := range cases {
+		name, _ := standardFont(reBaseFont.FindStringSubmatch(c.dict)[1])
+		w, _ := stdWidthsByCode(name, c.dict)
+		if w[c.code] != c.want {
+			t.Errorf("%s: code %d width %d, want %d", c.dict, c.code, w[c.code], c.want)
 		}
 	}
 }

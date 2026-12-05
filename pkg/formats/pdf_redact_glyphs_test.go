@@ -161,7 +161,7 @@ func pdfPlainText(t *testing.T, pdf []byte) string {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), "") }
 
-// pdfGlyphs returns the glyphs of the page content of a one-page PDF.
+// pdfGlyphs returns the glyphs of all the /Contents streams of the first page.
 func pdfGlyphs(t *testing.T, pdf []byte) []pdfShowGlyph {
 	t.Helper()
 	objects, _, err := parsePDF(pdf)
@@ -175,8 +175,12 @@ func pdfGlyphs(t *testing.T, pdf []byte) []pdfShowGlyph {
 	fontSet := newPDFFontSet(objMap)
 	fallback, _ := extractFontCMaps(objMap)
 	page := getPDFPageTree(pdf, objMap, objects)[0]
-	data, _ := pdfInflate(objMap[page.ContentRefs[0]])
-	_, glyphs, _ := collectShowGlyphs(data, &pdfStreamCtx{fonts: fontSet.fontsFor(page.Res), fontSet: fontSet, fallback: fallback, ctm: identityMatrix, toPage: identityMatrix})
+	var glyphs []pdfShowGlyph
+	for _, id := range page.ContentRefs[:page.NumContents] {
+		data, _ := pdfInflate(objMap[id])
+		_, g, _ := collectShowGlyphs(data, &pdfStreamCtx{fonts: fontSet.fontsFor(page.Res), fontSet: fontSet, fallback: fallback, ctm: identityMatrix, toPage: identityMatrix})
+		glyphs = append(glyphs, g...)
+	}
 	return glyphs
 }
 

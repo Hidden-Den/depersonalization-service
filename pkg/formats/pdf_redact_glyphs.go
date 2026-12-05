@@ -395,13 +395,16 @@ func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRed
 		}
 	}
 
+	// A glyph gets one black box however many terms spell it (a value passed
+	// as a term and found by the detector, or one term inside another).
+	blacked := make([]bool, len(glyphs))
 	for _, run := range findTermRuns(glyphs, terms) {
 		kept, covered := false, true
 		for _, gi := range run {
 			if inKeep[gi] && !inBox[gi] {
 				kept = true
 			}
-			if !inBox[gi] {
+			if !inBox[gi] && !blacked[gi] {
 				covered = false
 			}
 		}
@@ -413,6 +416,9 @@ func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRed
 		}
 		if !covered {
 			plan.rects = append(plan.rects, runRects(glyphs, run)...)
+			for _, gi := range run {
+				blacked[gi] = true
+			}
 		}
 	}
 	return plan

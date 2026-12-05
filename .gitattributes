@@ -2,4 +2,3 @@
 # on macOS, Windows and Linux. Test fixtures (CSV, TXT, Go files with base64 data)
 # are compared byte-for-byte, and CRLF on Windows checkouts broke them.
 * -text
-pkg/formats/pdf_std_metrics.go linguist-generated=true

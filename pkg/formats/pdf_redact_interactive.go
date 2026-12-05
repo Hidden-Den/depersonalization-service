@@ -106,7 +106,8 @@ func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*p
 		}
 		r.redactPage(&pageTree[pi])
 	}
-	// Forms no page draws (annotation appearances, say): the terms only.
+	// Forms no page draws (annotation appearances, say): no boxes apply, only
+	// the terms and, without boxes, what the detector finds.
 	for i := range objects {
 		if err := ctx.Err(); err != nil {
 			return nil, err
