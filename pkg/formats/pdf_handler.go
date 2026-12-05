@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,10 +20,10 @@ import (
 
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
-	"dep_service/pkg/detector"
 )
 
-// BlackoutMarker is the replacement string injected into redacted PDF content streams.
+// BlackoutMarker stands for a removed value in the text snippets the inspector
+// shows; the PDF itself gets a black box over the removed glyphs instead.
 const BlackoutMarker = "[ ПДн СКРЫТО ]"
 
 // PDFHandler implements FormatHandler for PDF documents, performing physical text scrubbing
@@ -98,82 +97,15 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	for i := range objects {
 		objMap[objects[i].ID] = &objects[i]
 	}
-	fontCMaps, defaultCMap := extractFontCMaps(objMap)
+	fontCMaps, _ := extractFontCMaps(objMap)
 	redactionBoxes := extractRedactionBoxes(options)
 
-	// Collect page-to-content stream mapping for coordinate redaction
 	pageTree := getPDFPageTree(pdfBytes, objMap, objects)
-	// Boxes from the preview mean the user chose what to redact: Go's own
-	// detection stays off, and only the boxes and the terms are removed.
-	keepBoxes := extractKeepBoxes(options)
-	if len(redactionBoxes) > 0 || len(keepBoxes) > 0 {
-		if err := redactPDFInteractive(ctx, objects, objMap, pageTree, fontCMaps, redactionBoxes, keepBoxes, customTerms); err != nil {
-			return err
-		}
-		return writePDF(w, objects, rootRef)
+	added, err := redactPDFGlyphs(ctx, objects, objMap, pageTree, fontCMaps, redactionBoxes, extractKeepBoxes(options), customTerms, disabledEntities)
+	if err != nil {
+		return err
 	}
-	// Process each stream object
-	for i := range objects {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-
-		obj := &objects[i]
-		if !obj.HasStream || len(obj.StreamData) == 0 {
-			continue
-		}
-
-		// Skip non-content streams (images, fonts, descriptors, metadata, etc.)
-		if !isContentStream(obj.DictHeader) {
-			continue
-		}
-
-		// Decompress if FlateDecode
-		var decompressed []byte
-		if obj.Compressed {
-			zr, err := zlib.NewReader(bytes.NewReader(obj.StreamData))
-			if err == nil {
-				decomp, readErr := io.ReadAll(zr)
-				_ = zr.Close()
-				if readErr == nil {
-					decompressed = decomp
-				}
-			}
-			if decompressed == nil {
-				// Fallback to raw if zlib read failed
-				decompressed = obj.StreamData
-				obj.Compressed = false
-			}
-		} else {
-			decompressed = obj.StreamData
-		}
-
-		// Redact content stream
-		var redactedStream []byte
-		var modified bool
-
-		redactedStream, modified = redactContentStream(decompressed, customTerms, disabledEntities, fontCMaps, defaultCMap, nil, false)
-
-		if modified {
-			if obj.Compressed {
-				var buf bytes.Buffer
-				zw := zlib.NewWriter(&buf)
-				_, _ = zw.Write(redactedStream)
-				_ = zw.Close()
-				obj.StreamData = buf.Bytes()
-			} else {
-				obj.StreamData = redactedStream
-			}
-
-			// Update /Length in DictHeader
-			obj.DictHeader = updateStreamLength(obj.DictHeader, len(obj.StreamData))
-		}
-	}
-
-	// Rebuild and write output PDF
-	return writePDF(w, objects, rootRef)
+	return writePDF(w, append(objects, added...), rootRef)
 }
 
 type pdfPageTreeEntry struct {
@@ -181,7 +113,16 @@ type pdfPageTreeEntry struct {
 	ContentRefs []int // page /Contents first, then form XObjects with text
 	NumContents int   // how many of ContentRefs are the page's own /Contents
 	Dict        string
+	ObjID       int    // the page object; 0 for the fallback page
+	Res         string // the dictionary whose /Resources the page uses: its own or an ancestor's
+	ResOwner    int    // the object that holds Res
 }
+
+var (
+	rePageType  = regexp.MustCompile(`/Type\s*/Page\b`)
+	rePagesType = regexp.MustCompile(`/Type\s*/Pages\b`)
+	reHasResKey = regexp.MustCompile(`/Resources\b`)
+)
 
 func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObject) []pdfPageTreeEntry {
 	var pages []pdfPageTreeEntry
@@ -208,8 +149,8 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 	}
 
 	visitedPages := make(map[int]bool)
-	var collectPages func(nodeID int)
-	collectPages = func(nodeID int) {
+	var collectPages func(nodeID int, inherited string, inheritedOwner int)
+	collectPages = func(nodeID int, inherited string, inheritedOwner int) {
 		if visitedPages[nodeID] {
 			return
 		}
@@ -219,8 +160,11 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 			return
 		}
 		dictStr := string(node.DictHeader)
-		isPage := strings.Contains(dictStr, "/Type /Page\b") || strings.Contains(dictStr, "/Type/Page\b") ||
-			(!strings.Contains(dictStr, "/Type /Pages") && !strings.Contains(dictStr, "/Type/Pages") && strings.Contains(dictStr, "/Contents"))
+		isPage := rePageType.MatchString(dictStr) || (!rePagesType.MatchString(dictStr) && strings.Contains(dictStr, "/Contents"))
+		// /Resources is inherited whole from the nearest ancestor that has it.
+		if reHasResKey.MatchString(dictStr) {
+			inherited, inheritedOwner = dictStr, nodeID
+		}
 
 		if isPage {
 			var cRefs []int
@@ -235,11 +179,17 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 			}
 
 			numContents := len(cRefs)
-			resDict := dictStr
-			if rrm := reResRef.FindStringSubmatch(dictStr); len(rrm) > 1 {
+			resDict := inherited
+			if rrm := reResRef.FindStringSubmatch(inherited); len(rrm) > 1 {
 				rID, _ := strconv.Atoi(rrm[1])
 				if rObj, ok := objMap[rID]; ok {
 					resDict += " " + string(rObj.DictHeader)
+				}
+			}
+			if xr := reXObjectRef.FindStringSubmatch(resDict); len(xr) > 1 {
+				xID, _ := strconv.Atoi(xr[1])
+				if xObj, ok := objMap[xID]; ok {
+					resDict += " /XObject " + string(xObj.DictHeader)
 				}
 			}
 			if xm := reXObjectDict.FindStringSubmatch(resDict); len(xm) > 1 {
@@ -254,20 +204,21 @@ func getPDFPageTree(pdfBytes []byte, objMap map[int]*pdfObject, objects []pdfObj
 				}
 			}
 
-			pages = append(pages, pdfPageTreeEntry{Num: len(pages) + 1, ContentRefs: cRefs, NumContents: numContents, Dict: dictStr})
+			pages = append(pages, pdfPageTreeEntry{Num: len(pages) + 1, ContentRefs: cRefs, NumContents: numContents, Dict: dictStr,
+				ObjID: nodeID, Res: inherited, ResOwner: inheritedOwner})
 			return
 		}
 
 		if km := reKids.FindStringSubmatch(dictStr); len(km) > 1 {
 			for _, r := range reRef.FindAllStringSubmatch(km[1], -1) {
 				kidID, _ := strconv.Atoi(r[1])
-				collectPages(kidID)
+				collectPages(kidID, inherited, inheritedOwner)
 			}
 		}
 	}
 
 	if pagesRootID > 0 {
-		collectPages(pagesRootID)
+		collectPages(pagesRootID, "", 0)
 	}
 
 	if len(pages) == 0 {
@@ -391,823 +342,6 @@ func extractCustomTerms(options map[string]interface{}) []string {
 	return deduped
 }
 
-func charOverlapsBoxes(charX, charW, curY, fontSize float64, boxes []domain.PDFRedactionBox) bool {
-	if len(boxes) == 0 {
-		return false
-	}
-	if charW <= 0 {
-		charW = fontSize * 0.52
-	}
-	charMidX := charX + charW*0.5
-	charLeft := charX
-	charRight := charX + charW
-
-	// Vertical span of text at baseline curY
-	charBottom := curY - fontSize*0.35
-	charTop := curY + fontSize*0.9
-
-	for _, b := range boxes {
-		bX := b.X
-		bW := b.Width
-		if bW < 0 {
-			bX += bW
-			bW = -bW
-		}
-		bY := b.Y
-		bH := b.Height
-		if bH < 0 {
-			bY += bH
-			bH = -bH
-		}
-
-		boxBottom := bY
-		boxTop := bY + bH
-
-		// Vertical overlap check
-		vOverlap := math.Min(charTop, boxTop) - math.Max(charBottom, boxBottom)
-		if vOverlap <= 0 {
-			// Also check if baseline curY is close to box (within 2 points)
-			if curY < (boxBottom-2.0) || curY > (boxTop+2.0) {
-				continue
-			}
-		}
-
-		// Horizontal overlap check: midpoint inside box OR significant width intersection
-		boxLeft := bX
-		boxRight := bX + bW
-
-		// Allow 1.5 pt tolerance for midpoint
-		if charMidX >= (boxLeft-1.5) && charMidX <= (boxRight+1.5) {
-			return true
-		}
-
-		hOverlap := math.Min(charRight, boxRight) - math.Max(charLeft, boxLeft)
-		if hOverlap > charW*0.35 {
-			return true
-		}
-	}
-	return false
-}
-
-type charPos struct {
-	elemIdx   int
-	byteStart int
-	byteEnd   int
-	x         float64
-	width     float64
-}
-
-// redactContentStream scans a PDF content stream, scrubs sensitive text,
-// replaces it with BlackoutMarker, and appends blackout rectangle operators.
-func redactContentStream(data []byte, customTerms []string, disabledEntities map[string]bool, fontCMaps map[string]*pdfCMap, defaultCMap *pdfCMap, streamBoxes []domain.PDFRedactionBox, isInteractive bool) ([]byte, bool) {
-	// Skip streams that contain no text operators and no custom search terms or boxes
-	hasTextOps := bytes.Contains(data, []byte("BT")) || bytes.Contains(data, []byte("Tj")) || bytes.Contains(data, []byte("TJ"))
-	if !hasTextOps && len(customTerms) == 0 && len(streamBoxes) == 0 {
-		return data, false
-	}
-
-	var out bytes.Buffer
-	modified := false
-
-	// Text state tracking
-	inText := false
-	curFont := ""
-	currentFontSize := 12.0
-	currentX := 0.0
-	currentY := 0.0
-	lineStartX := 0.0
-	lineStartY := 0.0
-	leading := 14.0
-
-	var pendingBoxes []BoundingBox
-
-	i := 0
-	for i < len(data) {
-		// 1. Literal string: ( ... )
-		if data[i] == '(' {
-			rawStr, decoded, nextPos := parseLiteralString(data, i)
-			i = nextPos
-
-			op, _ := peekNextOperator(data, i)
-			if op == "Tj" || op == "'" || op == "\"" {
-				if op == "'" || op == "\"" {
-					lineStartY -= leading
-					currentX = lineStartX
-					currentY = lineStartY
-				}
-
-				newRaw, boxes, endX, didRedact := processLiteralTextString(rawStr, decoded, currentFontSize, currentX, currentY, customTerms, disabledEntities, streamBoxes, isInteractive)
-				if didRedact {
-					modified = true
-					out.Write(newRaw)
-					if !isInteractive {
-						pendingBoxes = append(pendingBoxes, boxes...)
-					}
-				} else {
-					out.Write(rawStr)
-				}
-				currentX = endX
-			} else {
-				out.Write(rawStr)
-			}
-			continue
-		}
-
-		// 2. Hex string: < ... >
-		if data[i] == '<' && (i+1 < len(data) && data[i+1] != '<') {
-			rawHex, _, nextPos := parseHexString(data, i)
-			i = nextPos
-
-			op, _ := peekNextOperator(data, i)
-			if op == "Tj" || op == "'" || op == "\"" {
-				if op == "'" || op == "\"" {
-					lineStartY -= leading
-					currentX = lineStartX
-					currentY = lineStartY
-				}
-
-				activeCMap := fontCMaps[curFont]
-				if activeCMap == nil {
-					activeCMap = defaultCMap
-				}
-
-				newHex, boxes, endX, didRedact := processHexTextStringWithCMap(rawHex, currentFontSize, currentX, currentY, customTerms, disabledEntities, activeCMap, streamBoxes, isInteractive)
-				if didRedact {
-					modified = true
-					out.Write(newHex)
-					if !isInteractive {
-						pendingBoxes = append(pendingBoxes, boxes...)
-					}
-				} else {
-					out.Write(rawHex)
-				}
-				currentX = endX
-			} else {
-				out.Write(rawHex)
-			}
-			continue
-		}
-
-		// 3. Array: [ ... ] (handles TJ operator)
-		if data[i] == '[' {
-			rawArr, nextPos := parseArray(data, i)
-			i = nextPos
-
-			op, _ := peekNextOperator(data, i)
-			if op == "TJ" {
-				activeCMap := fontCMaps[curFont]
-				if activeCMap == nil {
-					activeCMap = defaultCMap
-				}
-
-				newArr, boxes, endX, didRedact := processTJArrayWithCMap(rawArr, currentFontSize, currentX, currentY, customTerms, disabledEntities, activeCMap, streamBoxes, isInteractive)
-				if didRedact {
-					modified = true
-					out.Write(newArr)
-					if !isInteractive {
-						pendingBoxes = append(pendingBoxes, boxes...)
-					}
-				} else {
-					out.Write(rawArr)
-				}
-				currentX = endX
-			} else {
-				out.Write(rawArr)
-			}
-			continue
-		}
-
-		// 4. Name token: /Name
-		if data[i] == '/' {
-			start := i
-			i++
-			for i < len(data) && !isWhitespace(data[i]) && data[i] != '(' && data[i] != '<' && data[i] != '[' && data[i] != '/' && data[i] != ')' && data[i] != '>' && data[i] != ']' {
-				i++
-			}
-			out.Write(data[start:i])
-			continue
-		}
-
-		// 5. White space
-		if isWhitespace(data[i]) {
-			out.WriteByte(data[i])
-			i++
-			continue
-		}
-
-		// 6. Read regular word/token
-		wordStart := i
-		for i < len(data) && !isWhitespace(data[i]) && data[i] != '(' && data[i] != '<' && data[i] != '[' && data[i] != '/' && data[i] != ')' && data[i] != '>' && data[i] != ']' {
-			i++
-		}
-		if wordStart == i {
-			out.WriteByte(data[i])
-			i++
-			continue
-		}
-		word := string(data[wordStart:i])
-
-		switch word {
-		case "BT":
-			inText = true
-			currentX = 0
-			currentY = 0
-			lineStartX = 0
-			lineStartY = 0
-			out.WriteString("BT")
-		case "ET":
-			inText = false
-			out.WriteString("ET")
-			// Emit solid black rectangles outside BT ... ET in automated mode
-			if !isInteractive && len(pendingBoxes) > 0 {
-				out.WriteString("\n")
-				for _, b := range pendingBoxes {
-					fmt.Fprintf(&out, "q 0 0 0 rg %.2f %.2f %.2f %.2f re f Q\n", b.X, b.Y, b.W, b.H)
-				}
-				pendingBoxes = nil
-			}
-		case "Tf":
-			fs := extractPreviousFontSize(out.Bytes())
-			if fs > 0 {
-				currentFontSize = fs
-			}
-			fn := extractPreviousFontName(out.Bytes())
-			if fn != "" {
-				curFont = fn
-			}
-			out.WriteString("Tf")
-		case "Tm":
-			x, y := extractPreviousTmCoords(out.Bytes())
-			currentX = x
-			currentY = y
-			lineStartX = x
-			lineStartY = y
-			out.WriteString("Tm")
-		case "Td":
-			tx, ty := extractPreviousTdCoords(out.Bytes())
-			lineStartX += tx
-			lineStartY += ty
-			currentX = lineStartX
-			currentY = lineStartY
-			out.WriteString("Td")
-		case "TD":
-			tx, ty := extractPreviousTdCoords(out.Bytes())
-			leading = -ty
-			lineStartX += tx
-			lineStartY += ty
-			currentX = lineStartX
-			currentY = lineStartY
-			out.WriteString("TD")
-		case "T*":
-			lineStartY -= leading
-			currentX = lineStartX
-			currentY = lineStartY
-			out.WriteString("T*")
-		default:
-			out.WriteString(word)
-		}
-	}
-
-	_ = inText
-
-	// If there are any pending boxes, emit them in automated mode
-	if !isInteractive && len(pendingBoxes) > 0 {
-		out.WriteString("\n")
-		for _, b := range pendingBoxes {
-			fmt.Fprintf(&out, "q 0 0 0 rg %.2f %.2f %.2f %.2f re f Q\n", b.X, b.Y, b.W, b.H)
-		}
-	}
-
-	res := out.Bytes()
-
-	// Defense-in-depth: scrub any remaining raw occurrences of sensitive strings
-	scrubbedRes, extraModified := scrubRemainingSensitiveText(res, customTerms, disabledEntities, isInteractive)
-	if extraModified {
-		modified = true
-		res = scrubbedRes
-	}
-
-	return res, modified
-}
-
-type textMatch struct {
-	start int
-	end   int
-	value string
-}
-
-func processLiteralTextString(rawStr, decoded []byte, fontSize, curX, curY float64, customTerms []string, disabledEntities map[string]bool, streamBoxes []domain.PDFRedactionBox, isInteractive bool) ([]byte, []BoundingBox, float64, bool) {
-	text := decodeText(decoded)
-	charWidth := fontSize * 0.52
-	runeCount := len([]rune(text))
-	endX := curX + float64(runeCount)*charWidth
-
-	matches := findSensitiveMatches(text, customTerms, disabledEntities, isInteractive)
-
-	if isInteractive {
-		runes := []rune(text)
-		toWipe := make([]bool, len(runes))
-
-		// Mark matches from customTerms
-		for _, m := range matches {
-			rStart := len([]rune(text[:m.start]))
-			rEnd := len([]rune(text[:m.end]))
-			for r := rStart; r < rEnd && r < len(toWipe); r++ {
-				toWipe[r] = true
-			}
-		}
-
-		// Mark chars overlapping boxes
-		if len(streamBoxes) > 0 {
-			for r := 0; r < len(runes); r++ {
-				cX := curX + float64(r)*charWidth
-				if charOverlapsBoxes(cX, charWidth, curY, fontSize, streamBoxes) {
-					toWipe[r] = true
-				}
-			}
-		}
-
-		hasWiped := false
-		for _, w := range toWipe {
-			if w {
-				hasWiped = true
-				break
-			}
-		}
-		if !hasWiped {
-			return rawStr, nil, endX, false
-		}
-
-		// Replace wiped runes with spaces to preserve layout
-		var redactedRunes []rune
-		for r, w := range toWipe {
-			if w {
-				redactedRunes = append(redactedRunes, ' ')
-			} else {
-				redactedRunes = append(redactedRunes, runes[r])
-			}
-		}
-		redactedText := string(redactedRunes)
-
-		var buf bytes.Buffer
-		buf.WriteByte('(')
-		for i := 0; i < len(redactedText); i++ {
-			b := redactedText[i]
-			if b == '(' || b == ')' || b == '\\' {
-				buf.WriteByte('\\')
-			}
-			buf.WriteByte(b)
-		}
-		buf.WriteByte(')')
-
-		return buf.Bytes(), nil, endX, true
-	}
-
-	// Automated mode
-	if len(matches) == 0 {
-		return rawStr, nil, endX, false
-	}
-
-	sort.Slice(matches, func(i, j int) bool {
-		return matches[i].start > matches[j].start
-	})
-
-	var boxes []BoundingBox
-	redactedText := text
-	marker := BlackoutMarker
-
-	for _, m := range matches {
-		runeStart := len([]rune(text[:m.start]))
-		runeLen := len([]rune(m.value))
-		if runeLen == 0 {
-			continue
-		}
-
-		bx := curX + float64(runeStart)*charWidth
-		bw := float64(runeLen) * charWidth
-		if bw < fontSize*1.2 {
-			bw = fontSize * 1.2
-		}
-		by := curY - (fontSize * 0.25)
-		bh := fontSize * 1.25
-
-		boxes = append(boxes, BoundingBox{X: bx, Y: by, W: bw, H: bh})
-		redactedText = redactedText[:m.start] + marker + redactedText[m.end:]
-	}
-
-	var buf bytes.Buffer
-	buf.WriteByte('(')
-	for i := 0; i < len(redactedText); i++ {
-		b := redactedText[i]
-		if b == '(' || b == ')' || b == '\\' {
-			buf.WriteByte('\\')
-		}
-		buf.WriteByte(b)
-	}
-	buf.WriteByte(')')
-
-	return buf.Bytes(), boxes, endX, true
-}
-
-func processHexTextStringWithCMap(rawHex []byte, fontSize, curX, curY float64, customTerms []string, disabledEntities map[string]bool, cmap *pdfCMap, streamBoxes []domain.PDFRedactionBox, isInteractive bool) ([]byte, []BoundingBox, float64, bool) {
-	if len(rawHex) < 2 || rawHex[0] != '<' {
-		return rawHex, nil, curX, false
-	}
-	inner := string(rawHex[1 : len(rawHex)-1])
-	step := 4
-	if cmap != nil && cmap.codeBytes > 0 {
-		step = cmap.codeBytes * 2
-	}
-	spaceHex := "0003"
-	if cmap != nil {
-		spaceHex = cmap.getSpaceHex()
-	}
-
-	charWidth := fontSize * 0.52
-	arrX := curX
-	var decodedText strings.Builder
-	var charPositions []charPos
-
-	for k := 0; k+step <= len(inner); k += step {
-		hexChunk := inner[k : k+step]
-		decodedChar := ""
-		if cmap != nil {
-			decodedChar = cmap.decodeHex(hexChunk)
-		} else {
-			decodedChar = decodeHexUTF16(hexChunk)
-		}
-		if decodedChar == "" {
-			decodedChar = " "
-		}
-		for _, r := range decodedChar {
-			charPositions = append(charPositions, charPos{
-				elemIdx:   0,
-				byteStart: 1 + k,
-				byteEnd:   1 + k + step,
-				x:         arrX,
-				width:     charWidth,
-			})
-			decodedText.WriteRune(r)
-			arrX += charWidth
-		}
-	}
-
-	fullStr := decodedText.String()
-	matches := findSensitiveMatches(fullStr, customTerms, disabledEntities, isInteractive)
-
-	type runeSpan struct {
-		rStart int
-		rEnd   int
-	}
-	var spans []runeSpan
-	for _, m := range matches {
-		rStart := len([]rune(fullStr[:m.start]))
-		rEnd := len([]rune(fullStr[:m.end]))
-		if rEnd > rStart && rEnd <= len(charPositions) {
-			spans = append(spans, runeSpan{rStart: rStart, rEnd: rEnd})
-		}
-	}
-
-	toWipe := make([]bool, len(charPositions))
-	for _, sp := range spans {
-		for r := sp.rStart; r < sp.rEnd; r++ {
-			toWipe[r] = true
-		}
-	}
-
-	if len(streamBoxes) > 0 {
-		for r, cp := range charPositions {
-			if charOverlapsBoxes(cp.x, cp.width, curY, fontSize, streamBoxes) {
-				toWipe[r] = true
-			}
-		}
-	}
-
-	hasWiped := false
-	for _, w := range toWipe {
-		if w {
-			hasWiped = true
-			break
-		}
-	}
-	if !hasWiped {
-		return rawHex, nil, arrX, false
-	}
-
-	newHex := make([]byte, len(rawHex))
-	copy(newHex, rawHex)
-
-	var boxes []BoundingBox
-	if !isInteractive {
-		for _, sp := range spans {
-			xStart := charPositions[sp.rStart].x
-			lastCP := charPositions[sp.rEnd-1]
-			xEnd := lastCP.x + lastCP.width
-			bw := xEnd - xStart
-			if bw < fontSize*1.2 {
-				bw = fontSize * 1.2
-			}
-			by := curY - (fontSize * 0.25)
-			bh := fontSize * 1.25
-
-			boxes = append(boxes, BoundingBox{X: xStart, Y: by, W: bw, H: bh})
-		}
-	}
-
-	for r, w := range toWipe {
-		if w {
-			cp := charPositions[r]
-			if cp.byteEnd <= len(newHex)-1 {
-				copy(newHex[cp.byteStart:cp.byteEnd], []byte(spaceHex))
-			}
-		}
-	}
-
-	return newHex, boxes, arrX, true
-}
-
-func processTJArrayWithCMap(rawArr []byte, fontSize, curX, curY float64, customTerms []string, disabledEntities map[string]bool, cmap *pdfCMap, streamBoxes []domain.PDFRedactionBox, isInteractive bool) ([]byte, []BoundingBox, float64, bool) {
-	var elements [][]byte
-	i := 1 // skip '['
-	for i < len(rawArr) && rawArr[i] != ']' {
-		if isWhitespace(rawArr[i]) {
-			i++
-			continue
-		}
-		if rawArr[i] == '(' {
-			rawStr, _, nextPos := parseLiteralString(rawArr, i)
-			elements = append(elements, rawStr)
-			i = nextPos
-			continue
-		}
-		if rawArr[i] == '<' && (i+1 < len(rawArr) && rawArr[i+1] != '<') {
-			rawHex, _, nextPos := parseHexString(rawArr, i)
-			elements = append(elements, rawHex)
-			i = nextPos
-			continue
-		}
-		// Number
-		start := i
-		for i < len(rawArr) && !isWhitespace(rawArr[i]) && rawArr[i] != ']' && rawArr[i] != '(' && rawArr[i] != '<' {
-			i++
-		}
-		elements = append(elements, rawArr[start:i])
-	}
-
-	var decodedText strings.Builder
-	var charPositions []charPos
-	arrX := curX
-	charWidth := fontSize * 0.52
-
-	step := 4
-	if cmap != nil && cmap.codeBytes > 0 {
-		step = cmap.codeBytes * 2
-	}
-	spaceHex := "0003"
-	if cmap != nil {
-		spaceHex = cmap.getSpaceHex()
-	}
-
-	for elemIdx, elem := range elements {
-		if len(elem) == 0 {
-			continue
-		}
-		if elem[0] == '<' {
-			inner := string(elem[1 : len(elem)-1])
-			for k := 0; k+step <= len(inner); k += step {
-				hexChunk := inner[k : k+step]
-				decodedChar := ""
-				if cmap != nil {
-					decodedChar = cmap.decodeHex(hexChunk)
-				} else {
-					decodedChar = decodeHexUTF16(hexChunk)
-				}
-				if decodedChar == "" {
-					decodedChar = " "
-				}
-				for _, r := range decodedChar {
-					charPositions = append(charPositions, charPos{
-						elemIdx:   elemIdx,
-						byteStart: 1 + k,
-						byteEnd:   1 + k + step,
-						x:         arrX,
-						width:     charWidth,
-					})
-					decodedText.WriteRune(r)
-					arrX += charWidth
-				}
-			}
-		} else if elem[0] == '(' {
-			_, decBytes, _ := parseLiteralString(elem, 0)
-			litText := decodeText(decBytes)
-			for byteOff, r := range litText {
-				charPositions = append(charPositions, charPos{
-					elemIdx:   elemIdx,
-					byteStart: 1 + byteOff,
-					byteEnd:   1 + byteOff + utf8.RuneLen(r),
-					x:         arrX,
-					width:     charWidth,
-				})
-				decodedText.WriteRune(r)
-				arrX += charWidth
-			}
-		} else {
-			if n, err := strconv.ParseFloat(string(elem), 64); err == nil {
-				if n < -200 && decodedText.Len() > 0 && !strings.HasSuffix(decodedText.String(), " ") {
-					charPositions = append(charPositions, charPos{
-						elemIdx: -1,
-						x:       arrX,
-						width:   fontSize * 0.25,
-					})
-					decodedText.WriteString(" ")
-					arrX += fontSize * 0.25
-				}
-				arrX -= (n / 1000.0) * fontSize
-			}
-		}
-	}
-
-	fullStr := decodedText.String()
-	matches := findSensitiveMatches(fullStr, customTerms, disabledEntities, isInteractive)
-
-	type runeSpan struct {
-		rStart int
-		rEnd   int
-	}
-	var spans []runeSpan
-	for _, m := range matches {
-		rStart := len([]rune(fullStr[:m.start]))
-		rEnd := len([]rune(fullStr[:m.end]))
-		if rEnd > rStart && rEnd <= len(charPositions) {
-			spans = append(spans, runeSpan{rStart: rStart, rEnd: rEnd})
-		}
-	}
-
-	toWipe := make([]bool, len(charPositions))
-	for _, sp := range spans {
-		for r := sp.rStart; r < sp.rEnd; r++ {
-			toWipe[r] = true
-		}
-	}
-
-	if len(streamBoxes) > 0 {
-		for r, cp := range charPositions {
-			if cp.elemIdx >= 0 && charOverlapsBoxes(cp.x, cp.width, curY, fontSize, streamBoxes) {
-				toWipe[r] = true
-			}
-		}
-	}
-
-	hasWiped := false
-	for _, w := range toWipe {
-		if w {
-			hasWiped = true
-			break
-		}
-	}
-	if !hasWiped {
-		return rawArr, nil, arrX, false
-	}
-
-	clonedElements := make([][]byte, len(elements))
-	for idx, e := range elements {
-		clonedElements[idx] = make([]byte, len(e))
-		copy(clonedElements[idx], e)
-	}
-
-	var boxes []BoundingBox
-	if !isInteractive {
-		for _, sp := range spans {
-			xStart := charPositions[sp.rStart].x
-			lastCP := charPositions[sp.rEnd-1]
-			xEnd := lastCP.x + lastCP.width
-			bw := xEnd - xStart
-			if bw < fontSize*1.2 {
-				bw = fontSize * 1.2
-			}
-			by := curY - (fontSize * 0.25)
-			bh := fontSize * 1.25
-
-			boxes = append(boxes, BoundingBox{X: xStart, Y: by, W: bw, H: bh})
-		}
-	}
-
-	for r, w := range toWipe {
-		if w {
-			cp := charPositions[r]
-			if cp.elemIdx >= 0 && cp.elemIdx < len(clonedElements) {
-				targetElem := clonedElements[cp.elemIdx]
-				if len(targetElem) > 0 && targetElem[0] == '<' {
-					if cp.byteEnd <= len(targetElem)-1 {
-						copy(targetElem[cp.byteStart:cp.byteEnd], []byte(spaceHex))
-					}
-				} else if len(targetElem) > 0 && targetElem[0] == '(' {
-					for b := cp.byteStart; b < cp.byteEnd && b < len(targetElem)-1; b++ {
-						targetElem[b] = ' '
-					}
-				}
-			}
-		}
-	}
-
-	var buf bytes.Buffer
-	buf.WriteByte('[')
-	for idx, e := range clonedElements {
-		if idx > 0 {
-			buf.WriteByte(' ')
-		}
-		buf.Write(e)
-	}
-	buf.WriteByte(']')
-
-	return buf.Bytes(), boxes, arrX, true
-}
-
-// findSensitiveMatches locates all PII entities and custom terms in text.
-func findSensitiveMatches(text string, customTerms []string, disabledEntities map[string]bool, isInteractive bool) []textMatch {
-	var matches []textMatch
-
-	if !isInteractive {
-		if disabledEntities != nil && disabledEntities["CARD"] {
-			disabledEntities[string(detector.EntityCard)] = true
-		}
-		tms := detector.FindTextMatchesWithOptions(text, disabledEntities)
-		for _, tm := range tms {
-			matches = append(matches, textMatch{start: tm.Start, end: tm.End, value: tm.Value})
-		}
-	}
-
-	// Custom terms
-	for _, term := range customTerms {
-		if term == "" {
-			continue
-		}
-		start := 0
-		for {
-			idx := strings.Index(text[start:], term)
-			if idx == -1 {
-				break
-			}
-			mStart := start + idx
-			mEnd := mStart + len(term)
-			matches = append(matches, textMatch{start: mStart, end: mEnd, value: term})
-			start = mEnd
-		}
-	}
-
-	// Filter overlapping matches: prefer earlier or longer
-	if len(matches) <= 1 {
-		return matches
-	}
-
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].start == matches[j].start {
-			return matches[i].end > matches[j].end
-		}
-		return matches[i].start < matches[j].start
-	})
-
-	var deduped []textMatch
-	lastEnd := -1
-	for _, m := range matches {
-		if m.start >= lastEnd {
-			deduped = append(deduped, m)
-			lastEnd = m.end
-		}
-	}
-
-	return deduped
-}
-
-// scrubRemainingSensitiveText performs defense-in-depth replacement of any
-// lingering sensitive strings across the decompressed stream.
-func scrubRemainingSensitiveText(stream []byte, customTerms []string, disabledEntities map[string]bool, isInteractive bool) ([]byte, bool) {
-	text := string(stream)
-	matches := findSensitiveMatches(text, customTerms, disabledEntities, isInteractive)
-	if len(matches) == 0 {
-		return stream, false
-	}
-
-	sort.Slice(matches, func(i, j int) bool {
-		return matches[i].start > matches[j].start
-	})
-
-	res := text
-	if isInteractive {
-		for _, m := range matches {
-			spaces := strings.Repeat(" ", m.end-m.start)
-			res = res[:m.start] + spaces + res[m.end:]
-		}
-	} else {
-		marker := BlackoutMarker
-		for _, m := range matches {
-			res = res[:m.start] + marker + res[m.end:]
-		}
-	}
-
-	return []byte(res), true
-}
-
 func decodeText(raw []byte) string {
 	// UTF-16BE BOM check
 	if len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
@@ -1327,21 +461,6 @@ func parseArray(data []byte, start int) (raw []byte, nextPos int) {
 	return data[start:], len(data)
 }
 
-func peekNextOperator(data []byte, start int) (string, int) {
-	i := start
-	for i < len(data) && isWhitespace(data[i]) {
-		i++
-	}
-	if i >= len(data) {
-		return "", 0
-	}
-	wordStart := i
-	for i < len(data) && !isWhitespace(data[i]) && data[i] != '(' && data[i] != '<' && data[i] != '[' && data[i] != '/' {
-		i++
-	}
-	return string(data[wordStart:i]), i - start
-}
-
 func isWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' || b == 0
 }
@@ -1372,69 +491,6 @@ func isContentStream(dictHeader []byte) bool {
 		return false
 	}
 	return true
-}
-
-// getLastTokens scans backwards from the end of buf and returns up to n tokens
-// (in reverse order: [last, second-to-last, ...]) in O(1) time without buffer copies.
-func getLastTokens(buf []byte, n int) [][]byte {
-	tokens := make([][]byte, 0, n)
-	i := len(buf) - 1
-	for i >= 0 && len(tokens) < n {
-		for i >= 0 && isWhitespace(buf[i]) {
-			i--
-		}
-		if i < 0 {
-			break
-		}
-		end := i + 1
-		for i >= 0 && !isWhitespace(buf[i]) {
-			i--
-		}
-		tokens = append(tokens, buf[i+1:end])
-	}
-	return tokens
-}
-
-func extractPreviousFontSize(buf []byte) float64 {
-	tokens := getLastTokens(buf, 1)
-	if len(tokens) >= 1 {
-		if fs, err := strconv.ParseFloat(string(tokens[0]), 64); err == nil && fs > 0 {
-			return fs
-		}
-	}
-	return 12.0
-}
-
-func extractPreviousFontName(buf []byte) string {
-	tokens := getLastTokens(buf, 2)
-	if len(tokens) >= 2 {
-		return strings.TrimPrefix(string(tokens[1]), "/")
-	}
-	return ""
-}
-
-func extractPreviousTmCoords(buf []byte) (float64, float64) {
-	tokens := getLastTokens(buf, 2)
-	if len(tokens) >= 2 {
-		y, errY := strconv.ParseFloat(string(tokens[0]), 64)
-		x, errX := strconv.ParseFloat(string(tokens[1]), 64)
-		if errX == nil && errY == nil {
-			return x, y
-		}
-	}
-	return 0, 0
-}
-
-func extractPreviousTdCoords(buf []byte) (float64, float64) {
-	tokens := getLastTokens(buf, 2)
-	if len(tokens) >= 2 {
-		ty, errY := strconv.ParseFloat(string(tokens[0]), 64)
-		tx, errX := strconv.ParseFloat(string(tokens[1]), 64)
-		if errX == nil && errY == nil {
-			return tx, ty
-		}
-	}
-	return 0, 0
 }
 
 func updateStreamLength(dictHeader []byte, newLen int) []byte {
@@ -1764,26 +820,6 @@ func (cm *pdfCMap) decodeHex(hexStr string) string {
 		}
 	}
 	return sb.String()
-}
-
-func (cm *pdfCMap) getSpaceHex() string {
-	if cm != nil {
-		for code, s := range cm.mapping {
-			if s == " " {
-				step := cm.codeBytes * 2
-				if step <= 0 {
-					step = 4
-				}
-				return fmt.Sprintf("%0*X", step, code)
-			}
-		}
-		step := cm.codeBytes * 2
-		if step <= 0 {
-			step = 4
-		}
-		return fmt.Sprintf("%0*X", step, 3)
-	}
-	return "0003"
 }
 
 func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap) {

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,6 +24,7 @@ import (
 	"dep_service/internal/service/restorer"
 	"dep_service/internal/version"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/formats"
 )
 
 type (
@@ -231,8 +234,34 @@ func TestApp_InspectAndProcessPDF(t *testing.T) {
 	if strings.Contains(string(outPdf), "112-233-445 95") {
 		t.Errorf("output pdf still contains SNILS")
 	}
-	if !strings.Contains(string(outPdf), "[ ПДн СКРЫТО ]") {
-		t.Errorf("output pdf missing blackout marker")
+	pages, err := formats.ExtractPDFPageTexts(outPdf)
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("failed to read the output text layer: %v", err)
+	}
+	text := strings.Join(strings.Fields(pages[0].Text), "")
+	for _, value := range []string{"112-233-44595", "4510123890"} {
+		if strings.Contains(text, value) {
+			t.Errorf("text layer still has %q: %s", value, text)
+		}
+	}
+	if !strings.Contains(text, "СНИЛС") || !strings.Contains(text, "Паспорт") {
+		t.Errorf("labels were removed from the text layer: %s", text)
+	}
+	// The values are blacked out where they stood, after the labels at x = 72;
+	// no marker text is written.
+	boxes := regexp.MustCompile(`0 0 0 rg ([\d.]+) ([\d.]+) [\d.]+ [\d.]+ re f`).FindAllStringSubmatch(string(outPdf), -1)
+	if len(boxes) < 2 {
+		t.Fatalf("want a black box over each value, got %d", len(boxes))
+	}
+	for _, b := range boxes {
+		x, _ := strconv.ParseFloat(b[1], 64)
+		y, _ := strconv.ParseFloat(b[2], 64)
+		if x <= 72 || y > 712 || y < 700 {
+			t.Errorf("black box at (%v, %v) is not over a value on the line at y 712", x, y)
+		}
+	}
+	if strings.Contains(string(outPdf), formats.BlackoutMarker) {
+		t.Errorf("marker text written into the output pdf")
 	}
 }
 

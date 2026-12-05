@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,173 +56,293 @@ func boxesByPageNum(boxes []domain.PDFRedactionBox) map[int][]domain.PDFRedactio
 	return res
 }
 
-// redactPDFInteractive applies the redaction chosen in the preview: it removes
-// the text under the boxes and every occurrence of the terms (except those the
-// user left visible) from the content streams, and blacks out the boxes and the
-// removed occurrences that no box covers.
-func redactPDFInteractive(ctx context.Context, objects []pdfObject, objMap map[int]*pdfObject, pageTree []pdfPageTreeEntry, fallback map[string]*pdfCMap, boxes, keep []domain.PDFRedactionBox, terms []string) error {
-	fontSet := newPDFFontSet(objMap)
-	boxPages := boxesByPageNum(boxes)
-	keepPages := boxesByPageNum(keep)
+// pdfRedaction is one redaction of a document: what to remove and where.
+type pdfRedaction struct {
+	objMap   map[int]*pdfObject
+	fontSet  *pdfFontSet
+	fallback map[string]*pdfCMap
+	boxes    map[int][]domain.PDFRedactionBox // by page number
+	keep     map[int][]domain.PDFRedactionBox
+	terms    []string
+	detect   bool // also remove what the PII detector finds (no preview boxes)
+	disabled map[string]bool
 
-	type streamPlace struct {
-		page   *pdfPageTreeEntry
-		isForm bool
+	nextID   int
+	added    []pdfObject            // copies of form XObjects
+	content  map[int][]byte         // new decoded content by object
+	variants map[int]map[string]int // form → its content for one placement → object drawn there
+	renames  int
+}
+
+const maxFormDepth = 12
+
+// redactPDFGlyphs is the PDF redaction: it removes from the text layer the
+// text under the boxes chosen in the preview and every occurrence of the terms
+// (except those the user left visible under keep boxes) and blacks out the
+// boxes and the removed occurrences that no box covers. Without boxes it also
+// removes what the PII detector finds in the text. Form XObjects are redacted
+// per placement: a form drawn in several places with different results gets a
+// copy for each result. It returns the new objects to append.
+func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*pdfObject, pageTree []pdfPageTreeEntry, fallback map[string]*pdfCMap, boxes, keep []domain.PDFRedactionBox, terms []string, disabled map[string]bool) ([]pdfObject, error) {
+	r := &pdfRedaction{
+		objMap:   objMap,
+		fontSet:  newPDFFontSet(objMap),
+		fallback: fallback,
+		boxes:    boxesByPageNum(boxes),
+		keep:     boxesByPageNum(keep),
+		terms:    terms,
+		detect:   len(boxes) == 0 && len(keep) == 0,
+		disabled: disabled,
+		content:  make(map[int][]byte),
+		variants: make(map[int]map[string]int),
 	}
-	places := make(map[int]streamPlace)
-	var order []int // page content in page order, then the forms they use
+	for _, o := range objects {
+		r.nextID = max(r.nextID, o.ID)
+	}
+
 	for pi := range pageTree {
-		p := &pageTree[pi]
-		for ci, id := range p.ContentRefs {
-			if _, seen := places[id]; !seen {
-				places[id] = streamPlace{page: p, isForm: ci >= p.NumContents}
-				order = append(order, id)
-			}
-		}
-	}
-	for i := range objects {
-		if _, seen := places[objects[i].ID]; !seen && reSubtypeForm.Match(objects[i].DictHeader) {
-			order = append(order, objects[i].ID)
-		}
-	}
-
-	data := make(map[int][]byte)
-	changed := make(map[int]bool)
-	streamRects := make(map[int][]BoundingBox)
-	placedByPage := make(map[int]map[string]pdfMatrix) // page number → CTM at "/Name Do"
-
-	for _, id := range order {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
-		obj, ok := objMap[id]
-		if !ok || !obj.HasStream || len(obj.StreamData) == 0 || !isContentStream(obj.DictHeader) {
+		r.redactPage(&pageTree[pi])
+	}
+	// Forms no page draws (annotation appearances, say): the terms only.
+	for i := range objects {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id := objects[i].ID
+		if _, seen := r.variants[id]; !seen && reSubtypeForm.Match(objects[i].DictHeader) {
+			r.redactForm(id, identityMatrix, nil, 0, nil)
+		}
+	}
+
+	for i := range objects {
+		r.store(&objects[i])
+	}
+	for i := range r.added {
+		r.store(&r.added[i])
+	}
+	return r.added, nil
+}
+
+// redactPage redacts the content streams of a page and draws its black boxes.
+// A content stream that another page shares with a different result gets a
+// copy for this page.
+func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) {
+	if p.NumContents == 0 {
+		return
+	}
+	var rects []BoundingBox
+	var streams []int
+	outs := make(map[int][]byte)
+	for _, id := range p.ContentRefs[:p.NumContents] {
+		obj, ok := r.objMap[id]
+		if _, dup := outs[id]; !ok || !obj.HasStream || dup {
 			continue
 		}
 		raw, ok := pdfInflate(obj)
 		if !ok || isCMapStream(raw) {
 			continue
 		}
-
-		sc := &pdfStreamCtx{fontSet: fontSet, fallback: fallback, ctm: identityMatrix}
-		var pageBoxes, pageKeep []domain.PDFRedactionBox
-		var dicts []string
-		place, onPage := places[id]
-		if onPage {
-			dicts = append(dicts, place.page.Dict)
-			placed := placedByPage[place.page.Num]
-			if placed == nil {
-				placed = make(map[string]pdfMatrix)
-				placedByPage[place.page.Num] = placed
-			}
-			usable := true
-			if place.isForm {
-				// Boxes are in page space: they apply to a form only where the
-				// page content places it.
-				ctm, found := formPlacement(fontSet, place.page.Dict, id, placed)
-				sc.ctm, usable = ctm, found
-			} else {
-				sc.placed = placed
-			}
-			if usable {
-				pageBoxes = boxPages[place.page.Num]
-				pageKeep = keepPages[place.page.Num]
-			}
-		}
-		dicts = append(dicts, string(obj.DictHeader))
-		sc.fonts = fontSet.fontsFor(dicts...)
-
-		out, modified, rects := redactStreamGlyphs(raw, sc, pageBoxes, pageKeep, terms)
-		data[id] = out
-		if modified {
-			changed[id] = true
-		}
-		if len(rects) > 0 {
-			if onPage && place.isForm {
-				// Rectangles of a form are in its own space; undo the placement.
-				rects = unplaceRects(rects, sc.ctm)
-			}
-			streamRects[id] = rects
-		}
+		streams = append(streams, id)
+		out, streamRects := r.redactStream(raw, []string{p.Res}, []int{p.ResOwner}, identityMatrix, p.Num, []int{id})
+		outs[id] = out
+		rects = append(rects, streamRects...)
+	}
+	if len(streams) == 0 {
+		return
 	}
 
 	// Black boxes go at the end of the page's last content stream, outside any
-	// transformation the content leaves behind: the first stream opens a
-	// q that the last one closes before drawing.
-	prefix := make(map[int][]byte)
-	suffix := make(map[int][]byte)
-	drawn := make(map[int]bool)
-	for pi := range pageTree {
-		p := &pageTree[pi]
-		if p.NumContents == 0 {
-			continue
-		}
-		var buf bytes.Buffer
-		if !drawn[p.Num] {
-			for _, b := range boxPages[p.Num] {
-				fmt.Fprintf(&buf, "q 0 0 0 rg %.3f %.3f %.3f %.3f re f Q\n", b.X, b.Y, b.Width, b.Height)
-			}
-			drawn[p.Num] = true
-		}
-		for _, id := range p.ContentRefs[:p.NumContents] {
-			writeRects(&buf, streamRects[id])
-			delete(streamRects, id)
-		}
-		if buf.Len() == 0 {
-			continue
-		}
-		// The q … Q pair goes around the first and the last stream that can be
-		// rewritten; an empty stream in /Contents must not drop the boxes.
-		first, last := -1, -1
-		for _, id := range p.ContentRefs[:p.NumContents] {
-			if _, ok := data[id]; ok {
-				if first < 0 {
-					first = id
-				}
-				last = id
-			}
-		}
-		if first < 0 {
-			continue
-		}
-		prefix[first] = append(prefix[first], "q\n"...)
-		suffix[last] = append(suffix[last], "\nQ\n"...)
-		suffix[last] = append(suffix[last], buf.Bytes()...)
+	// transformation the content leaves behind: the first stream opens a q
+	// that the last one closes before drawing.
+	var buf bytes.Buffer
+	for _, b := range r.boxes[p.Num] {
+		fmt.Fprintf(&buf, "q 0 0 0 rg %.3f %.3f %.3f %.3f re f Q\n", b.X, b.Y, b.Width, b.Height)
 	}
-	// Form XObjects draw in their own space.
-	for id, rects := range streamRects {
-		var buf bytes.Buffer
-		writeRects(&buf, rects)
-		prefix[id] = append(prefix[id], "q\n"...)
-		suffix[id] = append(suffix[id], "\nQ\n"...)
-		suffix[id] = append(suffix[id], buf.Bytes()...)
+	writeRects(&buf, rects)
+	if buf.Len() > 0 {
+		first, last := streams[0], streams[len(streams)-1]
+		outs[first] = append([]byte("q\n"), outs[first]...)
+		outs[last] = append(append(outs[last], "\nQ\n"...), buf.Bytes()...)
 	}
 
-	for i := range objects {
-		obj := &objects[i]
-		out, ok := data[obj.ID]
-		if !ok || (!changed[obj.ID] && prefix[obj.ID] == nil && suffix[obj.ID] == nil) {
-			continue
+	for _, id := range streams {
+		raw, _ := pdfInflate(r.objMap[id])
+		drawn := r.variant(id, outs[id], raw)
+		if drawn != id && !r.replaceContentsRef(p.ObjID, id, drawn) {
+			// The page cannot point at a copy: keep the stricter result.
+			r.content[id] = outs[id]
 		}
-		var full []byte
-		full = append(full, prefix[obj.ID]...)
-		full = append(full, out...)
-		full = append(full, suffix[obj.ID]...)
-		if obj.Compressed || len(pdfStreamFilters(obj.DictHeader)) > 0 {
-			// Any decoded chain is written back as FlateDecode alone.
-			var buf bytes.Buffer
-			zw := zlib.NewWriter(&buf)
-			_, _ = zw.Write(full)
-			_ = zw.Close()
-			obj.StreamData = buf.Bytes()
-			obj.DictHeader = setFlateFilter(obj.DictHeader)
-			obj.Compressed = true
-		} else {
-			obj.StreamData = full
-		}
-		obj.DictHeader = updateStreamLength(obj.DictHeader, len(obj.StreamData))
 	}
-	return nil
+}
+
+var reContentsValue = regexp.MustCompile(`(?s)/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)`)
+
+// replaceContentsRef makes page point at stream to instead of from.
+func (r *pdfRedaction) replaceContentsRef(page, from, to int) bool {
+	obj, ok := r.objMap[page]
+	if !ok {
+		return false
+	}
+	loc := reContentsValue.FindSubmatchIndex(obj.DictHeader)
+	if loc == nil {
+		return false
+	}
+	re := regexp.MustCompile(fmt.Sprintf(`\b%d\s+\d+\s+R`, from))
+	val := obj.DictHeader[loc[2]:loc[3]]
+	m := re.FindIndex(val)
+	if m == nil {
+		return false
+	}
+	var h []byte
+	h = append(h, obj.DictHeader[:loc[2]+m[0]]...)
+	h = append(h, fmt.Sprintf("%d 0 R", to)...)
+	h = append(h, obj.DictHeader[loc[2]+m[1]:]...)
+	obj.DictHeader = h
+	return true
+}
+
+// redactStream redacts one content stream whose space maps to the page by
+// toPage. resDicts and resOwners are the dictionaries whose resources it
+// sees, outermost first, and the objects that hold them; chain lists the
+// forms being drawn, to stop recursion. Forms it draws are redacted for this
+// placement and renamed when they need a copy. It returns the new content and
+// the rectangles to black out, in the stream's space.
+func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []int, toPage pdfMatrix, page int, chain []int) ([]byte, []BoundingBox) {
+	sc := &pdfStreamCtx{fontSet: r.fontSet, fallback: r.fallback, ctm: identityMatrix, toPage: toPage, fonts: r.fontSet.fontsFor(resDicts...)}
+	plan := planStreamGlyphs(raw, sc, r.boxes[page], r.keep[page], r.terms, r.detect, r.disabled)
+
+	var edits []pdfEdit
+	if len(chain) <= maxFormDepth {
+		for _, pl := range plan.placements {
+			// The innermost resources that name the XObject draw it.
+			formID, level := 0, -1
+			for i := len(resDicts) - 1; i >= 0 && level < 0; i-- {
+				if id, ok := r.fontSet.xobjectNames(resDicts[i])[pl.name]; ok {
+					formID, level = id, i
+				}
+			}
+			obj, ok := r.objMap[formID]
+			if level < 0 || !ok || !reSubtypeForm.Match(obj.DictHeader) || slices.Contains(chain, formID) {
+				continue
+			}
+			formToPage := formMatrix(obj).mul(pl.ctm).mul(toPage)
+			drawn := r.redactForm(formID, formToPage, append(resDicts[:level+1:level+1], string(obj.DictHeader)), page, append(resOwners[:level+1:level+1], formID), chain...)
+			if drawn != formID {
+				name := r.addXObjectName(resDicts[level], resOwners[level], pl.name, drawn)
+				if name != "" {
+					edits = append(edits, pdfEdit{start: pl.start, end: pl.end, text: []byte("/" + name)})
+				}
+			}
+		}
+	}
+	return rewriteShowOps(raw, plan.ops, plan.glyphs, plan.wipe, edits), plan.rects
+}
+
+// redactForm redacts a form XObject for one placement and returns the object
+// to draw there (see variant).
+func (r *pdfRedaction) redactForm(formID int, toPage pdfMatrix, resDicts []string, page int, resOwners []int, chain ...int) int {
+	obj := r.objMap[formID]
+	if !obj.HasStream {
+		return formID
+	}
+	raw, ok := pdfInflate(obj)
+	if !ok || isCMapStream(raw) {
+		return formID
+	}
+	if resDicts == nil {
+		resDicts, resOwners = []string{string(obj.DictHeader)}, []int{formID}
+	}
+	out, rects := r.redactStream(raw, resDicts, resOwners, toPage, page, append(chain, formID))
+	if len(rects) > 0 {
+		var buf bytes.Buffer
+		buf.WriteString("q\n")
+		buf.Write(out)
+		buf.WriteString("\nQ\n")
+		writeRects(&buf, rects)
+		out = buf.Bytes()
+	}
+
+	return r.variant(formID, out, raw)
+}
+
+// variant returns the object that draws stream id with content out: id
+// itself for its first result, the copy made earlier for a result seen
+// before, or a new copy.
+func (r *pdfRedaction) variant(id int, out, raw []byte) int {
+	seen := r.variants[id]
+	if seen == nil {
+		seen = make(map[string]int)
+		r.variants[id] = seen
+	}
+	key := string(out)
+	if v, ok := seen[key]; ok {
+		return v
+	}
+	v := id
+	if len(seen) > 0 {
+		obj := r.objMap[id]
+		r.nextID++
+		v = r.nextID
+		r.added = append(r.added, pdfObject{ID: v, DictHeader: append([]byte(nil), obj.DictHeader...), HasStream: true, Compressed: obj.Compressed})
+	}
+	seen[key] = v
+	if !bytes.Equal(out, raw) || v != id {
+		r.content[v] = out
+	}
+	return v
+}
+
+// addXObjectName adds name for object id next to the XObject entry old in the
+// resources of dict (held by owner) and returns it; "" if there is no place
+// for it.
+func (r *pdfRedaction) addXObjectName(dict string, owner int, old string, id int) string {
+	holder, _, _, ok := r.fontSet.xobjectDict(dict, owner)
+	obj, found := r.objMap[holder]
+	if !ok || !found {
+		return ""
+	}
+	// Earlier names may have been added to the holder: find the place again.
+	h := obj.DictHeader
+	end := bytes.LastIndex(h, []byte(">>"))
+	if loc := reXObjectInline.FindSubmatchIndex(h); loc != nil {
+		end = loc[3]
+	}
+	if end < 0 {
+		return ""
+	}
+	r.renames++
+	name := fmt.Sprintf("%s_r%d", old, r.renames)
+	entry := []byte(fmt.Sprintf(" /%s %d 0 R ", name, id))
+	nh := make([]byte, 0, len(h)+len(entry))
+	nh = append(nh, h[:end]...)
+	nh = append(nh, entry...)
+	nh = append(nh, h[end:]...)
+	obj.DictHeader = nh
+	return name
+}
+
+// store writes the new content of obj back, compressed if it was encoded.
+func (r *pdfRedaction) store(obj *pdfObject) {
+	out, ok := r.content[obj.ID]
+	if !ok {
+		return
+	}
+	if obj.Compressed || len(pdfStreamFilters(obj.DictHeader)) > 0 {
+		// Any decoded chain is written back as FlateDecode alone.
+		var buf bytes.Buffer
+		zw := zlib.NewWriter(&buf)
+		_, _ = zw.Write(out)
+		_ = zw.Close()
+		obj.StreamData = buf.Bytes()
+		obj.DictHeader = setFlateFilter(obj.DictHeader)
+		obj.Compressed = true
+	} else {
+		obj.StreamData = out
+	}
+	obj.DictHeader = updateStreamLength(obj.DictHeader, len(obj.StreamData))
 }
 
 func writeRects(buf *bytes.Buffer, rects []BoundingBox) {
@@ -232,55 +353,17 @@ func writeRects(buf *bytes.Buffer, rects []BoundingBox) {
 
 var reFormMatrix = regexp.MustCompile(`/Matrix\s*\[([^\]]*)\]`)
 
-// formPlacement returns the CTM a form XObject starts with on a page: its
-// /Matrix and the CTM at the "/Name Do" that draws it. False if the page
-// content does not draw it directly.
-func formPlacement(fs *pdfFontSet, pageDict string, formID int, placed map[string]pdfMatrix) (pdfMatrix, bool) {
-	for name, id := range fs.xobjectNames(pageDict) {
-		if id != formID {
-			continue
-		}
-		ctm, ok := placed[name]
-		if !ok {
-			continue
-		}
-		m := identityMatrix
-		if mm := reFormMatrix.FindStringSubmatch(string(fs.objMap[formID].DictHeader)); len(mm) > 1 {
-			if f := strings.Fields(mm[1]); len(f) == 6 {
-				for i := range m {
-					m[i], _ = strconv.ParseFloat(f[i], 64)
-				}
+// formMatrix returns the /Matrix of a form XObject.
+func formMatrix(obj *pdfObject) pdfMatrix {
+	m := identityMatrix
+	if mm := reFormMatrix.FindStringSubmatch(string(obj.DictHeader)); len(mm) > 1 {
+		if f := strings.Fields(mm[1]); len(f) == 6 {
+			for i := range m {
+				m[i], _ = strconv.ParseFloat(f[i], 64)
 			}
 		}
-		return m.mul(ctm), true
 	}
-	return identityMatrix, false
-}
-
-// unplaceRects maps rectangles from page space back into a form's space.
-func unplaceRects(rects []BoundingBox, ctm pdfMatrix) []BoundingBox {
-	det := ctm[0]*ctm[3] - ctm[1]*ctm[2]
-	if det == 0 {
-		return nil
-	}
-	inv := pdfMatrix{
-		ctm[3] / det, -ctm[1] / det, -ctm[2] / det, ctm[0] / det,
-		(ctm[2]*ctm[5] - ctm[3]*ctm[4]) / det, (ctm[1]*ctm[4] - ctm[0]*ctm[5]) / det,
-	}
-	out := make([]BoundingBox, 0, len(rects))
-	for _, r := range rects {
-		var box pdfRect
-		for k, pt := range [4][2]float64{{r.X, r.Y}, {r.X + r.W, r.Y}, {r.X, r.Y + r.H}, {r.X + r.W, r.Y + r.H}} {
-			x, y := inv.apply(pt[0], pt[1])
-			if k == 0 {
-				box = pdfRect{x, y, x, y}
-			} else {
-				box = box.union(pdfRect{x, y, x, y})
-			}
-		}
-		out = append(out, BoundingBox{X: box.minX, Y: box.minY, W: box.maxX - box.minX, H: box.maxY - box.minY})
-	}
-	return out
+	return m
 }
 
 var reBTOperator = regexp.MustCompile(`(^|\s)BT(\s|$)`)
