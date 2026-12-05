@@ -70,12 +70,6 @@
       }
     });
 
-    const unsubDrop = EventsOn('app:file-dropped', (filePath: string) => {
-      if (filePath) {
-        handleDroppedFilePath(filePath);
-      }
-    });
-
     // Prevent default browser file open when dropping outside dropzones
     const preventDefaults = (e: DragEvent) => {
       e.preventDefault();
@@ -123,7 +117,6 @@
     return () => {
       unsubProcess();
       unsubRestore();
-      unsubDrop();
       unsubNativeDrop();
       window.removeEventListener('dragover', preventDefaults);
       window.removeEventListener('drop', preventDefaults);

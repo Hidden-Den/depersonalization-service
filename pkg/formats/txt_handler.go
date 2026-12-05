@@ -11,7 +11,10 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
+
+const maxTXTLineBytes = 10 * 1024 * 1024 // 10 MB per line
 
 // TXTHandler processes plain text (.txt) files with DLP-safe semantic tokenization.
 type TXTHandler struct {
@@ -52,7 +55,10 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		dm.Mode = string(domain.StrategySemanticTokens)
 	}
 
+	disabled := getDisabledEntityTypes(options)
+
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	writer := bufio.NewWriter(w)
 	defer writer.Flush()
 
@@ -65,7 +71,7 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 
 		line := scanner.Text()
-		matches := findDocxSensitiveMatches(line)
+		matches := detector.FindTextMatchesWithOptions(line, disabled)
 		if len(matches) == 0 {
 			if !firstLine {
 				if _, err := writer.WriteString("\n"); err != nil {
@@ -81,24 +87,22 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 		// Sort matches descending by start to replace without invalidating offsets
 		sort.Slice(matches, func(i, j int) bool {
-			return matches[i].start > matches[j].start
+			return matches[i].Start > matches[j].Start
 		})
 
 		newLine := line
 		for _, m := range matches {
-			if m.start < 0 || m.end > len(newLine) || m.start >= m.end {
+			if m.Start < 0 || m.End > len(newLine) || m.Start >= m.End {
 				continue
 			}
-			origVal := newLine[m.start:m.end]
-			var replacement string
-
-			tokenType := entityTypeToTokenType(m.entityType)
-			replacement = ts.GenerateToken(tokenType, origVal)
+			origVal := newLine[m.Start:m.End]
+			tokenType := entityTypeToTokenType(string(m.EntityType))
+			replacement := ts.GenerateToken(tokenType, origVal)
 			if dm != nil {
 				dm.Put(replacement, origVal)
 			}
 
-			newLine = newLine[:m.start] + replacement + newLine[m.end:]
+			newLine = newLine[:m.Start] + replacement + newLine[m.End:]
 		}
 
 		if !firstLine {
@@ -115,6 +119,9 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("error reading text stream: %w", err)
 	}
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("error flushing text stream: %w", err)
+	}
 
 	return nil
 }
@@ -127,6 +134,7 @@ func (h *TXTHandler) Inspect(r io.Reader) (int, []EntityCount, []DocxTextSnippet
 
 	ts := anonymizer.NewTokenSession("")
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	lineCount := 0
 	counts := make(map[string]int)
 	var snippets []DocxTextSnippet
@@ -175,7 +183,10 @@ func (h *TXTHandler) Inspect(r io.Reader) (int, []EntityCount, []DocxTextSnippet
 		})
 	}
 	sort.Slice(entitiesCounts, func(i, j int) bool {
-		return entitiesCounts[i].Count > entitiesCounts[j].Count
+		if entitiesCounts[i].Count != entitiesCounts[j].Count {
+			return entitiesCounts[i].Count > entitiesCounts[j].Count
+		}
+		return entitiesCounts[i].Type < entitiesCounts[j].Type
 	})
 
 	return lineCount, entitiesCounts, snippets, paragraphPreviews, documentBlocks, nil

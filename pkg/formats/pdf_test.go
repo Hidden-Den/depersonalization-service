@@ -629,3 +629,75 @@ func TestPDFHandler_RedactionBoxes_ActuallyErasesTextUnderBox(t *testing.T) {
 		t.Errorf("CRITICAL SECURITY DEFECT: redacted text 'Соляника Юрия Яковлевича' is still extractable from PDF!")
 	}
 }
+
+func TestPDFHandler_IncrementalUpdatesDeduplicateObjects(t *testing.T) {
+	base := buildTestPDF("BT /F1 12 Tf 72 720 Td (test1@old.ru) Tj ET", false)
+	// Append an incremental revision of object 4 with a different email.
+	rev := append(bytes.Clone(base), []byte("\n4 0 obj\n<< /Length 42 >>\nstream\nBT /F1 12 Tf 72 720 Td (test2@new.ru) Tj ET\nendstream\nendobj\n")...)
+
+	h := NewPDFHandler(anonymizer.New("salt"))
+	var out bytes.Buffer
+	if err := h.Process(context.Background(), bytes.NewReader(rev), &out, nil); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	outBytes := out.Bytes()
+	if count := bytes.Count(outBytes, []byte("4 0 obj")); count != 1 {
+		t.Fatalf("expected exactly 1 revision of object 4, got %d", count)
+	}
+	if bytes.Contains(outBytes, []byte("test1@old.ru")) || bytes.Contains(outBytes, []byte("test2@new.ru")) {
+		t.Fatalf("incremental-update PII leaked into output PDF")
+	}
+}
+
+func TestWritePDF_PreservesGenerationNumbersInXref(t *testing.T) {
+	objs := []pdfObject{
+		{ID: 1, Gen: 0, DictHeader: []byte("<< /Type /Catalog /Pages 2 0 R >>")},
+		{ID: 2, Gen: 3, DictHeader: []byte("<< /Type /Pages /Count 0 >>")},
+	}
+	var out bytes.Buffer
+	if err := writePDF(&out, objs, "1 0 R"); err != nil {
+		t.Fatalf("writePDF failed: %v", err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(" 00003 n \n")) {
+		t.Fatalf("expected generation 00003 in xref table, got:\n%s", out.String())
+	}
+}
+
+func TestParseCMapStream_RejectsHugeAndInvertedRanges(t *testing.T) {
+	cmap := []byte(`begincmap
+1 beginbfrange
+<00000000> <FFFFFFFF> <0000>
+<0010> <0005> <0041>
+<0020> <0021> [<0041> <0042>]
+<0030> <0025> [<0043>]
+endbfrange
+endcmap`)
+	parsed := parseCMapStream(cmap)
+	if len(parsed.mapping) != 2 || parsed.mapping[0x20] != "A" || parsed.mapping[0x21] != "B" {
+		t.Fatalf("unexpected CMap mapping: %#v", parsed.mapping)
+	}
+}
+
+func TestPDFInflate_RejectsOversizedStream(t *testing.T) {
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	chunk := make([]byte, 1024*1024)
+	for i := 0; i < 65; i++ {
+		if _, err := zw.Write(chunk); err != nil {
+			t.Fatalf("zlib write failed: %v", err)
+		}
+	}
+	_ = zw.Close()
+
+	obj := &pdfObject{
+		ID:         10,
+		DictHeader: []byte("<< /Filter /FlateDecode >>"),
+		StreamData: zbuf.Bytes(),
+		HasStream:  true,
+		Compressed: true,
+	}
+	if _, ok := pdfInflate(obj); ok {
+		t.Fatalf("expected pdfInflate to reject stream exceeding %d bytes", maxPDFStreamDecompressed)
+	}
+}

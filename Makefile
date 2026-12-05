@@ -1,5 +1,5 @@
 APP_NAME = depersonalizer
-VERSION = 1.22.0
+VERSION = 1.22.1
 
 .PHONY: all build-all build-frontend build-altlinux build-windows build-macos test clean
 
@@ -39,7 +39,7 @@ build-macos: build-frontend
 	swift build/tools/bundle_macos.swift
 
 test: build-frontend
-	go test -v ./...
+	go test -mod=vendor -v ./...
 
 clean:
 	rm -rf bin/ frontend/dist/

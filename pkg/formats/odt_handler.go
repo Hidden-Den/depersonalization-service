@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -408,6 +409,12 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 	for k, v := range entityTypeCounts {
 		entities = append(entities, EntityCount{Type: k, Count: v})
 	}
+	sort.Slice(entities, func(i, j int) bool {
+		if entities[i].Count != entities[j].Count {
+			return entities[i].Count > entities[j].Count
+		}
+		return entities[i].Type < entities[j].Type
+	})
 
 	return totalParagraphs, entities, snippets, paragraphPreviews, documentBlocks, nil
 }

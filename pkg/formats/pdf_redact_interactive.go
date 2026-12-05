@@ -173,8 +173,11 @@ func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) {
 		raw, _ := pdfInflate(r.objMap[id])
 		drawn := r.variant(id, outs[id], raw)
 		if drawn != id && !r.replaceContentsRef(p.ObjID, id, drawn) {
-			// The page cannot point at a copy: keep the stricter result.
-			r.content[id] = outs[id]
+			// The page cannot point at a copy: keep the stricter result without overwriting
+			// an already-redacted stream with an unredacted one.
+			if prev, exists := r.content[id]; !exists || (bytes.Equal(prev, raw) && !bytes.Equal(outs[id], raw)) {
+				r.content[id] = outs[id]
+			}
 		}
 	}
 }

@@ -2,3 +2,6 @@
 # on macOS, Windows and Linux. Test fixtures (CSV, TXT, Go files with base64 data)
 # are compared byte-for-byte, and CRLF on Windows checkouts broke them.
 * -text
+
+# Generated standard 14 PDF font metrics (build/tools/gen_pdf_std_metrics.py).
+pkg/formats/pdf_std_metrics.go linguist-generated

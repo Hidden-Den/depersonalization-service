@@ -243,8 +243,11 @@ func pdfInflate(obj *pdfObject) ([]byte, bool) {
 		case "FlateDecode", "Fl":
 			var zr io.ReadCloser
 			if zr, err = zlib.NewReader(bytes.NewReader(data)); err == nil {
-				data, err = io.ReadAll(zr)
+				data, err = io.ReadAll(io.LimitReader(zr, maxPDFStreamDecompressed+1))
 				_ = zr.Close()
+				if err == nil && len(data) > maxPDFStreamDecompressed {
+					return obj.StreamData, false
+				}
 			}
 		case "ASCII85Decode", "A85":
 			data, err = decodeASCII85(data)

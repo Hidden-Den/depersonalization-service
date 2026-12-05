@@ -1,5 +1,6 @@
 import type { FileInfo, KeyFileInfo } from '../types/domain';
 import { InspectFile, InspectKeyFile, SelectFile, SelectKeyFile } from '../api/wails';
+import { splitPath } from '../utils/path';
 import { appState } from './appState.svelte';
 
 const SUPPORTED_EXTS = ['xlsx', 'csv', 'tsv', 'xlsm', 'xlsb', 'xls', 'ods', 'docx', 'odt', 'txt'];
@@ -14,13 +15,17 @@ class RestoreState {
   isLoadingData = $state<boolean>(false);
 
   private _pwdDebounce: ReturnType<typeof setTimeout> | null = null;
+  private _dataSeq = 0;
+  private _keySeq = 0;
 
   setDataFile(path: string, info: FileInfo | null): void {
+    this._dataSeq++;
     this.dataPath = path;
     this.dataInfo = info;
   }
 
   clearDataFile(): void {
+    this._dataSeq++;
     this.dataPath = '';
     this.dataInfo = null;
     this.isLoadingData = false;
@@ -31,8 +36,19 @@ class RestoreState {
       clearTimeout(this._pwdDebounce);
       this._pwdDebounce = null;
     }
+    this._keySeq++;
     this.keyPath = '';
     this.keyInfo = null;
+    this.password = '';
+    this.isInspectingKey = false;
+  }
+
+  clearPassword(): void {
+    if (this._pwdDebounce) {
+      clearTimeout(this._pwdDebounce);
+      this._pwdDebounce = null;
+    }
+    this._keySeq++;
     this.password = '';
     this.isInspectingKey = false;
   }
@@ -62,7 +78,7 @@ class RestoreState {
 
   async loadDataFile(path: string): Promise<boolean> {
     if (!path) return false;
-    const ext = path.split('.').pop()?.toLowerCase() || '';
+    const ext = splitPath(path).ext;
     if (!SUPPORTED_EXTS.includes(ext)) {
       appState.showToast(
         'Пожалуйста, выберите поддерживаемый файл данных (.xlsx, .csv, .tsv, .xlsm, .xlsb, .xls, .ods, .docx, .odt, .txt)',
@@ -71,18 +87,23 @@ class RestoreState {
       return false;
     }
 
+    const seq = ++this._dataSeq;
     this.dataPath = path;
     this.isLoadingData = true;
     try {
       const info = await InspectFile(path);
+      if (seq !== this._dataSeq) return false;
       this.dataInfo = info;
       return true;
     } catch (err) {
+      if (seq !== this._dataSeq) return false;
       console.warn('Could not inspect restore data file:', err);
       this.dataInfo = null;
       return true;
     } finally {
-      this.isLoadingData = false;
+      if (seq === this._dataSeq) {
+        this.isLoadingData = false;
+      }
     }
   }
 
@@ -122,14 +143,18 @@ class RestoreState {
 
   async inspectKey(): Promise<boolean> {
     if (!this.keyPath) return false;
+    const seq = ++this._keySeq;
+    const targetPath = this.keyPath;
     this.isInspectingKey = true;
     try {
-      const kInfo = await InspectKeyFile(this.keyPath, this.password);
+      const kInfo = await InspectKeyFile(targetPath, this.password);
+      if (seq !== this._keySeq) return false;
       this.keyInfo = kInfo;
       return !!kInfo?.valid;
     } catch (err) {
+      if (seq !== this._keySeq) return false;
       this.keyInfo = {
-        path: this.keyPath,
+        path: targetPath,
         originalFileName: '',
         createdAt: '',
         recordsCount: 0,
@@ -138,7 +163,9 @@ class RestoreState {
       };
       return false;
     } finally {
-      this.isInspectingKey = false;
+      if (seq === this._keySeq) {
+        this.isInspectingKey = false;
+      }
     }
   }
 
@@ -147,6 +174,8 @@ class RestoreState {
       clearTimeout(this._pwdDebounce);
       this._pwdDebounce = null;
     }
+    this._dataSeq++;
+    this._keySeq++;
     this.dataPath = '';
     this.dataInfo = null;
     this.keyPath = '';

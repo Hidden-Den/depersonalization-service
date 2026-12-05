@@ -12,7 +12,7 @@
   } from '../../api/wails';
   import { copyToClipboard } from '../../services/clipboard';
   import type { PasswordValidationResult } from '../../types/domain';
-  import { getDefaultOutputPath } from '../../utils/path';
+  import { getDefaultOutputPath, splitPath } from '../../utils/path';
   import Modal from '../ui/Modal.svelte';
   import ModalHeader from '../ui/ModalHeader.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -123,20 +123,45 @@
     }
   });
 
-  // Initialize selected export format when file changes
+  let lastFilePath = '';
+
+  function replaceFileExtension(filePath: string, newExt: string): string {
+    const { dir, baseName, sep } = splitPath(filePath);
+    const cleanExt = newExt.replace(/^\./, '');
+    const filename = `${baseName}.${cleanExt}`;
+    if (!dir) return filename;
+    return dir.endsWith('/') || dir.endsWith('\\') ? `${dir}${filename}` : `${dir}${sep}${filename}`;
+  }
+
+  // Initialize selected export format and reset stale paths/passwords when file changes
   $effect(() => {
-    if (appState.currentFileInfo) {
+    const curPath = appState.currentFilePath || '';
+    const info = appState.currentFileInfo;
+    if (curPath !== lastFilePath) {
+      lastFilePath = curPath;
+      outputPath = '';
+      keyPath = '';
+      archivePath = '';
+      keyPassword = '';
+      archivePassword = '';
+      passwordValidation = EMPTY_PASSWORD_VALIDATION;
+      archivePasswordError = '';
+      createArchive = false;
+      shuffleRows = false;
+      createKey = info?.fileType !== 'pdf';
+    }
+    if (info) {
       const formats = supportedFormats;
       if (formats && formats.length > 0 && formats[0]) {
         selectedExportFormat = formats[0];
       } else {
-        const ext = (appState.currentFileInfo.extension || 'xlsx').replace('.', '').toLowerCase();
+        const ext = (info.extension || 'xlsx').replace('.', '').toLowerCase();
         selectedExportFormat = ext === 'xls' || ext === 'xlsb' ? 'xlsx' : ext;
       }
-      if (appState.currentFileInfo.fileType !== 'table') {
+      if (info.fileType !== 'table') {
         shuffleRows = false;
       }
-      if (appState.currentFileInfo.fileType === 'pdf') {
+      if (info.fileType === 'pdf') {
         createKey = false;
       }
     }
@@ -155,7 +180,7 @@
   function handleSelectFormat(fmt: string) {
     selectedExportFormat = fmt;
     if (outputPath) {
-      outputPath = outputPath.replace(/\.[^/.]+$/, `.${fmt}`);
+      outputPath = replaceFileExtension(outputPath, fmt);
     }
   }
 
@@ -247,9 +272,9 @@
 
     let destPath = outputPath.trim();
     if (destPath) {
-      const curExt = destPath.split('.').pop()?.toLowerCase();
+      const curExt = splitPath(destPath).ext;
       if (curExt !== selectedExportFormat) {
-        destPath = `${destPath.replace(/\.[^/.]+$/, '')}.${selectedExportFormat}`;
+        destPath = replaceFileExtension(destPath, selectedExportFormat);
       }
     } else {
       destPath = getDefaultOutputPath(appState.currentFilePath, selectedExportFormat);
@@ -326,6 +351,10 @@
       });
 
       if (result && result.success) {
+        keyPassword = '';
+        archivePassword = '';
+        passwordValidation = EMPTY_PASSWORD_VALIDATION;
+        archivePasswordError = '';
         appState.showSuccess(result);
         appState.showToast('Деперсонализация успешно завершена!', 'success');
       } else {

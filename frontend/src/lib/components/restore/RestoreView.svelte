@@ -116,7 +116,7 @@
       return;
     }
 
-    const ext = restoreState.dataPath.split('.').pop() || 'xlsx';
+    const ext = splitPath(restoreState.dataPath).ext || 'xlsx';
     const defaultPath = getDefaultRestoredPath(restoreState.dataPath, ext);
 
     try {
@@ -149,6 +149,7 @@
       );
 
       if (res && res.success) {
+        restoreState.clearPassword();
         appState.showSuccess(res);
       } else {
         const errMsg = res?.error || 'Неизвестная ошибка восстановления';

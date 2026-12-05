@@ -193,6 +193,9 @@ class AppState {
     this.showProgressModal = false;
     this.successResult = null;
     this.showSuccessModal = false;
+    this.pdfRedactionBoxes = [];
+    this.pdfRedactTerms = [];
+    this.pdfKeepBoxes = [];
     this.progress = {
       percent: 0,
       processed: 0,

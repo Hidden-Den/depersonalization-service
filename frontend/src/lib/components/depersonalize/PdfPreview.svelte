@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { appState } from '../../stores/appState.svelte';
+  import { tableState } from '../../stores/tableState.svelte';
   import { loadPdf, type PDFDocumentProxy } from '../../utils/pdfWorker';
   import { GetFileBase64 } from '../../api/wails';
   import { cleanWord, findTokenRuns } from '../../utils/pdfTextMatch';
@@ -44,6 +46,27 @@
   let canvasRefs: Record<number, HTMLCanvasElement> = {};
 
   const fileInfo = $derived(appState.currentFileInfo);
+  const disabledCols = $derived<number[]>(tableState.disabledColumnsBySheet[''] || []);
+  const disabledCategoryTypes = $derived.by<Set<string>>(() => {
+    const set = new Set<string>();
+    for (const ent of fileInfo?.entities || []) {
+      if (disabledCols.includes(ent.columnIndex) && ent.type) {
+        const t = ent.type.toUpperCase();
+        set.add(t);
+        if (t === 'CARD') set.add('BANK_CARD');
+        if (t === 'BANK_CARD') set.add('CARD');
+      }
+    }
+    return set;
+  });
+
+  function isCategoryDisabled(type: string): boolean {
+    return disabledCategoryTypes.has((type || '').toUpperCase());
+  }
+
+  function isEntityDisabled(ent: PageOverlayEntity): boolean {
+    return isCategoryDisabled(ent.type) || disabledInstanceIds.has(ent.instanceId);
+  }
 
   const typeLabels: Record<string, string> = {
     FIO: 'ФИО',
@@ -75,7 +98,9 @@
     const keepBoxes: PDFRedactionBox[] = [];
     const activeTerms: string[] = [];
     for (const ent of allDetectedEntities) {
-      if (disabledInstanceIds.has(ent.instanceId)) {
+      if (isCategoryDisabled(ent.type)) {
+        keepBoxes.push({ ...ent.pdfBox, text: ent.original });
+      } else if (disabledInstanceIds.has(ent.instanceId)) {
         // Отключённое вхождение: Go не сотрёт его, даже если то же значение
         // включено в другом месте и передаётся строкой.
         keepBoxes.push({ ...ent.pdfBox, text: ent.original });
@@ -100,7 +125,7 @@
     // обработчик PDF не ищет ПДн сам, и без этого они остались бы открытыми.
     const located = new Set(allDetectedEntities.map((e) => e.source));
     for (const snip of uniqueSnippets(fileInfo?.textSnippets)) {
-      if (!located.has(snippetKey(snip))) {
+      if (!isCategoryDisabled(snip.type) && !located.has(snippetKey(snip))) {
         activeTerms.push(snip.original.trim());
       }
     }
@@ -109,19 +134,20 @@
     appState.pdfKeepBoxes = keepBoxes;
   });
 
-  function toggleInstance(instanceId: string) {
+  function toggleInstance(ent: PageOverlayEntity) {
+    if (isCategoryDisabled(ent.type)) return;
     const next = new Set(disabledInstanceIds);
-    if (next.has(instanceId)) {
-      next.delete(instanceId);
+    if (next.has(ent.instanceId)) {
+      next.delete(ent.instanceId);
     } else {
-      next.add(instanceId);
+      next.add(ent.instanceId);
     }
     disabledInstanceIds = next;
 
     if (hoveredEntity) {
       hoveredEntity = {
         ...hoveredEntity,
-        isDisabled: next.has(instanceId)
+        isDisabled: next.has(ent.instanceId)
       };
     }
   }
@@ -133,7 +159,7 @@
       type: ent.type,
       original: ent.original,
       anonymized: ent.anonymized,
-      isDisabled: disabledInstanceIds.has(ent.instanceId),
+      isDisabled: isEntityDisabled(ent),
       x: rect.left + rect.width / 2,
       y: rect.top - 8
     };
@@ -185,16 +211,53 @@
   }
 
   let currentLoadingPath = '';
+  let activePdfDoc: PDFDocumentProxy | null = null;
+  let loadSeq = 0;
+
+  function destroyActivePdf() {
+    if (activePdfDoc) {
+      const doc = activePdfDoc;
+      activePdfDoc = null;
+      doc.destroy().catch(() => {});
+    }
+  }
+
+  function clearCanvasRefs() {
+    for (const key of Object.keys(canvasRefs)) {
+      delete canvasRefs[Number(key)];
+    }
+  }
+
+  onDestroy(() => {
+    loadSeq++;
+    destroyActivePdf();
+    clearCanvasRefs();
+  });
 
   $effect(() => {
     const path = fileInfo?.path;
-    if (path && fileInfo.fileType === 'pdf' && path !== currentLoadingPath) {
+    const isPdf = fileInfo?.fileType === 'pdf';
+    if (!path || !isPdf) {
+      if (currentLoadingPath !== '') {
+        currentLoadingPath = '';
+        loadSeq++;
+        destroyActivePdf();
+        clearCanvasRefs();
+        pagesData = [];
+      }
+      return;
+    }
+    if (path !== currentLoadingPath) {
       currentLoadingPath = path;
-      loadPdfDocument(path);
+      loadSeq++;
+      const seq = loadSeq;
+      destroyActivePdf();
+      clearCanvasRefs();
+      loadPdfDocument(path, seq);
     }
   });
 
-  async function loadPdfDocument(path: string) {
+  async function loadPdfDocument(path: string, seq: number) {
     isLoading = true;
     loadError = null;
     pagesData = [];
@@ -208,12 +271,18 @@
 
     try {
       const base64Data = await GetFileBase64(path);
+      if (seq !== loadSeq) return;
       if (!base64Data) {
         throw new Error('Не удалось прочитать содержимое файла');
       }
 
       const bytes = base64ToUint8Array(base64Data);
       const pdf = await loadPdf(bytes);
+      if (seq !== loadSeq) {
+        pdf.destroy().catch(() => {});
+        return;
+      }
+      activePdfDoc = pdf;
       const numPages = pdf.numPages;
       const pagesToRender = numPages;
       const targetScale = 1.35; // Standard desktop reading scale
@@ -223,9 +292,12 @@
       let globalCounter = 0;
 
       for (let pNum = 1; pNum <= pagesToRender; pNum++) {
+        if (seq !== loadSeq) return;
         const page = await pdf.getPage(pNum);
+        if (seq !== loadSeq) return;
         const viewport = page.getViewport({ scale: targetScale });
         const textContent = await page.getTextContent();
+        if (seq !== loadSeq) return;
 
         // Decompose text content into individual word tokens with accurate sub-item coordinates
         interface WordToken {
@@ -350,38 +422,51 @@
         });
       }
 
+      if (seq !== loadSeq) return;
       pagesData = pagesList;
 
       // Render canvases on next animation frame once DOM elements mount
       requestAnimationFrame(async () => {
-        const dpr = window.devicePixelRatio || 1;
-        for (let pNum = 1; pNum <= pagesToRender; pNum++) {
-          const canvas = canvasRefs[pNum];
-          if (!canvas) continue;
+        try {
+          const dpr = window.devicePixelRatio || 1;
+          for (let pNum = 1; pNum <= pagesToRender; pNum++) {
+            if (seq !== loadSeq) return;
+            const canvas = canvasRefs[pNum];
+            if (!canvas) continue;
 
-          const page = await pdf.getPage(pNum);
-          const viewport = page.getViewport({ scale: targetScale });
+            const page = await pdf.getPage(pNum);
+            if (seq !== loadSeq) return;
+            const viewport = page.getViewport({ scale: targetScale });
 
-          canvas.width = Math.floor(viewport.width * dpr);
-          canvas.height = Math.floor(viewport.height * dpr);
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
+            canvas.width = Math.floor(viewport.width * dpr);
+            canvas.height = Math.floor(viewport.height * dpr);
+            canvas.style.width = `${Math.floor(viewport.width)}px`;
+            canvas.style.height = `${Math.floor(viewport.height)}px`;
 
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.scale(dpr, dpr);
-            await page.render({
-              canvasContext: ctx,
-              viewport
-            }).promise;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.scale(dpr, dpr);
+              await page.render({
+                canvasContext: ctx,
+                viewport
+              }).promise;
+            }
+          }
+        } catch (renderErr) {
+          if (seq === loadSeq) {
+            console.error('Failed to render PDF canvas:', renderErr);
           }
         }
       });
     } catch (err: any) {
-      console.error('Failed to render PDF with PDF.js:', err);
-      loadError = err?.message || 'Ошибка загрузки документа PDF';
+      if (seq === loadSeq) {
+        console.error('Failed to render PDF with PDF.js:', err);
+        loadError = err?.message || 'Ошибка загрузки документа PDF';
+      }
     } finally {
-      isLoading = false;
+      if (seq === loadSeq) {
+        isLoading = false;
+      }
     }
   }
 </script>
@@ -450,7 +535,7 @@
             <!-- Word-Style Interactive PII Overlay Chips -->
             <div class="absolute inset-0 pointer-events-none">
               {#each page.entities as ent (ent.instanceId)}
-                {@const isDisabled = disabledInstanceIds.has(ent.instanceId)}
+                {@const isDisabled = isEntityDisabled(ent)}
                 {@const markClass = isDisabled
                   ? 'bg-stone-100/90 text-stone-600 border-dashed border-stone-400 hover:bg-stone-200'
                   : !isBefore
@@ -460,7 +545,7 @@
                 <button
                   type="button"
                   id="pdf-entity-{ent.instanceId}"
-                  onclick={() => toggleInstance(ent.instanceId)}
+                  onclick={() => toggleInstance(ent)}
                   onmouseenter={(e) => handleChipHover(e, ent)}
                   onmouseleave={handleChipLeave}
                   class="absolute pointer-events-auto px-1 py-0.5 rounded-[2px] border font-mono font-medium text-[11px] leading-tight cursor-pointer transition-all duration-150 text-left overflow-hidden text-ellipsis whitespace-nowrap {markClass} hover:scale-[1.02]"
@@ -531,7 +616,11 @@
             <svg class="w-3 h-3 text-stone-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            <span>Кликните для {hoveredEntity.isDisabled ? 'включения' : 'отключения'} сокрытия</span>
+            <span>
+              {isCategoryDisabled(hoveredEntity.type)
+                ? 'Категория отключена в списке выше'
+                : `Кликните для ${hoveredEntity.isDisabled ? 'включения' : 'отключения'} сокрытия`}
+            </span>
           </div>
         </div>
       {/if}
