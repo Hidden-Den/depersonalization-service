@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,10 +15,11 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	"dep_service/internal/domain"
+	"dep_service/pkg/detector"
 )
 
-// Glyph-level redaction of a content stream for redaction boxes chosen in the
-// preview. Each shown glyph is placed in user space with the full text state
+// Glyph-level redaction of a content stream, for the redaction boxes chosen in
+// the preview and for the terms to remove. Each shown glyph is placed in user space with the full text state
 // (CTM, text matrix, font size, character and word spacing, horizontal scaling,
 // rise, real glyph widths), so glyphs under a box are found whatever way the
 // producer split the text into operators and fonts. Redaction terms are matched
@@ -202,9 +204,22 @@ func pointInBoxes(x, y, tol float64, boxes []domain.PDFRedactionBox) bool {
 type pdfStreamCtx struct {
 	fonts    map[string]int // font resource name → font object
 	fontSet  *pdfFontSet
-	fallback map[string]*pdfCMap  // ToUnicode by font name, as the extractor reads it
-	ctm      pdfMatrix            // CTM at the start: identity for page content, the placement for a form
-	placed   map[string]pdfMatrix // filled in: CTM at the first "/Name Do"
+	fallback map[string]*pdfCMap // ToUnicode by font name, as the extractor reads it
+	ctm      pdfMatrix           // CTM at the start of the stream (identity unless a test says otherwise)
+	toPage   pdfMatrix           // maps the stream's space to page space, where the boxes are
+}
+
+// pdfPlacement is one "/Name Do" of a content stream.
+type pdfPlacement struct {
+	name       string
+	ctm        pdfMatrix // CTM at the operator, in the stream's space
+	start, end int       // span of the name operand
+}
+
+// pdfEdit replaces data[start:end] with text.
+type pdfEdit struct {
+	start, end int
+	text       []byte
 }
 
 // pdfShowGlyph is one character code shown by a text-showing operator.
@@ -342,28 +357,37 @@ func splitShowString(b []byte, isHex bool, f *pdfFont, fontName string, fallback
 	return codes
 }
 
-// redactStreamGlyphs removes from a content stream the glyphs whose centre lies
-// in one of boxes and the glyphs that spell one of terms, unless such an
-// occurrence lies in one of keep (occurrences the user left visible). It
-// returns the new stream and the rectangles, in the stream's space, to black
-// out over removed text that no box covers.
-func redactStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRedactionBox, terms []string) ([]byte, bool, []BoundingBox) {
-	if !bytes.Contains(data, []byte("Tj")) && !bytes.Contains(data, []byte("TJ")) &&
-		!bytes.Contains(data, []byte("'")) && !bytes.Contains(data, []byte("\"")) &&
-		(sc.placed == nil || !bytes.Contains(data, []byte("Do"))) {
-		return data, false, nil
-	}
+// pdfStreamPlan is what redacting one content stream decides before it is
+// rewritten: the glyphs to remove, the rectangles to black out and the forms
+// it draws.
+type pdfStreamPlan struct {
+	ops        []pdfShowOp
+	glyphs     []pdfShowGlyph
+	wipe       []bool
+	rects      []BoundingBox // in the stream's space
+	placements []pdfPlacement
+}
 
-	ops, glyphs := collectShowGlyphs(data, sc)
+// planStreamGlyphs decides what to remove from a content stream: the glyphs
+// whose centre lies in one of boxes and the glyphs that spell one of terms,
+// unless such an occurrence lies in one of keep (occurrences the user left
+// visible). With detect, the values the detector finds in the stream's text
+// are terms too. Removed text that no box covers gets a rectangle.
+func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRedactionBox, terms []string, detect bool, disabled map[string]bool) pdfStreamPlan {
+	ops, glyphs, placements := collectShowGlyphs(data, sc)
+	plan := pdfStreamPlan{ops: ops, glyphs: glyphs, placements: placements, wipe: make([]bool, len(glyphs))}
 	if len(glyphs) == 0 {
-		return data, false, nil
+		return plan
+	}
+	if detect {
+		terms = append(append([]string(nil), terms...), detectGlyphTerms(glyphs, disabled)...)
 	}
 
-	wipe := make([]bool, len(glyphs))
+	wipe := plan.wipe
 	inBox := make([]bool, len(glyphs))
 	inKeep := make([]bool, len(glyphs))
 	for i, g := range glyphs {
-		cx, cy := g.box.center()
+		cx, cy := sc.toPage.apply(g.box.center())
 		inBox[i] = pointInBoxes(cx, cy, 1, boxes)
 		inKeep[i] = pointInBoxes(cx, cy, 1, keep)
 		if inBox[i] {
@@ -371,14 +395,16 @@ func redactStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFR
 		}
 	}
 
-	var rects []BoundingBox
+	// A glyph gets one black box however many terms spell it (a value passed
+	// as a term and found by the detector, or one term inside another).
+	blacked := make([]bool, len(glyphs))
 	for _, run := range findTermRuns(glyphs, terms) {
 		kept, covered := false, true
 		for _, gi := range run {
 			if inKeep[gi] && !inBox[gi] {
 				kept = true
 			}
-			if !inBox[gi] {
+			if !inBox[gi] && !blacked[gi] {
 				covered = false
 			}
 		}
@@ -389,19 +415,50 @@ func redactStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFR
 			wipe[gi] = true
 		}
 		if !covered {
-			rects = append(rects, runRects(glyphs, run)...)
+			plan.rects = append(plan.rects, runRects(glyphs, run)...)
+			for _, gi := range run {
+				blacked[gi] = true
+			}
 		}
 	}
+	return plan
+}
 
-	return rewriteShowOps(data, ops, glyphs, wipe), anyTrue(wipe), rects
+// detectGlyphTerms runs the PII detector over the text the glyphs show, one
+// line per text line, and returns the values it finds.
+func detectGlyphTerms(glyphs []pdfShowGlyph, disabled map[string]bool) []string {
+	var sb strings.Builder
+	var lastY, lastH float64
+	for i, g := range glyphs {
+		_, cy := g.box.center()
+		h := g.box.maxY - g.box.minY
+		switch {
+		case i > 0 && math.Abs(cy-lastY) > math.Max(h, lastH)/2:
+			sb.WriteByte('\n')
+		case i > 0 && g.breakBefore:
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(g.text)
+		lastY, lastH = cy, h
+	}
+	if disabled != nil && disabled["CARD"] {
+		disabled[string(detector.EntityCard)] = true
+	}
+	var terms []string
+	for _, m := range detector.FindTextMatchesWithOptions(sb.String(), disabled) {
+		terms = append(terms, m.Value)
+	}
+	return terms
 }
 
 // collectShowGlyphs interprets a content stream and returns its text-showing
-// operators and every glyph they show, placed in the stream's user space.
-func collectShowGlyphs(data []byte, sc *pdfStreamCtx) ([]pdfShowOp, []pdfShowGlyph) {
+// operators, every glyph they show, placed in the stream's user space, and the
+// XObjects it draws.
+func collectShowGlyphs(data []byte, sc *pdfStreamCtx) ([]pdfShowOp, []pdfShowGlyph, []pdfPlacement) {
 	fonts, fontSet, fallback := sc.fonts, sc.fontSet, sc.fallback
 	var ops []pdfShowOp
 	var glyphs []pdfShowGlyph
+	var placements []pdfPlacement
 
 	gs := pdfTextState{ctm: sc.ctm, size: 1, th: 1}
 	var stack []pdfTextState
@@ -574,11 +631,9 @@ func collectShowGlyphs(data []byte, sc *pdfStreamCtx) ([]pdfShowOp, []pdfShowGly
 			ops = append(ops, so)
 			show(len(ops)-1, so.elems)
 		case "Do":
-			if sc.placed != nil && len(operands) > 0 && operands[len(operands)-1].kind == tokName {
-				name := operands[len(operands)-1].text
-				if _, seen := sc.placed[name]; !seen {
-					sc.placed[name] = gs.ctm
-				}
+			if len(operands) > 0 && operands[len(operands)-1].kind == tokName {
+				n := operands[len(operands)-1]
+				placements = append(placements, pdfPlacement{name: n.text, ctm: gs.ctm, start: n.start, end: n.end})
 			}
 		case "ID":
 			lx.skipInlineImage()
@@ -586,16 +641,7 @@ func collectShowGlyphs(data []byte, sc *pdfStreamCtx) ([]pdfShowOp, []pdfShowGly
 		operands = operands[:0]
 	}
 
-	return ops, glyphs
-}
-
-func anyTrue(v []bool) bool {
-	for _, b := range v {
-		if b {
-			return true
-		}
-	}
-	return false
+	return ops, glyphs, placements
 }
 
 // findTermRuns finds the terms in the text shown by glyphs, ignoring
@@ -692,8 +738,9 @@ func runRects(glyphs []pdfShowGlyph, run []int) []BoundingBox {
 }
 
 // rewriteShowOps rewrites the text-showing operators that lose glyphs as TJ
-// arrays in which every removed glyph becomes an offset of its width.
-func rewriteShowOps(data []byte, ops []pdfShowOp, glyphs []pdfShowGlyph, wipe []bool) []byte {
+// arrays in which every removed glyph becomes an offset of its width, and
+// applies the other edits (renamed XObjects), which must not overlap them.
+func rewriteShowOps(data []byte, ops []pdfShowOp, glyphs []pdfShowGlyph, wipe []bool, edits []pdfEdit) []byte {
 	byOp := make(map[int][]int)
 	changed := make(map[int]bool)
 	for i, g := range glyphs {
@@ -702,65 +749,78 @@ func rewriteShowOps(data []byte, ops []pdfShowOp, glyphs []pdfShowGlyph, wipe []
 			changed[g.op] = true
 		}
 	}
-	if len(changed) == 0 {
+	if len(changed) == 0 && len(edits) == 0 {
 		return data
 	}
+	for oi, so := range ops {
+		if changed[oi] {
+			edits = append(edits, pdfEdit{start: so.start, end: so.end, text: rewriteShowOp(so, byOp[oi], glyphs, wipe)})
+		}
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 
 	var out bytes.Buffer
 	pos := 0
-	for oi, so := range ops {
-		if !changed[oi] {
+	for _, e := range edits {
+		if e.start < pos {
 			continue
 		}
-		out.Write(data[pos:so.start])
-		out.Write(so.pre)
-		out.WriteByte('[')
-		gl := byOp[oi]
-		gk := 0
-		offset := 0.0
-		var kept []byte
-		keptHex := false
-		flushKept := func() {
-			if len(kept) > 0 {
-				writePDFString(&out, kept, keptHex)
-				kept = kept[:0]
-			}
-		}
-		flushOffset := func() {
-			if offset != 0 {
-				flushKept()
-				out.WriteString(" " + formatPDFNum(offset) + " ")
-				offset = 0
-			}
-		}
-		for ei, el := range so.elems {
-			switch el.kind {
-			case tokNum:
-				flushKept()
-				offset += el.num
-			case tokStr, tokHex:
-				flushKept()
-				keptHex = el.kind == tokHex
-				for gk < len(gl) && glyphs[gl[gk]].elem == ei {
-					g := glyphs[gl[gk]]
-					if wipe[gl[gk]] {
-						flushKept()
-						offset += g.comp
-					} else {
-						flushOffset()
-						kept = append(kept, el.str[g.bStart:g.bEnd]...)
-					}
-					gk++
-				}
-				flushKept()
-			}
-		}
-		flushOffset()
-		flushKept()
-		out.WriteString("] TJ")
-		pos = so.end
+		out.Write(data[pos:e.start])
+		out.Write(e.text)
+		pos = e.end
 	}
 	out.Write(data[pos:])
+	return out.Bytes()
+}
+
+// rewriteShowOp writes one text-showing operator as a TJ array without the
+// removed glyphs gl.
+func rewriteShowOp(so pdfShowOp, gl []int, glyphs []pdfShowGlyph, wipe []bool) []byte {
+	var out bytes.Buffer
+	out.Write(so.pre)
+	out.WriteByte('[')
+	gk := 0
+	offset := 0.0
+	var kept []byte
+	keptHex := false
+	flushKept := func() {
+		if len(kept) > 0 {
+			writePDFString(&out, kept, keptHex)
+			kept = kept[:0]
+		}
+	}
+	flushOffset := func() {
+		if offset != 0 {
+			flushKept()
+			out.WriteString(" " + formatPDFNum(offset) + " ")
+			offset = 0
+		}
+	}
+	for ei, el := range so.elems {
+		switch el.kind {
+		case tokNum:
+			flushKept()
+			offset += el.num
+		case tokStr, tokHex:
+			flushKept()
+			keptHex = el.kind == tokHex
+			for gk < len(gl) && glyphs[gl[gk]].elem == ei {
+				g := glyphs[gl[gk]]
+				if wipe[gl[gk]] {
+					flushKept()
+					offset += g.comp
+				} else {
+					flushOffset()
+					kept = append(kept, el.str[g.bStart:g.bEnd]...)
+				}
+				gk++
+			}
+			flushKept()
+		}
+	}
+	flushOffset()
+	flushKept()
+	out.WriteString("] TJ")
 	return out.Bytes()
 }
 

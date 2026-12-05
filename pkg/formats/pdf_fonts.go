@@ -22,7 +22,9 @@ type pdfFont struct {
 	cidWidths map[uint32]float64 // composite font: /W, 1/1000 em
 	dw        float64            // composite font: /DW
 	missing   float64            // simple font: /MissingWidth
-	standard  string             // "Helvetica" or "Courier" for standard fonts without /Widths
+	std       *[256]uint16       // standard font without /Widths: widths by code under its encoding
+	stdOther  float64            // its width for codes the encoding leaves out
+	mono      bool               // Courier without /Widths: 600 everywhere
 }
 
 // width returns the advance of a code in 1/1000 em.
@@ -42,27 +44,93 @@ func (f *pdfFont) width(code uint32) float64 {
 	if f.missing > 0 {
 		return f.missing
 	}
-	switch f.standard {
-	case "Courier":
+	if f.mono {
 		return 600
-	case "Helvetica":
-		if code >= 32 && code < 127 {
-			return helveticaWidths[code-32]
+	}
+	if f.std != nil {
+		if code < 256 && f.std[code] > 0 {
+			return float64(f.std[code])
 		}
-		return 556
+		// A code the encoding leaves out (bytes of UTF-8 text written with a
+		// standard font, say): the width of a lower-case letter.
+		return f.stdOther
 	}
 	return 500
 }
 
-// helveticaWidths are the Helvetica widths of codes 32-126, for PDFs that use
-// the standard font without /Widths.
-var helveticaWidths = [95]float64{
-	278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-	556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-	1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-	667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-	333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-	556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+// Names of the standard 14 fonts and of the TrueType faces with the same
+// metrics (Arial for Helvetica, Times New Roman for Times, Courier New), with
+// the styles their names carry. Other faces of these families (Arial Narrow,
+// Arial Black, Helvetica Neue) have other widths and are not matched.
+var (
+	reStdHelvetica = regexp.MustCompile(`^(?:Helvetica(?:-(Bold|Oblique|BoldOblique))?|Arial(?:MT)?(?:[-,](Bold|Italic|BoldItalic)(?:MT)?)?)$`)
+	reStdTimes     = regexp.MustCompile(`^(?:Times-(Roman|Bold|Italic|BoldItalic)|TimesNewRoman(?:PS)?(?:MT)?(?:[-,](Bold|Italic|BoldItalic)(?:MT)?)?)$`)
+	reStdCourier   = regexp.MustCompile(`^Courier(?:New)?(?:PS)?(?:MT)?(?:[-,](?:Bold|Oblique|Italic|BoldOblique|BoldItalic)(?:MT)?)?$`)
+	reEncodingName = regexp.MustCompile(`/(?:Base)?Encoding\s*/([A-Za-z]+)`)
+	reDifferences  = regexp.MustCompile(`(?s)/Differences\s*\[(.*?)\]`)
+)
+
+// standardFont returns the name of the standard 14 font whose metrics a
+// /BaseFont uses ("" if none), and whether it is Courier.
+func standardFont(base string) (string, bool) {
+	if i := strings.IndexByte(base, '+'); i == 6 {
+		base = base[i+1:]
+	}
+	if reStdCourier.MatchString(base) {
+		return "", true
+	}
+	if m := reStdHelvetica.FindStringSubmatch(base); m != nil {
+		if strings.HasPrefix(m[1]+m[2], "Bold") {
+			return "Helvetica-Bold", false
+		}
+		return "Helvetica", false
+	}
+	if m := reStdTimes.FindStringSubmatch(base); m != nil {
+		switch style := m[1] + m[2]; style {
+		case "Bold", "Italic", "BoldItalic":
+			return "Times-" + style, false
+		}
+		return "Times-Roman", false
+	}
+	if base == "Symbol" || base == "ZapfDingbats" {
+		return base, false
+	}
+	return "", false
+}
+
+// stdWidthsByCode returns the widths by code of standard font name under the
+// encoding of a font dictionary (its indirect /Encoding appended): the base
+// encoding (StandardEncoding unless named) with /Differences applied. Symbol
+// and ZapfDingbats keep their built-in encodings.
+func stdWidthsByCode(name, fontDict string) (*[256]uint16, float64) {
+	if w, ok := stdBuiltinWidths[name]; ok {
+		return w, 500
+	}
+	glyphs := stdGlyphWidths[name]
+	names := *pdfLatinEncodings["StandardEncoding"]
+	if m := reEncodingName.FindStringSubmatch(fontDict); m != nil {
+		if enc, ok := pdfLatinEncodings[m[1]]; ok {
+			names = *enc
+		}
+	}
+	if m := reDifferences.FindStringSubmatch(fontDict); m != nil {
+		code := -1
+		for _, tok := range strings.Fields(strings.ReplaceAll(m[1], "/", " /")) {
+			if n, err := strconv.Atoi(tok); err == nil {
+				code = n
+				continue
+			}
+			if strings.HasPrefix(tok, "/") && code >= 0 && code < 256 {
+				names[code] = tok[1:]
+				code++
+			}
+		}
+	}
+	var widths [256]uint16
+	for c, n := range names {
+		widths[c] = glyphs[n]
+	}
+	return &widths, float64(glyphs["o"])
 }
 
 var (
@@ -100,12 +168,36 @@ func newPDFFontSet(objMap map[int]*pdfObject) *pdfFontSet {
 		fs.defaultCMap = cm
 		break
 	}
+	// Last resort for a stream whose resources do not name its font: a name
+	// that means one font throughout the document. Names that mean different
+	// fonts in different places are left out rather than guessed.
+	ambiguous := make(map[string]bool)
 	for _, obj := range objMap {
 		for name, id := range fs.fontNames(string(obj.DictHeader)) {
+			if prev, ok := fs.global[name]; ok && prev != id {
+				ambiguous[name] = true
+			}
 			fs.global[name] = id
 		}
 	}
+	for name := range ambiguous {
+		delete(fs.global, name)
+	}
 	return fs
+}
+
+var reEncodingRef = regexp.MustCompile(`/Encoding\s+(\d+)\s+\d+\s+R`)
+
+// encodingDict returns a font dictionary with its indirect /Encoding
+// dictionary appended.
+func (fs *pdfFontSet) encodingDict(d string) string {
+	if m := reEncodingRef.FindStringSubmatch(d); len(m) > 1 {
+		id, _ := strconv.Atoi(m[1])
+		if obj, ok := fs.objMap[id]; ok {
+			return d + " " + string(obj.DictHeader)
+		}
+	}
+	return d
 }
 
 // parseToUnicodeStreams parses every CMap stream, keyed by object ID.
@@ -257,28 +349,62 @@ func (fs *pdfFontSet) fontNames(dict string) map[string]int {
 	return names
 }
 
-var reXObjectInline = regexp.MustCompile(`(?s)/XObject\s*<<(.*?)>>`)
+var (
+	reXObjectInline = regexp.MustCompile(`(?s)/XObject\s*<<(.*?)>>`)
+	reXObjectRef    = regexp.MustCompile(`/XObject\s+(\d+)\s+\d+\s+R`)
+)
+
+// xobjectDict finds the XObject dictionary of a page or form dictionary, held
+// by object holder (the dictionary itself is owner): inline in its
+// /Resources, in an indirect /Resources, or as an indirect /XObject. It
+// returns the holder and the span of the dictionary's entries in the holder's
+// header; false if there is none.
+func (fs *pdfFontSet) xobjectDict(dict string, owner int) (holder int, start, end int, ok bool) {
+	holder, res := owner, dict
+	if m := reResourcesRef.FindStringSubmatch(dict); len(m) > 1 {
+		id, _ := strconv.Atoi(m[1])
+		obj, found := fs.objMap[id]
+		if !found {
+			return 0, 0, 0, false
+		}
+		holder, res = id, string(obj.DictHeader)
+	}
+	if m := reXObjectRef.FindStringSubmatch(res); len(m) > 1 {
+		id, _ := strconv.Atoi(m[1])
+		obj, found := fs.objMap[id]
+		if !found {
+			return 0, 0, 0, false
+		}
+		return id, 0, len(obj.DictHeader), true
+	}
+	if loc := reXObjectInline.FindStringSubmatchIndex(res); loc != nil {
+		return holder, loc[2], loc[3], true
+	}
+	return 0, 0, 0, false
+}
 
 // xobjectNames returns the XObject resource names of a page or form dictionary.
 func (fs *pdfFontSet) xobjectNames(dict string) map[string]int {
-	if m := reResourcesRef.FindStringSubmatch(dict); len(m) > 1 {
-		id, _ := strconv.Atoi(m[1])
-		if obj, ok := fs.objMap[id]; ok {
-			dict += " " + string(obj.DictHeader)
-		}
-	}
 	names := make(map[string]int)
-	for _, m := range reXObjectInline.FindAllStringSubmatch(dict, -1) {
-		for _, r := range reNameRef.FindAllStringSubmatch(m[1], -1) {
-			id, _ := strconv.Atoi(r[2])
-			names[r[1]] = id
-		}
+	holder, start, end, ok := fs.xobjectDict(dict, -1)
+	if !ok {
+		return names
+	}
+	src := dict
+	if holder >= 0 {
+		src = string(fs.objMap[holder].DictHeader)
+	}
+	for _, r := range reNameRef.FindAllStringSubmatch(src[start:end], -1) {
+		id, _ := strconv.Atoi(r[2])
+		names[r[1]] = id
 	}
 	return names
 }
 
-// fontsFor returns the font names visible to a content stream: the document-wide
-// names overridden by those of its page and of the stream itself (form XObjects).
+// fontsFor returns the font names visible to a content stream. dicts go from
+// the outermost (the resources a page inherits or a form falls back on) to
+// the stream's own, later ones overriding earlier ones. A name none of them
+// declares falls back to the document-wide names that are not ambiguous.
 func (fs *pdfFontSet) fontsFor(dicts ...string) map[string]int {
 	res := make(map[string]int, len(fs.global))
 	for k, v := range fs.global {
@@ -330,11 +456,9 @@ func (fs *pdfFontSet) font(id int) *pdfFont {
 			f.widths = append(f.widths, w)
 		}
 		if m := reBaseFont.FindStringSubmatch(d); len(m) > 1 {
-			switch base := m[1]; {
-			case strings.HasPrefix(base, "Courier"):
-				f.standard = "Courier"
-			case strings.HasPrefix(base, "Helvetica"), strings.HasPrefix(base, "Arial"):
-				f.standard = "Helvetica"
+			var name string
+			if name, f.mono = standardFont(m[1]); name != "" {
+				f.std, f.stdOther = stdWidthsByCode(name, fs.encodingDict(d))
 			}
 		}
 		if m := reFontDescRef.FindStringSubmatch(d); len(m) > 1 {

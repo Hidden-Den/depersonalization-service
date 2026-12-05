@@ -194,14 +194,14 @@ ET`
 		}
 	}
 
-	// 2. Blackout redaction marker [ ПДн СКРЫТО ] must be present
-	if !strings.Contains(extractedStreams, "[ ПДн СКРЫТО ]") {
-		t.Errorf("blackout redaction marker '[ ПДн СКРЫТО ]' is missing from output streams: %s", extractedStreams)
+	// 2. A black box covers each removed value; no marker text is added.
+	assertBlackedOut(t, inputPDF, outputPDF, sensitiveStrings...)
+	if strings.Contains(extractedStreams, BlackoutMarker) {
+		t.Errorf("marker text written into the PDF: %s", extractedStreams)
 	}
-
-	// 3. Blackout rectangle operators (0 0 0 rg ... re f) must be present
-	if !strings.Contains(extractedStreams, "re f") || !strings.Contains(extractedStreams, "0 0 0 rg") {
-		t.Errorf("blackout solid rectangle operator (0 0 0 rg ... re f) is missing from output streams: %s", extractedStreams)
+	// 3. The labels stay.
+	if text := pdfPlainText(t, outputPDF); !strings.Contains(text, "СНИЛС:") || !strings.Contains(text, "Телефон:") {
+		t.Errorf("labels were removed: %s", text)
 	}
 }
 
@@ -242,12 +242,7 @@ ET`
 		}
 	}
 
-	if !strings.Contains(extractedStreams, "[ ПДн СКРЫТО ]") {
-		t.Errorf("blackout marker missing from compressed output streams: %s", extractedStreams)
-	}
-	if !strings.Contains(extractedStreams, "0 0 0 rg") || !strings.Contains(extractedStreams, "re f") {
-		t.Errorf("blackout rectangle operator missing from compressed output streams")
-	}
+	assertBlackedOut(t, inputPDF, outputPDF, "112-233-445 95", "45 10 123890", "Смирнова Ольга Алексеевна")
 }
 
 func TestPDFHandler_Process_TJOperator(t *testing.T) {
@@ -318,8 +313,12 @@ ET`
 	if strings.Contains(extracted, "ПроектДельта") {
 		t.Errorf("custom term 'ПроектДельта' still present in stream!")
 	}
-	if !strings.Contains(extracted, "[ ПДн СКРЫТО ]") {
-		t.Errorf("blackout marker missing for custom terms")
+	if strings.Contains(extracted, BlackoutMarker) {
+		t.Errorf("marker text written into the PDF instead of a black box")
+	}
+	assertBlackedOut(t, inputPDF, out.Bytes(), "ООО Альфа-Банк", "ПроектДельта")
+	if text := pdfPlainText(t, out.Bytes()); !strings.Contains(text, "Договорс") || !strings.Contains(text, "попроекту") {
+		t.Errorf("text around the terms was removed: %s", text)
 	}
 }
 
@@ -417,12 +416,7 @@ ET`
 		}
 	}
 
-	if !strings.Contains(extractedStreams, "[ ПДн СКРЫТО ]") {
-		t.Errorf("blackout marker missing from stream after unprefixed FIO redaction")
-	}
-	if !strings.Contains(extractedStreams, "re f") {
-		t.Errorf("blackout rectangle operator missing from stream")
-	}
+	assertBlackedOut(t, inputPDF, out.Bytes(), unprefixedNames...)
 }
 
 func TestPDFHandler_SkipNonContentStreams(t *testing.T) {

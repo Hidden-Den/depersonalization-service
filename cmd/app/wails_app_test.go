@@ -6,8 +6,11 @@ import (
 	"compress/zlib"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,6 +25,7 @@ import (
 	"dep_service/internal/service/restorer"
 	"dep_service/internal/version"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/formats"
 )
 
 type (
@@ -231,8 +235,38 @@ func TestApp_InspectAndProcessPDF(t *testing.T) {
 	if strings.Contains(string(outPdf), "112-233-445 95") {
 		t.Errorf("output pdf still contains SNILS")
 	}
-	if !strings.Contains(string(outPdf), "[ ПДн СКРЫТО ]") {
-		t.Errorf("output pdf missing blackout marker")
+	pages, err := formats.ExtractPDFPageTexts(outPdf)
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("failed to read the output text layer: %v", err)
+	}
+	text := strings.Join(strings.Fields(pages[0].Text), "")
+	for _, value := range []string{"112-233-44595", "4510123890"} {
+		if strings.Contains(text, value) {
+			t.Errorf("text layer still has %q: %s", value, text)
+		}
+	}
+	if !strings.Contains(text, "СНИЛС") || !strings.Contains(text, "Паспорт") {
+		t.Errorf("labels were removed from the text layer: %s", text)
+	}
+	// One black box over each value, where it stood. The page names no font,
+	// so every byte is 500/1000 em: 6 pt at 12 pt. "СНИЛС " is 11 bytes, so
+	// the SNILS starts at 72 + 66 = 138 and is 14 × 6 = 84 wide; the passport
+	// starts 16 bytes later, at 318, and is 66 wide. Boxes have 1 pt of margin.
+	boxes := regexp.MustCompile(`0 0 0 rg ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f`).FindAllStringSubmatch(string(outPdf), -1)
+	want := [][2]float64{{137, 86}, {317, 68}}
+	if len(boxes) != len(want) {
+		t.Fatalf("want %d black boxes, got %d: %q", len(want), len(boxes), boxes)
+	}
+	for i, b := range boxes {
+		x, _ := strconv.ParseFloat(b[1], 64)
+		y, _ := strconv.ParseFloat(b[2], 64)
+		w, _ := strconv.ParseFloat(b[3], 64)
+		if math.Abs(x-want[i][0]) > 0.01 || math.Abs(w-want[i][1]) > 0.01 || y > 712 || y < 700 {
+			t.Errorf("black box %d at x %v, y %v, width %v; want x %v, width %v on the line at y 712", i, x, y, w, want[i][0], want[i][1])
+		}
+	}
+	if strings.Contains(string(outPdf), formats.BlackoutMarker) {
+		t.Errorf("marker text written into the output pdf")
 	}
 }
 

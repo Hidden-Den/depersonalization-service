@@ -7,6 +7,8 @@ import (
 	"encoding/ascii85"
 	"fmt"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -159,7 +161,7 @@ func pdfPlainText(t *testing.T, pdf []byte) string {
 
 func squash(s string) string { return strings.Join(strings.Fields(s), "") }
 
-// pdfGlyphs returns the glyphs of the page content of a one-page PDF.
+// pdfGlyphs returns the glyphs of all the /Contents streams of the first page.
 func pdfGlyphs(t *testing.T, pdf []byte) []pdfShowGlyph {
 	t.Helper()
 	objects, _, err := parsePDF(pdf)
@@ -173,8 +175,12 @@ func pdfGlyphs(t *testing.T, pdf []byte) []pdfShowGlyph {
 	fontSet := newPDFFontSet(objMap)
 	fallback, _ := extractFontCMaps(objMap)
 	page := getPDFPageTree(pdf, objMap, objects)[0]
-	data, _ := pdfInflate(objMap[page.ContentRefs[0]])
-	_, glyphs := collectShowGlyphs(data, &pdfStreamCtx{fonts: fontSet.fontsFor(page.Dict), fontSet: fontSet, fallback: fallback, ctm: identityMatrix})
+	var glyphs []pdfShowGlyph
+	for _, id := range page.ContentRefs[:page.NumContents] {
+		data, _ := pdfInflate(objMap[id])
+		_, g, _ := collectShowGlyphs(data, &pdfStreamCtx{fonts: fontSet.fontsFor(page.Res), fontSet: fontSet, fallback: fallback, ctm: identityMatrix, toPage: identityMatrix})
+		glyphs = append(glyphs, g...)
+	}
 	return glyphs
 }
 
@@ -419,5 +425,85 @@ func TestIsCMapStream(t *testing.T) {
 	}
 	if isCMapStream([]byte("BT (begincmap endcmap) Tj ET")) {
 		t.Error("page content mistaken for a CMap")
+	}
+}
+
+var reBlackRect = regexp.MustCompile(`q 0 0 0 rg ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f Q`)
+
+// blackRects returns the black boxes drawn in a PDF's streams.
+func blackRects(t *testing.T, pdf []byte) []pdfRect {
+	t.Helper()
+	streams, err := extractAllStreamContents(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rects []pdfRect
+	for _, m := range reBlackRect.FindAllStringSubmatch(streams, -1) {
+		var v [4]float64
+		for i := range v {
+			v[i], _ = strconv.ParseFloat(m[i+1], 64)
+		}
+		rects = append(rects, pdfRect{v[0], v[1], v[0] + v[2], v[1] + v[3]})
+	}
+	return rects
+}
+
+// assertBlackedOut checks that every occurrence of each value in the page
+// content of the one-page source PDF is gone from the text layer of out and
+// lies under a black box there.
+func assertBlackedOut(t *testing.T, src, out []byte, values ...string) {
+	t.Helper()
+	text := pdfPlainText(t, out)
+	rects := blackRects(t, out)
+	glyphs := pdfGlyphs(t, src)
+	for _, v := range values {
+		if strings.Contains(text, squash(v)) {
+			t.Errorf("text layer still has %q", v)
+		}
+		runs := findTermRuns(glyphs, []string{v})
+		if len(runs) == 0 {
+			t.Errorf("%q is not in the source", v)
+		}
+		for _, run := range runs {
+			for _, line := range runRects(glyphs, run) { // one per line, 1 pt of margin
+				assertCovered(t, v, pdfRect{line.X + 1, line.Y + 1, line.X + line.W - 1, line.Y + line.H - 1}, rects)
+			}
+		}
+	}
+}
+
+func assertCovered(t *testing.T, v string, span pdfRect, rects []pdfRect) {
+	t.Helper()
+	for _, r := range rects {
+		if r.minX <= span.minX+0.5 && r.maxX >= span.maxX-0.5 && r.minY <= span.minY+0.5 && r.maxY >= span.maxY-0.5 {
+			return
+		}
+	}
+	t.Errorf("no black box over %q at %+v; boxes %+v", v, span, rects)
+}
+
+// Without the preview: the values Go finds are removed from the text layer
+// and blacked out, although every line is split into runs of two fonts.
+func TestPDFRedaction_NoBoxesSplitFonts(t *testing.T) {
+	src := buildQuartzLikePDF(quartzLines)
+	pages, err := ExtractPDFPageTexts(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values []string
+	for _, m := range detector.FindTextMatchesWithOptions(pages[0].Text, nil) {
+		values = append(values, m.Value)
+	}
+	if len(values) < 4 {
+		t.Fatalf("detector found too little: %q", values)
+	}
+
+	// As the processor calls it: the detected values as terms.
+	assertBlackedOut(t, src, processPDF(t, src, map[string]interface{}{"redact_terms": values}), values...)
+	// And with no options at all: the handler finds them itself.
+	out := processPDF(t, src, nil)
+	assertBlackedOut(t, src, out, values...)
+	if text := pdfPlainText(t, out); !strings.Contains(text, "Датаподписания:") {
+		t.Errorf("text around the values was removed:\n%s", text)
 	}
 }
