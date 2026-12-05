@@ -41,8 +41,8 @@ const (
 	// KeySize is the 256-bit AES key size (32 bytes).
 	KeySize = 32
 
-	// MaxDecompressedSize is the maximum allowed uncompressed .depmap JSON payload (256 MiB).
-	MaxDecompressedSize = 256 * 1024 * 1024
+	// MaxDecompressedSize is the maximum allowed uncompressed .depmap JSON payload (2 GiB).
+	MaxDecompressedSize = 2 * 1024 * 1024 * 1024
 )
 
 var maxDecompressedSize int64 = MaxDecompressedSize

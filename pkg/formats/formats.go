@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	maxArchiveEntryBytes    int64 = 128 * 1024 * 1024                // 128 MiB per XML archive entry
-	maxArchiveTotalXMLBytes int64 = 256 * 1024 * 1024                // 256 MiB cumulative XML budget per archive
+	maxArchiveEntryBytes    int64 = 1024 * 1024 * 1024               // 1 GiB per XML archive entry
+	maxArchiveTotalXMLBytes int64 = 2 * 1024 * 1024 * 1024           // 2 GiB cumulative XML budget per archive
 	maxMimetypeEntryBytes   int64 = 1024                             // 1 KiB for ODF mimetype
 	maxPDFInputBytes        int64 = domain.MaxPDFInteractiveFileSize // 100 MiB
 )
