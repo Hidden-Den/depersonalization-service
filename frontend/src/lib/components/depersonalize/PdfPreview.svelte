@@ -460,6 +460,7 @@
       });
     } catch (err: any) {
       if (seq === loadSeq) {
+        destroyActivePdf();
         console.error('Failed to render PDF with PDF.js:', err);
         loadError = err?.message || 'Ошибка загрузки документа PDF';
       }

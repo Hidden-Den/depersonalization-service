@@ -199,6 +199,7 @@
   onDestroy(() => {
     fetchSeq++;
     clearAutoFillTimer();
+    tableState.setIsLoadingRows(false);
   });
 
   $effect(() => {
@@ -209,6 +210,8 @@
       lastObservedFreeTextKey = currentKey;
       fetchSeq++;
       clearAutoFillTimer();
+      loadAttemptCompleted = false;
+      tableState.setIsLoadingRows(false);
       // Switching sheets restores the inspector's rows, which ignore manual modes: reapply them.
       if (currentKey && appState.currentFilePath) {
         untrack(() => {

@@ -5,12 +5,15 @@ import (
 	"compress/zlib"
 	"encoding/ascii85"
 	"encoding/hex"
+	"errors"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 )
+
+var errPDFStreamTooLarge = errors.New("pdf stream exceeds maximum decompressed size")
 
 // pdfFont holds what the redactor needs about one font: how to split a
 // string into character codes, what each code reads as and how wide it is.
@@ -158,9 +161,18 @@ type pdfFontSet struct {
 }
 
 func newPDFFontSet(objMap map[int]*pdfObject) *pdfFontSet {
+	fs, _ := newPDFFontSetChecked(objMap)
+	return fs
+}
+
+func newPDFFontSetChecked(objMap map[int]*pdfObject) (*pdfFontSet, error) {
+	cmaps, err := parseToUnicodeStreamsChecked(objMap)
+	if err != nil {
+		return nil, err
+	}
 	fs := &pdfFontSet{
 		objMap: objMap,
-		cmaps:  parseToUnicodeStreams(objMap),
+		cmaps:  cmaps,
 		global: make(map[string]int),
 		byID:   make(map[int]*pdfFont),
 	}
@@ -183,7 +195,7 @@ func newPDFFontSet(objMap map[int]*pdfObject) *pdfFontSet {
 	for name := range ambiguous {
 		delete(fs.global, name)
 	}
-	return fs
+	return fs, nil
 }
 
 var reEncodingRef = regexp.MustCompile(`/Encoding\s+(\d+)\s+\d+\s+R`)
@@ -202,17 +214,25 @@ func (fs *pdfFontSet) encodingDict(d string) string {
 
 // parseToUnicodeStreams parses every CMap stream, keyed by object ID.
 func parseToUnicodeStreams(objMap map[int]*pdfObject) map[int]*pdfCMap {
+	cmaps, _ := parseToUnicodeStreamsChecked(objMap)
+	return cmaps
+}
+
+func parseToUnicodeStreamsChecked(objMap map[int]*pdfObject) (map[int]*pdfCMap, error) {
 	cmaps := make(map[int]*pdfCMap)
 	for id, obj := range objMap {
 		if !obj.HasStream || len(obj.StreamData) == 0 {
 			continue
 		}
-		data := pdfStreamBytes(obj)
+		data, _, err := pdfInflateChecked(obj)
+		if err != nil {
+			return nil, err
+		}
 		if bytes.Contains(data, []byte("begincmap")) {
 			cmaps[id] = parseCMapStream(data)
 		}
 	}
-	return cmaps
+	return cmaps, nil
 }
 
 // pdfStreamBytes returns the stream data of obj, inflated if it is compressed.
@@ -225,16 +245,26 @@ func pdfStreamBytes(obj *pdfObject) []byte {
 // ASCII85, Flate); false means it could not be read and the raw data is
 // returned.
 func pdfInflate(obj *pdfObject) ([]byte, bool) {
+	data, ok, _ := pdfInflateChecked(obj)
+	return data, ok
+}
+
+// pdfInflateChecked decodes a stream through its whole /Filter chain, returning
+// errPDFStreamTooLarge if the raw or decoded data exceeds maxPDFStreamDecompressed.
+func pdfInflateChecked(obj *pdfObject) ([]byte, bool, error) {
+	if len(obj.StreamData) > maxPDFStreamDecompressed {
+		return nil, false, errPDFStreamTooLarge
+	}
 	filters := pdfStreamFilters(obj.DictHeader)
 	if len(filters) == 0 {
 		if !obj.Compressed {
-			return obj.StreamData, true
+			return obj.StreamData, true, nil
 		}
 		filters = []string{"FlateDecode"}
 	}
 	if len(filters) > 1 && reDecodeParms.Match(obj.DictHeader) {
 		// Parameters for one filter of a chain are not supported.
-		return obj.StreamData, false
+		return obj.StreamData, false, nil
 	}
 	data := obj.StreamData
 	for _, f := range filters {
@@ -246,7 +276,7 @@ func pdfInflate(obj *pdfObject) ([]byte, bool) {
 				data, err = io.ReadAll(io.LimitReader(zr, maxPDFStreamDecompressed+1))
 				_ = zr.Close()
 				if err == nil && len(data) > maxPDFStreamDecompressed {
-					return obj.StreamData, false
+					return nil, false, errPDFStreamTooLarge
 				}
 			}
 		case "ASCII85Decode", "A85":
@@ -254,13 +284,16 @@ func pdfInflate(obj *pdfObject) ([]byte, bool) {
 		case "ASCIIHexDecode", "AHx":
 			data, err = decodeASCIIHex(data)
 		default:
-			return obj.StreamData, false
+			return obj.StreamData, false, nil
 		}
 		if err != nil {
-			return obj.StreamData, false
+			if errors.Is(err, errPDFStreamTooLarge) {
+				return nil, false, err
+			}
+			return obj.StreamData, false, nil
 		}
 	}
-	return data, true
+	return data, true, nil
 }
 
 var (
@@ -297,12 +330,14 @@ func decodeASCII85(data []byte) ([]byte, error) {
 	if i := bytes.Index(s, []byte("~>")); i >= 0 {
 		s = s[:i]
 	}
-	out := make([]byte, 4*len(s)+4)
-	n, _, err := ascii85.Decode(out, s, true)
+	out, err := io.ReadAll(io.LimitReader(ascii85.NewDecoder(bytes.NewReader(s)), maxPDFStreamDecompressed+1))
 	if err != nil {
 		return nil, err
 	}
-	return out[:n], nil
+	if len(out) > maxPDFStreamDecompressed {
+		return nil, errPDFStreamTooLarge
+	}
+	return out, nil
 }
 
 func decodeASCIIHex(data []byte) ([]byte, error) {
@@ -313,6 +348,9 @@ func decodeASCIIHex(data []byte) ([]byte, error) {
 		}
 		if !unicode.IsSpace(rune(c)) {
 			clean = append(clean, c)
+			if len(clean) > maxPDFStreamDecompressed*2 {
+				return nil, errPDFStreamTooLarge
+			}
 		}
 	}
 	if len(clean)%2 == 1 {

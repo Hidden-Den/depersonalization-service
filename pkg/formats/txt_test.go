@@ -93,6 +93,19 @@ func TestTXTHandler_Inspect(t *testing.T) {
 func TestTXTHandler_DisabledEntities(t *testing.T) {
 	h := NewTXTHandler(anonymizer.New("salt"))
 	input := "Иванов Иван Иванович, телефон +7 (916) 234-56-78, почта test@example.com"
+
+	// Control run with no disabled_entities must tokenize the phone number.
+	ctrlDM := depmap.New("ctrl.txt")
+	var ctrlOut bytes.Buffer
+	if err := h.Process(context.Background(), strings.NewReader(input), &ctrlOut, map[string]interface{}{
+		"depmap": ctrlDM,
+	}); err != nil {
+		t.Fatalf("control Process failed: %v", err)
+	}
+	if strings.Contains(ctrlOut.String(), "+7 (916) 234-56-78") {
+		t.Fatalf("control precondition failed: PHONE was not tokenized, got %q", ctrlOut.String())
+	}
+
 	dm := depmap.New("test.txt")
 	var out bytes.Buffer
 	err := h.Process(context.Background(), strings.NewReader(input), &out, map[string]interface{}{
@@ -108,6 +121,11 @@ func TestTXTHandler_DisabledEntities(t *testing.T) {
 	}
 	if strings.Contains(res, "test@example.com") || strings.Contains(res, "Иванов") {
 		t.Errorf("expected FIO and email to be tokenized, got %q", res)
+	}
+	for _, orig := range dm.Mapping {
+		if strings.Contains(orig, "234-56-78") {
+			t.Errorf("disabled PHONE should not be recorded in depmap, got %q", orig)
+		}
 	}
 }
 

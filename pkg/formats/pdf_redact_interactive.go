@@ -84,9 +84,13 @@ const maxFormDepth = 12
 // per placement: a form drawn in several places with different results gets a
 // copy for each result. It returns the new objects to append.
 func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*pdfObject, pageTree []pdfPageTreeEntry, fallback map[string]*pdfCMap, boxes, keep []domain.PDFRedactionBox, terms []string, disabled map[string]bool) ([]pdfObject, error) {
+	fontSet, err := newPDFFontSetChecked(objMap)
+	if err != nil {
+		return nil, err
+	}
 	r := &pdfRedaction{
 		objMap:   objMap,
-		fontSet:  newPDFFontSet(objMap),
+		fontSet:  fontSet,
 		fallback: fallback,
 		boxes:    boxesByPageNum(boxes),
 		keep:     boxesByPageNum(keep),
@@ -104,7 +108,9 @@ func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*p
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		r.redactPage(&pageTree[pi])
+		if err := r.redactPage(&pageTree[pi]); err != nil {
+			return nil, err
+		}
 	}
 	// Forms no page draws (annotation appearances, say): no boxes apply, only
 	// the terms and, without boxes, what the detector finds.
@@ -114,7 +120,9 @@ func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*p
 		}
 		id := objects[i].ID
 		if _, seen := r.variants[id]; !seen && reSubtypeForm.Match(objects[i].DictHeader) {
-			r.redactForm(id, identityMatrix, nil, 0, nil)
+			if _, err := r.redactForm(id, identityMatrix, nil, 0, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -130,9 +138,9 @@ func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*p
 // redactPage redacts the content streams of a page and draws its black boxes.
 // A content stream that another page shares with a different result gets a
 // copy for this page.
-func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) {
+func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) error {
 	if p.NumContents == 0 {
-		return
+		return nil
 	}
 	var rects []BoundingBox
 	var streams []int
@@ -142,17 +150,23 @@ func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) {
 		if _, dup := outs[id]; !ok || !obj.HasStream || dup {
 			continue
 		}
-		raw, ok := pdfInflate(obj)
+		raw, ok, err := pdfInflateChecked(obj)
+		if err != nil {
+			return err
+		}
 		if !ok || isCMapStream(raw) {
 			continue
 		}
 		streams = append(streams, id)
-		out, streamRects := r.redactStream(raw, []string{p.Res}, []int{p.ResOwner}, identityMatrix, p.Num, []int{id})
+		out, streamRects, err := r.redactStream(raw, []string{p.Res}, []int{p.ResOwner}, identityMatrix, p.Num, []int{id})
+		if err != nil {
+			return err
+		}
 		outs[id] = out
 		rects = append(rects, streamRects...)
 	}
 	if len(streams) == 0 {
-		return
+		return nil
 	}
 
 	// Black boxes go at the end of the page's last content stream, outside any
@@ -170,16 +184,16 @@ func (r *pdfRedaction) redactPage(p *pdfPageTreeEntry) {
 	}
 
 	for _, id := range streams {
-		raw, _ := pdfInflate(r.objMap[id])
+		raw, _, err := pdfInflateChecked(r.objMap[id])
+		if err != nil {
+			return err
+		}
 		drawn := r.variant(id, outs[id], raw)
 		if drawn != id && !r.replaceContentsRef(p.ObjID, id, drawn) {
-			// The page cannot point at a copy: keep the stricter result without overwriting
-			// an already-redacted stream with an unredacted one.
-			if prev, exists := r.content[id]; !exists || (bytes.Equal(prev, raw) && !bytes.Equal(outs[id], raw)) {
-				r.content[id] = outs[id]
-			}
+			return fmt.Errorf("cannot redirect shared content stream %d on page %d", id, p.Num)
 		}
 	}
+	return nil
 }
 
 var reContentsValue = regexp.MustCompile(`(?s)/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)`)
@@ -214,7 +228,7 @@ func (r *pdfRedaction) replaceContentsRef(page, from, to int) bool {
 // forms being drawn, to stop recursion. Forms it draws are redacted for this
 // placement and renamed when they need a copy. It returns the new content and
 // the rectangles to black out, in the stream's space.
-func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []int, toPage pdfMatrix, page int, chain []int) ([]byte, []BoundingBox) {
+func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []int, toPage pdfMatrix, page int, chain []int) ([]byte, []BoundingBox, error) {
 	sc := &pdfStreamCtx{fontSet: r.fontSet, fallback: r.fallback, ctm: identityMatrix, toPage: toPage, fonts: r.fontSet.fontsFor(resDicts...)}
 	plan := planStreamGlyphs(raw, sc, r.boxes[page], r.keep[page], r.terms, r.detect, r.disabled)
 
@@ -233,7 +247,10 @@ func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []i
 				continue
 			}
 			formToPage := formMatrix(obj).mul(pl.ctm).mul(toPage)
-			drawn := r.redactForm(formID, formToPage, append(resDicts[:level+1:level+1], string(obj.DictHeader)), page, append(resOwners[:level+1:level+1], formID), chain...)
+			drawn, err := r.redactForm(formID, formToPage, append(resDicts[:level+1:level+1], string(obj.DictHeader)), page, append(resOwners[:level+1:level+1], formID), chain...)
+			if err != nil {
+				return nil, nil, err
+			}
 			if drawn != formID {
 				name := r.addXObjectName(resDicts[level], resOwners[level], pl.name, drawn)
 				if name != "" {
@@ -242,24 +259,30 @@ func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []i
 			}
 		}
 	}
-	return rewriteShowOps(raw, plan.ops, plan.glyphs, plan.wipe, edits), plan.rects
+	return rewriteShowOps(raw, plan.ops, plan.glyphs, plan.wipe, edits), plan.rects, nil
 }
 
 // redactForm redacts a form XObject for one placement and returns the object
 // to draw there (see variant).
-func (r *pdfRedaction) redactForm(formID int, toPage pdfMatrix, resDicts []string, page int, resOwners []int, chain ...int) int {
+func (r *pdfRedaction) redactForm(formID int, toPage pdfMatrix, resDicts []string, page int, resOwners []int, chain ...int) (int, error) {
 	obj := r.objMap[formID]
 	if !obj.HasStream {
-		return formID
+		return formID, nil
 	}
-	raw, ok := pdfInflate(obj)
+	raw, ok, err := pdfInflateChecked(obj)
+	if err != nil {
+		return 0, err
+	}
 	if !ok || isCMapStream(raw) {
-		return formID
+		return formID, nil
 	}
 	if resDicts == nil {
 		resDicts, resOwners = []string{string(obj.DictHeader)}, []int{formID}
 	}
-	out, rects := r.redactStream(raw, resDicts, resOwners, toPage, page, append(chain, formID))
+	out, rects, err := r.redactStream(raw, resDicts, resOwners, toPage, page, append(chain, formID))
+	if err != nil {
+		return 0, err
+	}
 	if len(rects) > 0 {
 		var buf bytes.Buffer
 		buf.WriteString("q\n")
@@ -269,7 +292,7 @@ func (r *pdfRedaction) redactForm(formID int, toPage pdfMatrix, resDicts []strin
 		out = buf.Bytes()
 	}
 
-	return r.variant(formID, out, raw)
+	return r.variant(formID, out, raw), nil
 }
 
 // variant returns the object that draws stream id with content out: id

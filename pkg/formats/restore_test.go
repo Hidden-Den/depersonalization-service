@@ -1361,3 +1361,22 @@ func TestRestoreTXT_SinglePassDoesNotExpandNestedToken(t *testing.T) {
 		t.Fatalf("expected %q, got %q", want, out.String())
 	}
 }
+
+func TestRestoreTXT_IgnoresNonTokenKeysInsideWords(t *testing.T) {
+	dm := depmap.New("note.txt")
+	dm.Put("A", "B")
+	dm.Put("[ФИО_0001]", "Иванов И.И.")
+
+	var out bytes.Buffer
+	count, err := formats.RestoreTXT(context.Background(), strings.NewReader("CAT [ФИО_0001]"), &out, dm)
+	if err != nil {
+		t.Fatalf("RestoreTXT failed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 replacement, got %d", count)
+	}
+	want := "CAT Иванов И.И."
+	if out.String() != want {
+		t.Fatalf("expected %q, got %q", want, out.String())
+	}
+}

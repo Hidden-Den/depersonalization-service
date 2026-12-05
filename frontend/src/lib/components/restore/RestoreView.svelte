@@ -141,15 +141,17 @@
         appState.updateProgress(0, 0, totalRows);
       }
 
+      const usedKeyPath = restoreState.keyPath;
+      const usedPassword = restoreState.password;
       const res = await RestoreFileTo(
         restoreState.dataPath,
-        restoreState.keyPath,
-        restoreState.password,
+        usedKeyPath,
+        usedPassword,
         destPath
       );
 
       if (res && res.success) {
-        restoreState.clearPassword();
+        restoreState.clearPassword(usedKeyPath, usedPassword);
         appState.showSuccess(res);
       } else {
         const errMsg = res?.error || 'Неизвестная ошибка восстановления';

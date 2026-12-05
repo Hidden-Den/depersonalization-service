@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"regexp"
+	"strings"
 
 	"dep_service/pkg/depmap"
 )
+
+var reTXTBracketToken = regexp.MustCompile(`\[[А-ЯЁа-яёA-Za-z0-9_]+\]`)
 
 // RestoreTXT restores de-identified plain text files by looking up tokens in dm.Mapping.
 func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap) (int, error) {
@@ -19,19 +22,6 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 	if dm == nil {
 		return 0, errors.New("depmap cannot be nil")
 	}
-
-	var pairs []tokenOrigPair
-	for k, v := range dm.Mapping {
-		if k != "" {
-			pairs = append(pairs, tokenOrigPair{token: k, orig: v})
-		}
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if len(pairs[i].token) == len(pairs[j].token) {
-			return pairs[i].token < pairs[j].token
-		}
-		return len(pairs[i].token) > len(pairs[j].token)
-	})
 
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
@@ -50,19 +40,34 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 
 		line := scanner.Text()
 		newLine := line
+		lineRestored := 0
 
-		if len(pairs) > 0 {
-			replaced, count := replaceTokensSinglePass(line, pairs)
-			if count > 0 {
-				newLine = replaced
-				restoredCount += count
-			} else if orig, ok := dm.Get(line); ok {
+		if matches := reTXTBracketToken.FindAllStringIndex(line, -1); len(matches) > 0 {
+			var b strings.Builder
+			lastIdx := 0
+			for _, m := range matches {
+				tok := line[m[0]:m[1]]
+				if orig, ok := dm.Get(tok); ok {
+					if b.Cap() == 0 {
+						b.Grow(len(line))
+					}
+					b.WriteString(line[lastIdx:m[0]])
+					b.WriteString(orig)
+					lastIdx = m[1]
+					lineRestored++
+				}
+			}
+			if lineRestored > 0 {
+				b.WriteString(line[lastIdx:])
+				newLine = b.String()
+				restoredCount += lineRestored
+			}
+		}
+		if lineRestored == 0 {
+			if orig, ok := dm.Get(line); ok {
 				newLine = orig
 				restoredCount++
 			}
-		} else if orig, ok := dm.Get(line); ok {
-			newLine = orig
-			restoredCount++
 		}
 
 		if !firstLine {

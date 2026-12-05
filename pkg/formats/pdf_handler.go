@@ -97,7 +97,10 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	for i := range objects {
 		objMap[objects[i].ID] = &objects[i]
 	}
-	fontCMaps, _ := extractFontCMaps(objMap)
+	fontCMaps, _, err := extractFontCMapsChecked(objMap)
+	if err != nil {
+		return err
+	}
 	redactionBoxes := extractRedactionBoxes(options)
 
 	pageTree := getPDFPageTree(pdfBytes, objMap, objects)
@@ -627,6 +630,16 @@ func parsePDF(data []byte) ([]pdfObject, string, error) {
 		}
 	}
 
+	if freed := parseXrefFreedIDs(data); len(freed) > 0 {
+		filtered := objects[:0]
+		for _, obj := range objects {
+			if !freed[obj.ID] {
+				filtered = append(filtered, obj)
+			}
+		}
+		objects = filtered
+	}
+
 	// Fallback for rootRef: search parsed objects for /Type /Catalog
 	if rootRef == "" {
 		for _, obj := range objects {
@@ -641,6 +654,53 @@ func parsePDF(data []byte) ([]pdfObject, string, error) {
 	}
 
 	return objects, rootRef, nil
+}
+
+// parseXrefFreedIDs scans classic PDF xref tables in order and returns object IDs
+// whose latest state is freed ('f').
+func parseXrefFreedIDs(data []byte) map[int]bool {
+	freed := make(map[int]bool)
+	reXrefHeader := regexp.MustCompile(`(?m)^xref\s*$`)
+	reSubHeader := regexp.MustCompile(`^(\d+)\s+(\d+)$`)
+	reEntry := regexp.MustCompile(`^\d{10}\s+\d{5}\s+([fn])\b`)
+
+	for _, loc := range reXrefHeader.FindAllIndex(data, -1) {
+		rest := string(data[loc[1]:])
+		lines := strings.Split(rest, "\n")
+		curID := 0
+		remaining := 0
+		for _, rawLine := range lines {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "trailer") || strings.HasPrefix(line, "startxref") || strings.HasPrefix(line, "%%EOF") {
+				break
+			}
+			if remaining == 0 {
+				if m := reSubHeader.FindStringSubmatch(line); len(m) == 3 {
+					startID, err1 := strconv.Atoi(m[1])
+					count, err2 := strconv.Atoi(m[2])
+					if err1 == nil && err2 == nil && count >= 0 {
+						curID = startID
+						remaining = count
+						continue
+					}
+				}
+				break
+			}
+			if m := reEntry.FindStringSubmatch(line); len(m) == 2 {
+				if curID > 0 {
+					freed[curID] = m[1] == "f"
+				}
+				curID++
+				remaining--
+				continue
+			}
+			break
+		}
+	}
+	return freed
 }
 
 // writePDF generates a valid PDF conforming to the PDF specification with an
@@ -838,6 +898,11 @@ func (cm *pdfCMap) decodeHex(hexStr string) string {
 }
 
 func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap) {
+	fontCMaps, defaultCMap, _ := extractFontCMapsChecked(objMap)
+	return fontCMaps, defaultCMap
+}
+
+func extractFontCMapsChecked(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap, error) {
 	cmaps := make(map[int]*pdfCMap)
 	for id, obj := range objMap {
 		if !obj.HasStream || len(obj.StreamData) == 0 {
@@ -849,7 +914,10 @@ func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap)
 			if err == nil {
 				decomp, readErr := io.ReadAll(io.LimitReader(zr, maxPDFStreamDecompressed+1))
 				_ = zr.Close()
-				if readErr == nil && len(decomp) <= maxPDFStreamDecompressed {
+				if readErr == nil {
+					if len(decomp) > maxPDFStreamDecompressed {
+						return nil, nil, errPDFStreamTooLarge
+					}
 					streamData = decomp
 				}
 			}
@@ -887,7 +955,7 @@ func extractFontCMaps(objMap map[int]*pdfObject) (map[string]*pdfCMap, *pdfCMap)
 		break
 	}
 
-	return fontCMaps, defaultCMap
+	return fontCMaps, defaultCMap, nil
 }
 
 func decodePDFString(raw []byte) string {

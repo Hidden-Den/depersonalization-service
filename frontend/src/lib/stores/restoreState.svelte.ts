@@ -43,18 +43,28 @@ class RestoreState {
     this.isInspectingKey = false;
   }
 
-  clearPassword(): void {
+  clearPassword(expectedKeyPath?: string, expectedPassword?: string): void {
+    if (
+      expectedKeyPath !== undefined &&
+      (this.keyPath !== expectedKeyPath || this.password !== expectedPassword)
+    ) {
+      return;
+    }
     if (this._pwdDebounce) {
       clearTimeout(this._pwdDebounce);
       this._pwdDebounce = null;
     }
     this._keySeq++;
     this.password = '';
+    this.keyInfo = null;
     this.isInspectingKey = false;
   }
 
   setPassword(pwd: string): void {
     this.password = pwd;
+    this._keySeq++;
+    this.keyInfo = null;
+    this.isInspectingKey = false;
     if (this._pwdDebounce) {
       clearTimeout(this._pwdDebounce);
     }
@@ -124,6 +134,7 @@ class RestoreState {
   async loadKeyFile(path: string): Promise<boolean> {
     if (!path) return false;
     this.keyPath = path;
+    this.keyInfo = null;
     return await this.inspectKey();
   }
 

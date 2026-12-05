@@ -351,10 +351,6 @@
       });
 
       if (result && result.success) {
-        keyPassword = '';
-        archivePassword = '';
-        passwordValidation = EMPTY_PASSWORD_VALIDATION;
-        archivePasswordError = '';
         appState.showSuccess(result);
         appState.showToast('Деперсонализация успешно завершена!', 'success');
       } else {
@@ -369,6 +365,10 @@
         appState.showToast(`Ошибка деперсонализации: ${err}`, 'error');
       }
     } finally {
+      keyPassword = '';
+      archivePassword = '';
+      passwordValidation = EMPTY_PASSWORD_VALIDATION;
+      archivePasswordError = '';
       appState.finishProgress();
     }
   }

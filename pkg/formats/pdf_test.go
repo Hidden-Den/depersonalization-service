@@ -632,12 +632,18 @@ func TestPDFHandler_RedactionBoxes_ActuallyErasesTextUnderBox(t *testing.T) {
 
 func TestPDFHandler_IncrementalUpdatesDeduplicateObjects(t *testing.T) {
 	base := buildTestPDF("BT /F1 12 Tf 72 720 Td (test1@old.ru) Tj ET", false)
-	// Append an incremental revision of object 4 with a different email.
-	rev := append(bytes.Clone(base), []byte("\n4 0 obj\n<< /Length 42 >>\nstream\nBT /F1 12 Tf 72 720 Td (test2@new.ru) Tj ET\nendstream\nendobj\n")...)
+	newStream := "BT /F1 12 Tf 72 720 Td (NEW_REV_MARKER test2@new.ru) Tj ET"
+
+	var inc bytes.Buffer
+	inc.Write(base)
+	obj4Off := inc.Len()
+	fmt.Fprintf(&inc, "4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n", len(newStream), newStream)
+	xrefOff := inc.Len()
+	fmt.Fprintf(&inc, "xref\n4 1\n%010d 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", obj4Off, xrefOff)
 
 	h := NewPDFHandler(anonymizer.New("salt"))
 	var out bytes.Buffer
-	if err := h.Process(context.Background(), bytes.NewReader(rev), &out, nil); err != nil {
+	if err := h.Process(context.Background(), bytes.NewReader(inc.Bytes()), &out, nil); err != nil {
 		t.Fatalf("Process failed: %v", err)
 	}
 
@@ -645,8 +651,30 @@ func TestPDFHandler_IncrementalUpdatesDeduplicateObjects(t *testing.T) {
 	if count := bytes.Count(outBytes, []byte("4 0 obj")); count != 1 {
 		t.Fatalf("expected exactly 1 revision of object 4, got %d", count)
 	}
+	if !bytes.Contains(outBytes, []byte("NEW_REV_MARKER")) {
+		t.Fatalf("expected replacement stream marker NEW_REV_MARKER in output PDF")
+	}
 	if bytes.Contains(outBytes, []byte("test1@old.ru")) || bytes.Contains(outBytes, []byte("test2@new.ru")) {
 		t.Fatalf("incremental-update PII leaked into output PDF")
+	}
+}
+
+func TestPDFHandler_IncrementalUpdateFreedObjectOmitted(t *testing.T) {
+	base := buildTestPDF("BT /F1 12 Tf 72 720 Td (keep@ok.ru) Tj ET", false)
+	var inc bytes.Buffer
+	inc.Write(base)
+	// Add object 6 with PII, then free it in the incremental xref.
+	fmt.Fprintf(&inc, "6 0 obj\n<< /Length 38 >>\nstream\nBT (freed_secret@old.ru) Tj ET\nendstream\nendobj\n")
+	xrefOff := inc.Len()
+	fmt.Fprintf(&inc, "xref\n6 1\n0000000000 65535 f \ntrailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefOff)
+
+	h := NewPDFHandler(anonymizer.New("salt"))
+	var out bytes.Buffer
+	if err := h.Process(context.Background(), bytes.NewReader(inc.Bytes()), &out, nil); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+	if bytes.Contains(out.Bytes(), []byte("freed_secret@old.ru")) || bytes.Contains(out.Bytes(), []byte("6 0 obj")) {
+		t.Fatalf("freed object from incremental update leaked into output PDF")
 	}
 }
 
@@ -697,7 +725,44 @@ func TestPDFInflate_RejectsOversizedStream(t *testing.T) {
 		HasStream:  true,
 		Compressed: true,
 	}
-	if _, ok := pdfInflate(obj); ok {
-		t.Fatalf("expected pdfInflate to reject stream exceeding %d bytes", maxPDFStreamDecompressed)
+	if _, ok, err := pdfInflateChecked(obj); ok || err == nil {
+		t.Fatalf("expected pdfInflateChecked to reject Flate stream exceeding %d bytes", maxPDFStreamDecompressed)
+	}
+
+	// Oversized ASCII85 stream (each "z" decodes to 4 zero bytes; 17M "z" -> 68 MB decoded).
+	a85Obj := &pdfObject{
+		ID:         11,
+		DictHeader: []byte("<< /Filter /ASCII85Decode >>"),
+		StreamData: bytes.Repeat([]byte("z"), 17*1024*1024),
+		HasStream:  true,
+	}
+	if _, ok, err := pdfInflateChecked(a85Obj); ok || err == nil {
+		t.Fatalf("expected pdfInflateChecked to reject oversized ASCII85 stream")
+	}
+
+	// Oversized ASCIIHex stream (> 128M hex digits -> > 64 MB decoded).
+	hexObj := &pdfObject{
+		ID:         12,
+		DictHeader: []byte("<< /Filter /ASCIIHexDecode >>"),
+		StreamData: bytes.Repeat([]byte("00"), maxPDFStreamDecompressed+1),
+		HasStream:  true,
+	}
+	if _, ok, err := pdfInflateChecked(hexObj); ok || err == nil {
+		t.Fatalf("expected pdfInflateChecked to reject oversized ASCIIHex stream")
+	}
+
+	// PDFHandler.Process must fail instead of silently skipping an oversized FlateDecode content stream.
+	var bigPDF bytes.Buffer
+	bigPDF.WriteString("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+	bigPDF.WriteString("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+	bigPDF.WriteString("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n")
+	fmt.Fprintf(&bigPDF, "4 0 obj\n<< /Length %d /Filter /FlateDecode >>\nstream\n", zbuf.Len())
+	bigPDF.Write(zbuf.Bytes())
+	bigPDF.WriteString("\nendstream\nendobj\ntrailer\n<< /Size 5 /Root 1 0 R >>\n%%EOF\n")
+
+	h := NewPDFHandler(anonymizer.New("salt"))
+	var out bytes.Buffer
+	if err := h.Process(context.Background(), bytes.NewReader(bigPDF.Bytes()), &out, nil); err == nil {
+		t.Fatalf("expected PDFHandler.Process to reject oversized FlateDecode stream")
 	}
 }
