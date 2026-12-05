@@ -77,6 +77,11 @@ type odtBlock struct {
 	table     odtTable
 }
 
+var (
+	maxODTSpaceRepeat    = 4096
+	maxODTExpandedSpaces = 1024 * 1024 // 1 MiB total expanded spaces per ODT XML
+)
+
 // parseODTXML parses an ODT XML file (content.xml or styles.xml) and extracts document blocks
 // (paragraphs and tables) along with their inner character data nodes and byte offsets.
 func parseODTXML(data []byte) ([]odtBlock, error) {
@@ -85,6 +90,7 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 	var curPara *odtParagraph
 	inParaDepth := 0
 	inHeaderRowsDepth := 0
+	expandedSpaces := 0
 
 	tblDepth := 0
 	trDepth := 0
@@ -142,6 +148,10 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 							}
 						}
 					}
+					if count > maxODTSpaceRepeat || expandedSpaces+count > maxODTExpandedSpaces {
+						return nil, fmt.Errorf("odt text:s space expansion exceeds allowed limit (%d)", count)
+					}
+					expandedSpaces += count
 					textVal = strings.Repeat(" ", count)
 				}
 				if curPara != nil {
@@ -262,6 +272,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 	var documentBlocks []TextDocumentBlock
 	ts := anonymizer.NewTokenSession("")
 
+	remainingXML := maxArchiveTotalXMLBytes
 	for _, f := range zr.File {
 		if !isODTTextXML(f.Name) {
 			continue
@@ -271,7 +282,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
@@ -474,6 +485,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 
 	updatedXMLs := make(map[string][]byte)
 
+	remainingXML := maxArchiveTotalXMLBytes
 	for _, f := range zr.File {
 		select {
 		case <-ctx.Done():
@@ -489,7 +501,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		if err != nil {
 			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
@@ -628,6 +640,17 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 	// In ODF specification, mimetype must be the first file and stored uncompressed
 	for _, f := range zr.File {
 		if f.Name == "mimetype" {
+			rc, err := f.Open()
+			if err != nil {
+				_ = zw.Close()
+				return nil, fmt.Errorf("failed to open mimetype: %w", err)
+			}
+			mimeData, err := readLimited(rc, maxMimetypeEntryBytes, "mimetype")
+			_ = rc.Close()
+			if err != nil {
+				_ = zw.Close()
+				return nil, fmt.Errorf("failed to read mimetype: %w", err)
+			}
 			h := &zip.FileHeader{
 				Name:   "mimetype",
 				Method: zip.Store,
@@ -637,14 +660,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 				_ = zw.Close()
 				return nil, fmt.Errorf("failed to create mimetype header: %w", err)
 			}
-			rc, err := f.Open()
-			if err != nil {
-				_ = zw.Close()
-				return nil, fmt.Errorf("failed to open mimetype: %w", err)
-			}
-			_, err = io.Copy(fw, rc)
-			_ = rc.Close()
-			if err != nil {
+			if _, err := fw.Write(mimeData); err != nil {
 				_ = zw.Close()
 				return nil, fmt.Errorf("failed to copy mimetype: %w", err)
 			}

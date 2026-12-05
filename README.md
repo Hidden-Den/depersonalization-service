@@ -138,7 +138,7 @@
 | Команда | Назначение |
 |---|---|
 | `make build-all` | Сборка бинарных файлов под все три платформы (Alt Linux, Windows, macOS) |
-| `make build-macos` | Сборка Universal Binary (`arm64` + `amd64`) и бандла `bin/Depersonalizer.app` |
+| `make build-macos` | Сборка Universal Binary (`arm64` + `amd64`), бандла `bin/Depersonalizer.app` и архива `bin/Depersonalizer.app.zip` |
 | `make build-windows` | Генерация PE-ресурсов `.syso` и кросс-компиляция `bin/depersonalizer-windows-amd64.exe` |
 | `make build-altlinux` | Сборка в Docker-контейнере Alt Linux `alt:p10` в `bin/depersonalizer-altlinux-amd64` |
 | `make build-frontend` | Сборка фронтенда Svelte 5 / Vite в `frontend/dist` |

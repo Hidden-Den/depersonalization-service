@@ -6,13 +6,15 @@ import (
 	"regexp"
 	"strings"
 
+	"dep_service/internal/domain"
 	"dep_service/pkg/depmap"
 )
 
 var (
-	maxArchiveEntryBytes  int64 = 128 * 1024 * 1024 // 128 MiB per XML archive entry
-	maxMimetypeEntryBytes int64 = 1024              // 1 KiB for ODF mimetype
-	maxPDFInputBytes      int64 = 100 * 1024 * 1024 // 100 MiB matching domain.MaxPDFInteractiveFileSize
+	maxArchiveEntryBytes    int64 = 128 * 1024 * 1024                // 128 MiB per XML archive entry
+	maxArchiveTotalXMLBytes int64 = 256 * 1024 * 1024                // 256 MiB cumulative XML budget per archive
+	maxMimetypeEntryBytes   int64 = 1024                             // 1 KiB for ODF mimetype
+	maxPDFInputBytes        int64 = domain.MaxPDFInteractiveFileSize // 100 MiB
 )
 
 func readLimited(r io.Reader, maxBytes int64, name string) ([]byte, error) {
@@ -22,6 +24,24 @@ func readLimited(r io.Reader, maxBytes int64, name string) ([]byte, error) {
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", name, maxBytes)
+	}
+	return data, nil
+}
+
+func readLimitedWithBudget(r io.Reader, entryMax int64, remaining *int64, name string) ([]byte, error) {
+	if remaining != nil && *remaining <= 0 {
+		return nil, fmt.Errorf("%s exceeds maximum total archive XML size (%d bytes)", name, maxArchiveTotalXMLBytes)
+	}
+	limit := entryMax
+	if remaining != nil && *remaining < limit {
+		limit = *remaining
+	}
+	data, err := readLimited(r, limit, name)
+	if err != nil {
+		return nil, err
+	}
+	if remaining != nil {
+		*remaining -= int64(len(data))
 	}
 	return data, nil
 }

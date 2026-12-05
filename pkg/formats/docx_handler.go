@@ -768,12 +768,13 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 		return oi < oj
 	})
 
+	remainingXML := maxArchiveTotalXMLBytes
 	for _, f := range docxFiles {
 		rc, err := f.Open()
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
@@ -1007,6 +1008,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 	updatedXMLs := make(map[string][]byte)
 
+	remainingXML := maxArchiveTotalXMLBytes
 	for _, f := range zr.File {
 		select {
 		case <-ctx.Done():
@@ -1022,7 +1024,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 		if err != nil {
 			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)

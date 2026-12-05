@@ -667,20 +667,7 @@ func repackODSZip(zr *zip.Reader, w io.Writer, updatedContent []byte) error {
 			continue
 		}
 
-		fw, err := zw.CreateHeader(&zip.FileHeader{
-			Name:   f.Name,
-			Method: f.Method,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create entry %s: %w", f.Name, err)
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("failed to open entry %s: %w", f.Name, err)
-		}
-		_, err = io.Copy(fw, rc)
-		rc.Close()
-		if err != nil {
+		if err := zw.Copy(f); err != nil {
 			return fmt.Errorf("failed to copy entry %s: %w", f.Name, err)
 		}
 	}

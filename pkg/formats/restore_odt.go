@@ -67,6 +67,7 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 
 	restoredCount := 0
 	updatedXMLs := make(map[string][]byte)
+	remainingXML := maxArchiveTotalXMLBytes
 
 	for _, f := range zr.File {
 		select {
@@ -83,7 +84,7 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to read %s: %w", f.Name, err)
@@ -146,6 +147,17 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 	// mimetype must be first uncompressed
 	for _, f := range zr.File {
 		if f.Name == "mimetype" {
+			rc, err := f.Open()
+			if err != nil {
+				_ = zw.Close()
+				return restoredCount, fmt.Errorf("failed to open mimetype: %w", err)
+			}
+			mimeData, err := readLimited(rc, maxMimetypeEntryBytes, "mimetype")
+			_ = rc.Close()
+			if err != nil {
+				_ = zw.Close()
+				return restoredCount, fmt.Errorf("failed to read mimetype: %w", err)
+			}
 			h := &zip.FileHeader{
 				Name:   "mimetype",
 				Method: zip.Store,
@@ -155,14 +167,7 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 				_ = zw.Close()
 				return restoredCount, fmt.Errorf("failed to create mimetype header: %w", err)
 			}
-			rc, err := f.Open()
-			if err != nil {
-				_ = zw.Close()
-				return restoredCount, fmt.Errorf("failed to open mimetype: %w", err)
-			}
-			_, err = io.Copy(fw, rc)
-			_ = rc.Close()
-			if err != nil {
+			if _, err := fw.Write(mimeData); err != nil {
 				_ = zw.Close()
 				return restoredCount, fmt.Errorf("failed to copy mimetype: %w", err)
 			}

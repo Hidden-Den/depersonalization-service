@@ -46,6 +46,7 @@ const (
 )
 
 var maxDecompressedSize int64 = MaxDecompressedSize
+var renameFile = os.Rename
 
 var (
 	// ErrInvalidFormat indicates that the file is not a valid .depmap container.
@@ -253,7 +254,7 @@ func (dm *DepMap) SaveFileWithProvider(path string, password string, provider Ci
 	if err := os.Chmod(tmpPath, 0600); err != nil {
 		return fmt.Errorf("failed to set depmap permissions: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameFile(tmpPath, path); err != nil {
 		return fmt.Errorf("failed to finalize depmap file: %w", err)
 	}
 	committed = true

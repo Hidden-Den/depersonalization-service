@@ -9,18 +9,6 @@ import (
 	"testing"
 )
 
-type failingCipherProvider struct{}
-
-func (failingCipherProvider) Name() string { return "failing" }
-
-func (failingCipherProvider) Encrypt(_ []byte, _ string) ([]byte, []byte, []byte, error) {
-	return nil, nil, nil, errors.New("simulated encrypt failure")
-}
-
-func (failingCipherProvider) Decrypt(_, _, _ []byte, _ string) ([]byte, error) {
-	return nil, errors.New("simulated decrypt failure")
-}
-
 func TestSaveFile_AtomicAndPermissions(t *testing.T) {
 	tmpDir := t.TempDir()
 	keyPath := filepath.Join(tmpDir, "test.depmap")
@@ -46,9 +34,16 @@ func TestSaveFile_AtomicAndPermissions(t *testing.T) {
 		t.Fatalf("read keyPath: %v", err)
 	}
 
-	// Failed save must leave existing file intact and leave no .depmap-*.tmp files
-	if err := dm.SaveFileWithProvider(keyPath, "StrongPass123!", failingCipherProvider{}); err == nil {
-		t.Fatalf("expected SaveFileWithProvider to fail")
+	// Post-temp-file failure (rename fails after temp file creation/write/sync/close)
+	// must leave existing file intact and leave no .depmap-*.tmp files.
+	origRename := renameFile
+	renameFile = func(_, _ string) error {
+		return errors.New("simulated rename failure")
+	}
+	err = dm.SaveFile(keyPath, "StrongPass123!")
+	renameFile = origRename
+	if err == nil || !strings.Contains(err.Error(), "simulated rename failure") {
+		t.Fatalf("expected simulated rename failure, got %v", err)
 	}
 	afterBytes, err := os.ReadFile(keyPath)
 	if err != nil {
@@ -85,7 +80,7 @@ func TestLoadFile_DecompressedSizeLimit(t *testing.T) {
 	maxDecompressedSize = 128
 	defer func() { maxDecompressedSize = origLimit }()
 
-	if _, err := LoadFile(keyPath, "StrongPass123!"); err == nil {
-		t.Fatalf("expected LoadFile to reject payload exceeding maxDecompressedSize")
+	if _, err := LoadFile(keyPath, "StrongPass123!"); err == nil || !strings.Contains(err.Error(), "depmap payload exceeds maximum decompressed size") {
+		t.Fatalf("expected size-limit error from LoadFile, got %v", err)
 	}
 }
