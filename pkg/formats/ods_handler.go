@@ -605,7 +605,7 @@ func readZipEntry(zr *zip.Reader, name string) ([]byte, error) {
 				return nil, fmt.Errorf("failed to open %s: %w", name, err)
 			}
 			defer rc.Close()
-			return io.ReadAll(rc)
+			return readLimited(rc, maxArchiveEntryBytes, name)
 		}
 	}
 	return nil, fmt.Errorf("%s not found in ods archive", name)
@@ -621,7 +621,9 @@ func repackODSZip(zr *zip.Reader, w io.Writer, updatedContent []byte) error {
 		if f.Name == "mimetype" {
 			rc, err := f.Open()
 			if err == nil {
-				mimeContent, _ = io.ReadAll(rc)
+				if mc, readErr := readLimited(rc, maxMimetypeEntryBytes, "mimetype"); readErr == nil {
+					mimeContent = mc
+				}
 				rc.Close()
 			}
 			mimeHeader = &f.FileHeader
@@ -665,20 +667,7 @@ func repackODSZip(zr *zip.Reader, w io.Writer, updatedContent []byte) error {
 			continue
 		}
 
-		fw, err := zw.CreateHeader(&zip.FileHeader{
-			Name:   f.Name,
-			Method: f.Method,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create entry %s: %w", f.Name, err)
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("failed to open entry %s: %w", f.Name, err)
-		}
-		_, err = io.Copy(fw, rc)
-		rc.Close()
-		if err != nil {
+		if err := zw.Copy(f); err != nil {
 			return fmt.Errorf("failed to copy entry %s: %w", f.Name, err)
 		}
 	}

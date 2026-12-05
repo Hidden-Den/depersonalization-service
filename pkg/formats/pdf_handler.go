@@ -75,7 +75,7 @@ func (h *PDFHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	}
 
 	// Read entire PDF into memory
-	pdfBytes, err := io.ReadAll(r)
+	pdfBytes, err := readLimited(r, maxPDFInputBytes, "input PDF")
 	if err != nil {
 		return fmt.Errorf("failed to read input PDF: %w", err)
 	}

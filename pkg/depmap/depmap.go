@@ -40,7 +40,13 @@ const (
 
 	// KeySize is the 256-bit AES key size (32 bytes).
 	KeySize = 32
+
+	// MaxDecompressedSize is the maximum allowed uncompressed .depmap JSON payload (2 GiB).
+	MaxDecompressedSize = 2 * 1024 * 1024 * 1024
 )
+
+var maxDecompressedSize int64 = MaxDecompressedSize
+var renameFile = os.Rename
 
 var (
 	// ErrInvalidFormat indicates that the file is not a valid .depmap container.
@@ -214,9 +220,44 @@ func (dm *DepMap) SaveFileWithProvider(path string, password string, provider Ci
 	buf.Write(nonce)
 	buf.Write(ciphertext)
 
-	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+	// Write container atomically via sibling temp file
+	targetDir := dir
+	if targetDir == "" {
+		targetDir = "."
+	}
+	tmpFile, err := os.CreateTemp(targetDir, ".depmap-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary depmap file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	committed := false
+	tmpClosed := false
+	defer func() {
+		if !committed {
+			if !tmpClosed {
+				_ = tmpFile.Close()
+			}
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(buf.Bytes()); err != nil {
 		return fmt.Errorf("failed to write depmap file: %w", err)
 	}
+	if err := tmpFile.Sync(); err != nil {
+		return fmt.Errorf("failed to sync depmap file: %w", err)
+	}
+	tmpClosed = true
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("failed to close depmap file: %w", err)
+	}
+	if err := os.Chmod(tmpPath, 0600); err != nil {
+		return fmt.Errorf("failed to set depmap permissions: %w", err)
+	}
+	if err := renameFile(tmpPath, path); err != nil {
+		return fmt.Errorf("failed to finalize depmap file: %w", err)
+	}
+	committed = true
 
 	return nil
 }
@@ -270,9 +311,12 @@ func LoadFileWithProvider(path string, password string, provider CipherProvider)
 	}
 	defer zr.Close()
 
-	jsonData, err := io.ReadAll(zr)
+	jsonData, err := io.ReadAll(io.LimitReader(zr, maxDecompressedSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to decompress depmap payload: %w", err)
+	}
+	if int64(len(jsonData)) > maxDecompressedSize {
+		return nil, fmt.Errorf("depmap payload exceeds maximum decompressed size (%d bytes)", maxDecompressedSize)
 	}
 
 	var dm DepMap

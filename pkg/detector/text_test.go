@@ -95,3 +95,48 @@ func TestFindTextMatches_TieBreakingPriority(t *testing.T) {
 		t.Errorf("expected deduplication to at most 1 match, got %d", len(matches))
 	}
 }
+
+func TestFindTextMatches_AddressDoesNotSwallowSpaceSeparatedPhone(t *testing.T) {
+	text := "Адрес регистрации: 141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72 Контактный телефон: +7 (903) 555-12-34, email: kovalev.a@vector-it.ru"
+	matches := detector.FindTextMatches(text)
+
+	var gotAddr, gotPhone, gotEmail string
+	for _, m := range matches {
+		switch m.EntityType {
+		case detector.EntityAddress:
+			gotAddr = m.Value
+		case detector.EntityPhone:
+			gotPhone = m.Value
+		case detector.EntityEmail:
+			gotEmail = m.Value
+		}
+	}
+
+	wantAddr := "141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72"
+	if gotAddr != wantAddr {
+		t.Fatalf("expected address %q, got %q", wantAddr, gotAddr)
+	}
+	if gotPhone != "+7 (903) 555-12-34" {
+		t.Fatalf("expected phone %q, got %q", "+7 (903) 555-12-34", gotPhone)
+	}
+	if gotEmail != "kovalev.a@vector-it.ru" {
+		t.Fatalf("expected email %q, got %q", "kovalev.a@vector-it.ru", gotEmail)
+	}
+
+	// Genitive/compound label: "Номер телефона:"
+	text2 := "Адрес: 141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72 Номер телефона: +7 (903) 555-12-34"
+	var gotAddr2, gotPhone2 string
+	for _, m := range detector.FindTextMatches(text2) {
+		if m.EntityType == detector.EntityAddress {
+			gotAddr2 = m.Value
+		} else if m.EntityType == detector.EntityPhone {
+			gotPhone2 = m.Value
+		}
+	}
+	if gotAddr2 != wantAddr {
+		t.Fatalf("expected address %q before 'Номер телефона:', got %q", wantAddr, gotAddr2)
+	}
+	if gotPhone2 != "+7 (903) 555-12-34" {
+		t.Fatalf("expected phone after 'Номер телефона:', got %q", gotPhone2)
+	}
+}

@@ -1,11 +1,50 @@
 package formats
 
 import (
+	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
+	"dep_service/internal/domain"
 	"dep_service/pkg/depmap"
 )
+
+var (
+	maxArchiveEntryBytes    int64 = 1024 * 1024 * 1024               // 1 GiB per XML archive entry
+	maxArchiveTotalXMLBytes int64 = 2 * 1024 * 1024 * 1024           // 2 GiB cumulative XML budget per archive
+	maxMimetypeEntryBytes   int64 = 1024                             // 1 KiB for ODF mimetype
+	maxPDFInputBytes        int64 = domain.MaxPDFInteractiveFileSize // 100 MiB
+)
+
+func readLimited(r io.Reader, maxBytes int64, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", name, maxBytes)
+	}
+	return data, nil
+}
+
+func readLimitedWithBudget(r io.Reader, entryMax int64, remaining *int64, name string) ([]byte, error) {
+	if remaining != nil && *remaining <= 0 {
+		return nil, fmt.Errorf("%s exceeds maximum total archive XML size (%d bytes)", name, maxArchiveTotalXMLBytes)
+	}
+	limit := entryMax
+	if remaining != nil && *remaining < limit {
+		limit = *remaining
+	}
+	data, err := readLimited(r, limit, name)
+	if err != nil {
+		return nil, err
+	}
+	if remaining != nil {
+		*remaining -= int64(len(data))
+	}
+	return data, nil
+}
 
 var reBracketedTokenInText = regexp.MustCompile(`\[[\p{L}\p{N}_]+\]`)
 

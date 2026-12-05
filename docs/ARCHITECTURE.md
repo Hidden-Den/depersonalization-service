@@ -73,7 +73,7 @@ graph TD
 10. **Кросс-форматность (10 форматов)**:
     - Поддержка таблиц `.xlsx`, `.xlsb`, `.ods`, `.xods` («МойОфис»), `.xls` (BIFF8), `.csv`, `.tsv`, документов `.docx`, `.odt`, `.txt` и `.pdf`.
 11. **Fail-Safe защита памяти для PDF**:
-    - Контроль размера входящих PDF-файлов (`MaxPDFInteractiveFileSize = 100 MB`) и ограничение на распаковку потоков (`io.LimitReader` 20 МБ) для предотвращения OOM-сбоев при Base64-сериализации. Для таблиц и текстов искусственные ограничения сняты благодаря потоковой обработке.
+    - Контроль размера входящих PDF-файлов (`MaxPDFInteractiveFileSize = 100 MB`), лимиты распаковки потоков PDF (`io.LimitReader`), XML-записей архивов DOCX/ODT/ODS (1 ГБ на запись, 2 ГБ на архив) и контейнеров `.depmap` (`MaxDecompressedSize = 2 ГБ`) для предотвращения OOM-сбоев. Для таблиц и текстов искусственные ограничения сняты благодаря потоковой обработке.
 12. **Универсальные защищённые ZIP-архивы для email-отправки**:
     - Опциональная упаковка деперсонализированного документа в архив `.zip` со стандартным шифрованием PKWARE (`zip.StandardEncryption` / ZipCrypto) для нативной распаковки штатным проводником любой ОС без сторонних утилит.
 
@@ -249,7 +249,7 @@ graph TD
 Процесс сборки автоматизирован в `Makefile`:
 
 - **Alt Linux 10.4**: `make build-altlinux` компилирует бинарник внутри сертифицированного Docker-контейнера `alt:p10` (`x86_64`) с привязкой к `glibc 2.32`, GTK3 и WebKit2GTK.
-- **macOS Universal**: `make build-macos` выполняет раздельную сборку под `arm64` и `amd64`, объединяет бинарники через `lipo` и формирует бандл `Depersonalizer.app`.
+- **macOS Universal**: `make build-macos` выполняет раздельную сборку под `arm64` и `amd64`, объединяет бинарники через `lipo`, формирует бандл `Depersonalizer.app` и упаковывает `bin/Depersonalizer.app.zip`.
 - **Windows x86_64**: `make build-windows` генерирует PE-ресурсы `.syso` со встроенной иконкой и выполняет кросс-компиляцию с флагом `-H windowsgui` и build-тегом `wv2runtime.error`: при отсутствии WebView2 приложение не скачивает установщик из интернета, а показывает сообщение. Если рядом с `.exe` лежит папка `webview2` с WebView2 Fixed Version Runtime (`msedgewebview2.exe` в ней или во вложенной папке), путь к ней передаётся в `windows.Options.WebviewBrowserPath` (`cmd/app/webview.go`); иначе используется WebView2, установленный в системе. Ошибки запуска показываются окном `MessageBox`, так как у приложения нет консоли.
 - **Полное тестирование**: `make test` запускает модульные и интеграционные тесты Go с флагом `-mod=vendor`.
 - **CI** (`.github/workflows/ci.yml`): только собственные раннеры Hidden-Den. macOS ARM64 — `svelte-check`, сборка интерфейса, `gofmt`, `go vet`, `go test`, сборка с тегами `desktop,production`; Windows x64 — `go test` и сборка `.exe` с теми же флагами, что в `make build-windows`; Alt Linux p10 — `go test` и CGO-сборка в контейнере с GTK3 и WebKit2GTK. Образ Alt (`.github/ci/alt-p10.Dockerfile`) помечается хэшем Dockerfile и собирается, только если образа с таким тегом нет в ghcr.io. Universal-сборка и `.app` в CI не выполняются — только при выпуске релиза.
@@ -259,7 +259,7 @@ graph TD
 
 ## 6. Версионирование (Semantic Versioning)
 
-- **Единый источник правды**: константа `Version` в `internal/version/version.go` (`const Version = "1.22.2"`).
+- **Единый источник правды**: константа `Version` в `internal/version/version.go` (`const Version = "1.22.3"`).
 - Метод `GetAppInfo()` возвращает версию для отображения в шапке окна.
 - Версия синхронизирована с `frontend/package.json` и `Makefile`.
 - История релизов фиксируется в `CHANGELOG.md` в соответствии с регламентом [Keep a Changelog](https://keepachangelog.com/ru/1.0.0/).

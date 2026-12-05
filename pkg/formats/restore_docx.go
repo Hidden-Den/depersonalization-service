@@ -74,6 +74,7 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 
 	restoredCount := 0
 	updatedXMLs := make(map[string][]byte)
+	remainingXML := maxArchiveTotalXMLBytes
 
 	for _, f := range zr.File {
 		select {
@@ -90,7 +91,7 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to read %s: %w", f.Name, err)
