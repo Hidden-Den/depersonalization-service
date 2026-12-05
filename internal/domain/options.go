@@ -35,6 +35,9 @@ type ProcessOptions struct {
 	ArchivePath        string                    `json:"archivePath,omitempty"`
 	PDFRedactionBoxes  []PDFRedactionBox         `json:"pdfRedactionBoxes,omitempty"`
 	PDFRedactTerms     []string                  `json:"pdfRedactTerms,omitempty"`
+	// PDFKeepBoxes are occurrences the user switched off in the preview: their
+	// text stays even when the same value is redacted elsewhere.
+	PDFKeepBoxes []PDFRedactionBox `json:"pdfKeepBoxes,omitempty"`
 }
 
 // RestoreOptions specifies options for restoring a previously anonymized file using a .depmap key.

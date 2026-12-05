@@ -1,7 +1,7 @@
 # Деперсонализация ПД (152-ФЗ РФ)
 
-[![Версия v1.21.1](https://img.shields.io/badge/Версия-v1.21.1-065F46?style=flat-square)](https://github.com/Nuteres/depersonalization-service/releases/latest)
-[![История изменений](https://img.shields.io/badge/Changelog-v1.21.1-1C1917?style=flat-square)](CHANGELOG.md)
+[![Версия v1.21.2](https://img.shields.io/badge/Версия-v1.21.2-065F46?style=flat-square)](https://github.com/Hidden-Den/depersonalization-service/releases/latest)
+[![История изменений](https://img.shields.io/badge/Changelog-v1.21.2-1C1917?style=flat-square)](CHANGELOG.md)
 [![152-ФЗ / Приказ РКН № 140](https://img.shields.io/badge/152--ФЗ%20|%20Приказ%20РКН%20№%20140-Соответствие-065F46?style=flat-square)](#нормативная-база)
 [![Air-Gapped](https://img.shields.io/badge/Security-100%25%20Air--Gapped-1C1917?style=flat-square)](#ключевые-гарантии-и-возможности)
 [![AES-256-GCM](https://img.shields.io/badge/Encryption-AES--256--GCM-0F172A?style=flat-square)](#ключевые-гарантии-и-возможности)
@@ -15,7 +15,7 @@
 
 ## Скачивание и установка
 
-Готовые исполняемые файлы для всех поддерживаемых платформ публикуются в разделе **[GitHub Releases](https://github.com/Nuteres/depersonalization-service/releases/latest)** (каталог `bin/` не хранится в git и формируется только при локальной сборке из исходников).
+Готовые исполняемые файлы для всех поддерживаемых платформ публикуются в разделе **[GitHub Releases](https://github.com/Hidden-Den/depersonalization-service/releases/latest)** (каталог `bin/` не хранится в git и формируется только при локальной сборке из исходников).
 
 | Платформа | Архитектура и требования | Файл в Releases | Запуск |
 |---|---|---|---|

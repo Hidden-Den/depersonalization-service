@@ -322,6 +322,7 @@
         archivePath: effectiveArchivePath,
         pdfRedactionBoxes: isPdf ? (appState.pdfRedactionBoxes || []) : undefined,
         pdfRedactTerms: isPdf ? (appState.pdfRedactTerms || []) : undefined,
+        pdfKeepBoxes: isPdf ? (appState.pdfKeepBoxes || []) : undefined,
       });
 
       if (result && result.success) {

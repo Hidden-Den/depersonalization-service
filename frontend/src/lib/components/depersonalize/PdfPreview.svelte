@@ -72,9 +72,14 @@
   // Calculate active PDF redaction boxes and keep appState synchronized
   $effect(() => {
     const activeBoxes: PDFRedactionBox[] = [];
+    const keepBoxes: PDFRedactionBox[] = [];
     const activeTerms: string[] = [];
     for (const ent of allDetectedEntities) {
-      if (!disabledInstanceIds.has(ent.instanceId)) {
+      if (disabledInstanceIds.has(ent.instanceId)) {
+        // Отключённое вхождение: Go не сотрёт его, даже если то же значение
+        // включено в другом месте и передаётся строкой.
+        keepBoxes.push({ ...ent.pdfBox, text: ent.original });
+      } else {
         activeBoxes.push({
           ...ent.pdfBox,
           text: ent.original
@@ -95,6 +100,7 @@
     }
     appState.pdfRedactionBoxes = activeBoxes;
     appState.pdfRedactTerms = activeTerms;
+    appState.pdfKeepBoxes = keepBoxes;
   });
 
   function toggleInstance(instanceId: string) {
