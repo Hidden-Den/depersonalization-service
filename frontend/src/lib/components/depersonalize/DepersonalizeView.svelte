@@ -5,7 +5,6 @@
   import EntityGrid from './EntityGrid.svelte';
   import TableView from './TableView.svelte';
   import TextPreview from './TextPreview.svelte';
-  import PdfPreview from './PdfPreview.svelte';
   import SaveDialogModal from './SaveDialogModal.svelte';
 
   let isSaveModalOpen = $state(false);
@@ -34,7 +33,17 @@
     {:else if appState.currentFileInfo.fileType === 'text' || appState.currentFileInfo.fileType === 'docx' || appState.currentFileInfo.fileType === 'odt'}
       <TextPreview />
     {:else if appState.currentFileInfo.fileType === 'pdf'}
-      <PdfPreview />
+      {#await import('./PdfPreview.svelte')}
+        <div class="bg-white border border-[#E8E7E3] rounded-lg p-8 text-center text-sm text-[#78716C]">
+          Загрузка предпросмотра PDF...
+        </div>
+      {:then { default: PdfPreview }}
+        <PdfPreview />
+      {:catch err}
+        <div class="bg-rose-50 border border-rose-200 rounded-lg p-4 text-sm text-rose-700">
+          Не удалось загрузить модуль предпросмотра PDF: {String(err)}
+        </div>
+      {/await}
     {/if}
   {/if}
 

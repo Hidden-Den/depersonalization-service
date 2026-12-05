@@ -1,11 +1,30 @@
 package formats
 
 import (
+	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
 	"dep_service/pkg/depmap"
 )
+
+var (
+	maxArchiveEntryBytes  int64 = 128 * 1024 * 1024 // 128 MiB per XML archive entry
+	maxMimetypeEntryBytes int64 = 1024              // 1 KiB for ODF mimetype
+	maxPDFInputBytes      int64 = 100 * 1024 * 1024 // 100 MiB matching domain.MaxPDFInteractiveFileSize
+)
+
+func readLimited(r io.Reader, maxBytes int64, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", name, maxBytes)
+	}
+	return data, nil
+}
 
 var reBracketedTokenInText = regexp.MustCompile(`\[[\p{L}\p{N}_]+\]`)
 

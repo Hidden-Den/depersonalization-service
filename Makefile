@@ -1,5 +1,5 @@
 APP_NAME = depersonalizer
-VERSION = 1.22.2
+VERSION = 1.22.3
 
 .PHONY: all build-all build-frontend build-altlinux build-windows build-macos test clean
 
@@ -37,6 +37,9 @@ build-macos: build-frontend
 	rm bin/$(APP_NAME)-darwin-arm64 bin/$(APP_NAME)-darwin-amd64
 	@echo "==> Оформление macOS .app бандла и установка иконки..."
 	swift build/tools/bundle_macos.swift
+	@echo "==> Упаковка bin/Depersonalizer.app.zip..."
+	rm -f bin/Depersonalizer.app.zip
+	ditto -c -k --sequesterRsrc --keepParent bin/Depersonalizer.app bin/Depersonalizer.app.zip
 
 test: build-frontend
 	go test -mod=vendor -v ./...

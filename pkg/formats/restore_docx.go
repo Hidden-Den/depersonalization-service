@@ -90,7 +90,7 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to read %s: %w", f.Name, err)

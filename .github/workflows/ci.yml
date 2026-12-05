@@ -106,6 +106,9 @@ jobs:
       - name: Интерфейс — svelte-check
         run: npm --prefix frontend run check
 
+      - name: Интерфейс — unit-тесты
+        run: node --test frontend/src/lib/stores/zoomState.test.mjs
+
       - name: gofmt
         run: |
           files=$(gofmt -l $(git ls-files '*.go' | grep -v '^vendor/'))
@@ -115,7 +118,7 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test ./...
+        run: go test -race ./...
 
       - name: Интерфейс — сборка
         run: npm --prefix frontend run build
@@ -188,7 +191,7 @@ jobs:
           cache: false
 
       - name: go test
-        run: go test ./...
+        run: go test -race ./...
 
       # Как в build/altlinux/Dockerfile: CGO + GTK3 + WebKit2GTK, glibc 2.32.
       - name: Сборка бинарника Alt Linux

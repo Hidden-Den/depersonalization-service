@@ -98,6 +98,10 @@ func TrimAddress(s string) string {
 		}
 	}
 
+	if loc := addressFieldBreakRe.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[:loc[0]])
+	}
+
 	s = cutAtNonAddressPart(s)
 
 	// "(адрес: 197374, г. ..., оф. 302) на обработку": the closing bracket ends the address.
@@ -203,7 +207,10 @@ func cutAtNonAddressPart(s string) string {
 	return s
 }
 
-var sentenceBreakRe = regexp.MustCompile(`\.\s+([А-ЯЁ][а-яё]+)`)
+var (
+	sentenceBreakRe     = regexp.MustCompile(`\.\s+([А-ЯЁ][а-яё]+)`)
+	addressFieldBreakRe = regexp.MustCompile(`(?i)\s+(?:контактный\s+)?(?:телефон|тел\.?|моб\.?|e-?mail|почта|инн|снилс|паспорт|банковская\s+карта|карта\s+мир|расчетный\s+счет|р/с|счет|дата\s+рождения|дата|подпис[ьи]|сотрудник|работник|работодатель)\s*:`)
+)
 
 // lastWordBefore returns the letters immediately preceding byte offset end.
 func lastWordBefore(s string, end int) string {

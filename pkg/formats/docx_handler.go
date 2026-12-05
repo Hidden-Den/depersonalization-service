@@ -773,7 +773,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return 0, nil, nil, nil, nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
@@ -1022,7 +1022,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 		if err != nil {
 			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
 		_ = rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)

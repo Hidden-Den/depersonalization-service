@@ -605,7 +605,7 @@ func readZipEntry(zr *zip.Reader, name string) ([]byte, error) {
 				return nil, fmt.Errorf("failed to open %s: %w", name, err)
 			}
 			defer rc.Close()
-			return io.ReadAll(rc)
+			return readLimited(rc, maxArchiveEntryBytes, name)
 		}
 	}
 	return nil, fmt.Errorf("%s not found in ods archive", name)
@@ -621,7 +621,9 @@ func repackODSZip(zr *zip.Reader, w io.Writer, updatedContent []byte) error {
 		if f.Name == "mimetype" {
 			rc, err := f.Open()
 			if err == nil {
-				mimeContent, _ = io.ReadAll(rc)
+				if mc, readErr := readLimited(rc, maxMimetypeEntryBytes, "mimetype"); readErr == nil {
+					mimeContent = mc
+				}
 				rc.Close()
 			}
 			mimeHeader = &f.FileHeader
