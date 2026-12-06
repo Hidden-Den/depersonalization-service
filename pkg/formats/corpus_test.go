@@ -42,6 +42,9 @@ type columnCorpusBaseline struct {
 	Text           json.RawMessage       `json:"text,omitempty"`
 	TextPassingIDs json.RawMessage       `json:"text_passing_ids,omitempty"`
 	TextForbidIDs  json.RawMessage       `json:"text_forbid_ids,omitempty"`
+	Docs           json.RawMessage       `json:"docs,omitempty"`
+	DocsPassingIDs json.RawMessage       `json:"docs_passing_ids,omitempty"`
+	DocsForbidIDs  json.RawMessage       `json:"docs_forbid_ids,omitempty"`
 	Columns        *columnBaselineMetric `json:"columns,omitempty"`
 }
 

@@ -53,6 +53,7 @@ var accountCueWords = map[string]bool{
 	"instagram": true, "инстаграм": true, "инстаграма": true, "инстаграме": true, "инстаграму": true, "инстаграмом": true,
 	"vk": true, "вк": true, "вконтакте": true,
 	"аккаунт": true, "аккаунта": true, "аккаунту": true, "аккаунтом": true,
+	"мессенджер": true, "мессенджера": true, "мессенджере": true, "мессенджеру": true, "мессенджером": true,
 	"профиль": true, "профиля": true,
 }
 

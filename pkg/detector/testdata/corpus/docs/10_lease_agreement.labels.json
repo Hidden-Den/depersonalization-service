@@ -1,0 +1,91 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "25.09.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Андреев Кирилл Степанович"
+    },
+    {
+      "type": "PASSPORT",
+      "value": "8017 334912"
+    },
+    {
+      "type": "INN",
+      "value": "027411223351"
+    },
+    {
+      "type": "OGRNIP",
+      "value": "325027400991120"
+    },
+    {
+      "type": "SNILS",
+      "value": "693-147-258 23"
+    },
+    {
+      "type": "FIO",
+      "value": "Захаровой Юлии Николаевне"
+    },
+    {
+      "type": "ID_DOC",
+      "value": "82 4910283"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 955-61-20"
+    },
+    {
+      "type": "EMAIL",
+      "value": "y.zakharova@example.ru"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Уфа, ул. Лесная, д. 25, кв. 64"
+    },
+    {
+      "type": "FIO",
+      "value": "Макаров Пётр Алексеевич"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 956-72-30"
+    },
+    {
+      "type": "FIO",
+      "value": "Андрееву"
+    },
+    {
+      "type": "BANK_CARD",
+      "value": "2200 9988 7766 5546"
+    },
+    {
+      "type": "FIO",
+      "value": "Юлия Николаевна"
+    },
+    {
+      "type": "FIO",
+      "value": "К.С. Андреев"
+    },
+    {
+      "type": "FIO",
+      "value": "Захаровой"
+    },
+    {
+      "type": "FIO",
+      "value": "П.А. Макарову"
+    },
+    {
+      "type": "FIO",
+      "value": "Макаров"
+    },
+    {
+      "type": "FIO",
+      "value": "Ю.Н. Захарова"
+    }
+  ],
+  "forbid": [
+    "г. Уфа"
+  ]
+}

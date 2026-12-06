@@ -1,0 +1,100 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "15.04.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Воронова Сергея Николаевича"
+    },
+    {
+      "type": "FIO",
+      "value": "Петров Михаил Андреевич"
+    },
+    {
+      "type": "DATE",
+      "value": "19.07.1991"
+    },
+    {
+      "type": "PASSPORT",
+      "value": "6519 440128"
+    },
+    {
+      "type": "SNILS",
+      "value": "142-536-475 54"
+    },
+    {
+      "type": "INN",
+      "value": "667101234549"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Екатеринбург, ул. Тенистая, д. 14, кв. 28"
+    },
+    {
+      "type": "FIO",
+      "value": "Петров"
+    },
+    {
+      "type": "FIO",
+      "value": "Ким Алексей Викторович"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 111-22-33"
+    },
+    {
+      "type": "EMAIL",
+      "value": "kim.alexey@example.ru"
+    },
+    {
+      "type": "FIO",
+      "value": "Михаил Андреевич"
+    },
+    {
+      "type": "FIO",
+      "value": "Петрову"
+    },
+    {
+      "type": "EMAIL",
+      "value": "m.petrov91@example.org"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (999) 220-41-55"
+    },
+    {
+      "type": "BANK_CARD",
+      "value": "2200 7001 2345 6781"
+    },
+    {
+      "type": "FIO",
+      "value": "С.Н. Воронов"
+    },
+    {
+      "type": "FIO",
+      "value": "Ким А.В."
+    },
+    {
+      "type": "FIO",
+      "value": "М.А. Петрову"
+    },
+    {
+      "type": "FIO",
+      "value": "Воронову"
+    },
+    {
+      "type": "FIO",
+      "value": "Алексей Викторович"
+    },
+    {
+      "type": "FIO",
+      "value": "А.В. Ким"
+    }
+  ],
+  "forbid": [
+    "мороз усилился",
+    "г. Екатеринбург"
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "03.06.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Цой Виктор Олегович"
+    },
+    {
+      "type": "DATE",
+      "value": "11.11.1987"
+    },
+    {
+      "type": "PASSPORT",
+      "value": "4016 551042"
+    },
+    {
+      "type": "INN",
+      "value": "781209876521"
+    },
+    {
+      "type": "OGRNIP",
+      "value": "321784700123457"
+    },
+    {
+      "type": "SNILS",
+      "value": "369-258-147 23"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Новосибирск, пр. Строителей, д. 22, кв. 5"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 402-19-88"
+    },
+    {
+      "type": "EMAIL",
+      "value": "v.tsoi.client@example.ru"
+    },
+    {
+      "type": "BANK_CARD",
+      "value": "4532 1098 7654 3214"
+    },
+    {
+      "type": "VEHICLE",
+      "value": "А714МР 154"
+    },
+    {
+      "type": "VEHICLE",
+      "value": "XTA210990Y2765432"
+    },
+    {
+      "type": "FIO",
+      "value": "Бондарь Наталия Сергеевна"
+    },
+    {
+      "type": "FIO",
+      "value": "Никитин Павел Сергеевич"
+    },
+    {
+      "type": "FIO",
+      "value": "Виктору Олеговичу"
+    },
+    {
+      "type": "FIO",
+      "value": "В.О. Цой"
+    },
+    {
+      "type": "FIO",
+      "value": "Бондарь"
+    },
+    {
+      "type": "FIO",
+      "value": "П.С. Никитиным"
+    },
+    {
+      "type": "FIO",
+      "value": "Наталия Сергеевна"
+    },
+    {
+      "type": "FIO",
+      "value": "Никитина"
+    },
+    {
+      "type": "FIO",
+      "value": "Н.С. Бондарь"
+    }
+  ],
+  "forbid": [
+    "г. Новосибирск"
+  ]
+}

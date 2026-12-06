@@ -131,3 +131,35 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 		}
 	})
 }
+
+func TestWRK177_DetectorDocFixes(t *testing.T) {
+	t.Run("address_prefix_stops_at_colon", func(t *testing.T) {
+		matches := FindTextMatches("адрес для ответа: г. Казань, ул. Озерная, д. 9, кв. 44")
+		if len(matches) != 1 || matches[0].EntityType != EntityAddress ||
+			matches[0].Value != "г. Казань, ул. Озерная, д. 9, кв. 44" {
+			t.Fatalf("unexpected address matches: %+v", matches)
+		}
+	})
+
+	t.Run("adverbs_not_swallowed_into_fio", func(t *testing.T) {
+		idx := NewPersonIndex()
+		idx.AddText("Бондарь Наталия Сергеевна и Ткачёв Роман Александрович подписали акт.")
+		matches := FindTextMatchesInContext("Также Наталия Сергеевна и Дополнительно Роман Александрович проверят отчёт.", nil, idx)
+		var fios []string
+		for _, m := range matches {
+			if m.EntityType == EntityFIO {
+				fios = append(fios, m.Value)
+			}
+		}
+		if len(fios) != 2 || fios[0] != "Наталия Сергеевна" || fios[1] != "Роман Александрович" {
+			t.Fatalf("expected clean Name+Patronymic FIOs without adverbs, got %v", fios)
+		}
+	})
+
+	t.Run("messenger_cue_detects_at_handle", func(t *testing.T) {
+		matches := FindTextMatches("канал связи: мессенджер @elena_sokolova_test")
+		if len(matches) != 1 || matches[0].EntityType != EntityAccount || matches[0].Value != "@elena_sokolova_test" {
+			t.Fatalf("unexpected account matches: %+v", matches)
+		}
+	})
+}

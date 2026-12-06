@@ -1,0 +1,84 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "02.09.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Егоровой Виктории Антоновне"
+    },
+    {
+      "type": "EMAIL",
+      "value": "v.egorova@example.ru"
+    },
+    {
+      "type": "FIO",
+      "value": "Сидорова Максима Юрьевича"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 810-92-31"
+    },
+    {
+      "type": "FIO",
+      "value": "Ткачёв Роман Александрович"
+    },
+    {
+      "type": "ID_DOC",
+      "value": "АВ 7418529"
+    },
+    {
+      "type": "ACCOUNT",
+      "value": "@r_tkachev_test"
+    },
+    {
+      "type": "NET_ID",
+      "value": "10.30.40.0/24"
+    },
+    {
+      "type": "NET_ID",
+      "value": "2001:db8:10::5"
+    },
+    {
+      "type": "NET_ID",
+      "value": "00:1B:44:11:3A:B7"
+    },
+    {
+      "type": "FIO",
+      "value": "Викторию Антоновну"
+    },
+    {
+      "type": "FIO",
+      "value": "Ткачёва"
+    },
+    {
+      "type": "FIO",
+      "value": "М.Ю. Сидоров"
+    },
+    {
+      "type": "FIO",
+      "value": "Егорова"
+    },
+    {
+      "type": "FIO",
+      "value": "Роман Александрович"
+    },
+    {
+      "type": "FIO",
+      "value": "Сидорова"
+    },
+    {
+      "type": "FIO",
+      "value": "В.А. Егорову"
+    },
+    {
+      "type": "FIO",
+      "value": "Р.А. Ткачёв"
+    }
+  ],
+  "forbid": [
+    "кузнец",
+    "лебедь"
+  ]
+}

@@ -1,7 +1,7 @@
 APP_NAME = depersonalizer
 VERSION = 1.26.1
 
-.PHONY: all build-all build-frontend build-altlinux build-windows build-macos test clean
+.PHONY: all build-all build-frontend build-altlinux build-windows build-macos test detector-report clean
 
 all: build-all
 
@@ -43,6 +43,9 @@ build-macos: build-frontend
 
 test: build-frontend
 	go test -mod=vendor -v ./...
+
+detector-report:
+	go test -mod=vendor ./pkg/detector -run TestCorpusMetrics -v
 
 clean:
 	rm -rf bin/ frontend/dist/
