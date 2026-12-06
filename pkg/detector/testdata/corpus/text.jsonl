@@ -1,0 +1,219 @@
+{"id":"existing-mixed-1","text":"Паспорт 4509 123456 выдан 12.05.2015. СНИЛС: 123-456-789 01. Телефон: +7 (916) 123-45-67.","expect":[{"type":"PASSPORT","value":"4509 123456"},{"type":"DATE","value":"12.05.2015"},{"type":"SNILS","value":"123-456-789 01"},{"type":"PHONE","value":"+7 (916) 123-45-67"}]}
+{"id":"existing-mixed-2","text":"Сотрудник: Иванов Иван Иванович, проживающий по адресу: г. Москва, ул. Ленина, д. 10, кв. 5.","expect":[{"type":"FIO","value":"Иванов Иван Иванович"},{"type":"ADDRESS","value":"г. Москва, ул. Ленина, д. 10, кв. 5"}]}
+{"id":"existing-addr-phone-1","text":"Адрес регистрации: 141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72 Контактный телефон: +7 (903) 555-12-34, email: kovalev.a@vector-it.ru","expect":[{"type":"ADDRESS","value":"141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72"},{"type":"PHONE","value":"+7 (903) 555-12-34"},{"type":"EMAIL","value":"kovalev.a@vector-it.ru"}]}
+{"id":"existing-addr-phone-2","text":"Адрес: 141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72 Номер телефона: +7 (903) 555-12-34","expect":[{"type":"ADDRESS","value":"141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72"},{"type":"PHONE","value":"+7 (903) 555-12-34"}]}
+{"id":"existing-phone-dotted","text":"Резервный номер 8.916.111.22.33, рабочий","expect":[{"type":"PHONE","value":"8.916.111.22.33"}]}
+{"id":"existing-phone-7-noplus","text":"рабочий 7 495 1234567.","expect":[{"type":"PHONE","value":"7 495 1234567"}]}
+{"id":"existing-phone-plus-space","text":"звонить + 7 916 123 45 67","expect":[{"type":"PHONE","value":"+ 7 916 123 45 67"}]}
+{"id":"existing-phone-brackets","text":"Тел. для связи 8(916)1234567","expect":[{"type":"PHONE","value":"8(916)1234567"}]}
+{"id":"existing-phone-spaced-brackets","text":"звонить 8 ( 916 ) 123-45-67","expect":[{"type":"PHONE","value":"8 ( 916 ) 123-45-67"}]}
+{"id":"existing-phone-any-grouping","text":"звонить +7 9161 23 45 67","expect":[{"type":"PHONE","value":"+7 9161 23 45 67"}]}
+{"id":"existing-date-month-gen","text":"г. Москва 15 марта 2024 г.","expect":[{"type":"DATE","value":"15 марта 2024"}],"forbid":["г. Москва"]}
+{"id":"existing-date-month-year","text":"родился 3 апреля 1979 года","expect":[{"type":"DATE","value":"3 апреля 1979"}]}
+{"id":"existing-date-month-cap","text":"Дата: 01 Января 2000","expect":[{"type":"DATE","value":"01 Января 2000"}]}
+{"id":"existing-date-slash","text":"Согласовано 12/05/2023.","expect":[{"type":"DATE","value":"12/05/2023"}]}
+{"id":"existing-date-dmy","text":"выдан 12.05.2015, код","expect":[{"type":"DATE","value":"12.05.2015"}]}
+{"id":"existing-date-ymd","text":"Запись от 2024-03-15 подтверждена","expect":[{"type":"DATE","value":"2024-03-15"}]}
+{"id":"existing-card-grouped-1","text":"карта 4276 3800 1234 5678, резервная","expect":[{"type":"BANK_CARD","value":"4276 3800 1234 5678"}]}
+{"id":"existing-card-grouped-2","text":"карта 2200-1234-5678-9012","expect":[{"type":"BANK_CARD","value":"2200-1234-5678-9012"}]}
+{"id":"existing-card-luhn-visa","text":"Оплата картой 4532015112830366 выполнена","expect":[{"type":"BANK_CARD","value":"4532015112830366"}]}
+{"id":"existing-card-luhn-mir","text":"Карта МИР 2200 0000 0000 0012 привязана","expect":[{"type":"BANK_CARD","value":"2200 0000 0000 0012"}]}
+{"id":"existing-card-luhn-mir-2","text":"Номер карты 2200123456789019","expect":[{"type":"BANK_CARD","value":"2200123456789019"}]}
+{"id":"existing-account-20","text":"Расчетный счет 40702810900000001234 открыт","expect":[{"type":"BANK_CARD","value":"40702810900000001234"}]}
+{"id":"existing-inn10-standalone","text":"организация 7707083893 зарегистрирована","expect":[{"type":"INN","value":"7707083893"}]}
+{"id":"existing-inn10-gen","text":"Контрагент 7700000016 проверен","expect":[{"type":"INN","value":"7700000016"}]}
+{"id":"existing-inn12-valid-1","text":"ИНН физлица: 500100732259","expect":[{"type":"INN","value":"500100732259"}]}
+{"id":"existing-inn12-valid-2","text":"Налогоплательщик 770000000156 подал декларацию","expect":[{"type":"INN","value":"770000000156"}]}
+{"id":"existing-inn12-valid-3","text":"Указан код 500000000276 в заявлении","expect":[{"type":"INN","value":"500000000276"}]}
+{"id":"existing-snils-valid-1","text":"СНИЛС 112-233-445 95, ИНН","expect":[{"type":"SNILS","value":"112-233-445 95"}]}
+{"id":"existing-snils-bare-1","text":"Страховой номер 12345678964 подтверждён","expect":[{"type":"SNILS","value":"12345678964"}]}
+{"id":"existing-snils-bare-2","text":"Код застрахованного лица 23456789100","expect":[{"type":"SNILS","value":"23456789100"}]}
+{"id":"existing-snils-bare-3","text":"Оформлен СНИЛС 345-678-912 26","expect":[{"type":"SNILS","value":"345-678-912 26"}]}
+{"id":"existing-passport-4-6","text":"паспорт серия 4510 № 123456, выдан","expect":[{"type":"PASSPORT","value":"4510 № 123456"}]}
+{"id":"existing-passport-series-word","text":"паспорт серия 4014 номер 382910, выдан","expect":[{"type":"PASSPORT","value":"4014 номер 382910"}]}
+{"id":"existing-passport-split-series","text":"Паспорт: серия 40 14 номер 382910","expect":[{"type":"PASSPORT","value":"40 14 номер 382910"}]}
+{"id":"existing-passport-2-2-6","text":"Паспорт представителя 45 10 654321.","expect":[{"type":"PASSPORT","value":"45 10 654321"}]}
+{"id":"existing-passport-dept","text":"код подразделения 770-001 от 10.05.2020","expect":[{"type":"PASSPORT","value":"770-001"},{"type":"DATE","value":"10.05.2020"}]}
+{"id":"existing-email-1","text":"Email: ivanov.ivan@example.ru","expect":[{"type":"EMAIL","value":"ivanov.ivan@example.ru"}]}
+{"id":"existing-fio-acc","text":"уведомили Петрову Анну Сергеевну о","expect":[{"type":"FIO","value":"Петрову Анну Сергеевну"}]}
+{"id":"existing-fio-archaic","text":"с Ивановой Марией Петровною","expect":[{"type":"FIO","value":"Ивановой Марией Петровною"}]}
+{"id":"existing-fio-init-after","text":"Директор Сидоров П. А. действует","expect":[{"type":"FIO","value":"Сидоров П. А."}]}
+{"id":"existing-fio-init-before","text":"Согласовано: А. В. Кузнецов, 2023","expect":[{"type":"FIO","value":"А. В. Кузнецов"}]}
+{"id":"existing-addr-chain","text":"Проживает: г. Казань, ул. Баумана, д. 17, кв. 3","expect":[{"type":"ADDRESS","value":"г. Казань, ул. Баумана, д. 17, кв. 3"}]}
+{"id":"existing-addr-street-first","text":"объект: ул. Новая Басманная, д. 5/2, корп. 1","expect":[{"type":"ADDRESS","value":"ул. Новая Басманная, д. 5/2, корп. 1"}]}
+{"id":"existing-addr-stop-flat","text":"г. Москва, ул. Ленина, д. 5, кв. 12 Проживает","expect":[{"type":"ADDRESS","value":"г. Москва, ул. Ленина, д. 5, кв. 12"}]}
+{"id":"existing-addr-postal-1","text":"зарегистрирован по адресу: 197374, г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48","expect":[{"type":"ADDRESS","value":"197374, г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48"}]}
+{"id":"existing-addr-postal-2","text":"гражданка, зарегистрированная по месту жительства по адресу: 197374, г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48, паспорт","expect":[{"type":"ADDRESS","value":"197374, г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48"}]}
+{"id":"existing-addr-bracket","text":"ООО (адрес: 197374, г. Санкт-Петербург, ул. Савушкина, д. 126, лит. Б, оф. 302) на обработку моих данных","expect":[{"type":"ADDRESS","value":"197374, г. Санкт-Петербург, ул. Савушкина, д. 126, лит. Б, оф. 302"}]}
+{"id":"existing-addr-no-postal","text":"г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48","expect":[{"type":"ADDRESS","value":"г. Санкт-Петербург, ул. Савушкина, д. 126, кв. 48"}]}
+{"id":"existing-decl-1","text":"Перезвоните Иванову Петру по номеру","expect":[{"type":"FIO","value":"Иванову Петру"}]}
+{"id":"existing-decl-2","text":"передать Анне Смирновой срочно","expect":[{"type":"FIO","value":"Анне Смирновой"}]}
+{"id":"existing-decl-3","text":"со слов Петрова Сергея, клиент жалуется","expect":[{"type":"FIO","value":"Петрова Сергея"}]}
+{"id":"existing-decl-4","text":"встреча с Ивановым Петром завтра","expect":[{"type":"FIO","value":"Ивановым Петром"}]}
+{"id":"existing-decl-5","text":"Мария Кузнецова звонила","expect":[{"type":"FIO","value":"Мария Кузнецова"}]}
+{"id":"existing-decl-6","text":"Ольге Белых передали","expect":[{"type":"FIO","value":"Ольге Белых"}]}
+{"id":"existing-decl-7","text":"Сергей Петровский-Ковалёв подписал","expect":[{"type":"FIO","value":"Сергей Петровский-Ковалёв"}]}
+{"id":"existing-decl-8","text":"Клиент Бойко Анна","expect":[{"type":"FIO","value":"Бойко Анна"}]}
+{"id":"existing-decl-9","text":"Гречко Сергей звонил","expect":[{"type":"FIO","value":"Гречко Сергей"}]}
+{"id":"existing-neg-contract-inn","text":"Номер договора 1234567890.","expect":[],"forbid":["1234567890"]}
+{"id":"existing-neg-date-not-phone","text":"от 8.12.2023 1234 руб.","expect":[{"type":"DATE","value":"8.12.2023"}],"forbid":["8.12.2023 1234"]}
+{"id":"existing-neg-bad-month-day","text":"32 марта 2020","expect":[],"forbid":["32 марта 2020"]}
+{"id":"existing-neg-bad-slash-date","text":"45/13/2020","expect":[],"forbid":["45/13/2020"]}
+{"id":"existing-neg-city-alone","text":"г. Москва 15 марта 2024 г.","expect":[{"type":"DATE","value":"15 марта 2024"}],"forbid":["г. Москва"]}
+{"id":"existing-neg-long-inn","text":"счёт 77070838931","expect":[],"forbid":["7707083893","77070838931"]}
+{"id":"existing-neg-ungrouped-card","text":"код 5469380087654321","expect":[],"forbid":["5469380087654321"]}
+{"id":"existing-neg-nonprefix-card","text":"партия 1234 5678 9012 3456","expect":[],"forbid":["1234 5678 9012 3456"]}
+{"id":"existing-neg-pdf-ops-1","text":"q 8 595.276 842.0 re f Q 7 100.5 200.25 m","expect":[],"forbid":["8 595.276 842.0","7 100.5 200.25"]}
+{"id":"existing-neg-pdf-ops-2","text":"7 612 792 0 0 cm","expect":[],"forbid":["7 612 792 0 0"]}
+{"id":"existing-neg-name-rostelecom","text":"Ростелеком Москва не отвечает","expect":[],"forbid":["Ростелеком Москва"]}
+{"id":"existing-neg-name-petr1","text":"Пётр Первый основал город","expect":[],"forbid":["Пётр Первый"]}
+{"id":"existing-neg-name-single-sur","text":"Оператор Сидорова не ответила","expect":[],"forbid":["Оператор Сидорова"]}
+{"id":"existing-neg-name-single-first","text":"Петру позвонили вчера","expect":[]}
+{"id":"existing-neg-name-single-anna","text":"Анна сказала что всё хорошо","expect":[]}
+{"id":"existing-neg-name-newyear","text":"Новый Год Санкт Петербург","expect":[],"forbid":["Новый Год","Санкт Петербург"]}
+{"id":"existing-neg-name-dogovor","text":"Договор Иван подписал","expect":[],"forbid":["Договор Иван"]}
+{"id":"existing-neg-name-storony","text":"Стороны Анна согласовали","expect":[],"forbid":["Стороны Анна"]}
+{"id":"existing-neg-name-tolko","text":"Только Анна пришла на встречу","expect":[],"forbid":["Только Анна"]}
+{"id":"existing-neg-name-daleko","text":"Далеко Елена не уехала","expect":[],"forbid":["Далеко Елена"]}
+{"id":"existing-neg-name-magazin","text":"Магазин Ольги закрыт","expect":[],"forbid":["Магазин Ольги"]}
+{"id":"existing-neg-name-benzin","text":"Бензин Петра","expect":[],"forbid":["Бензин Петра"]}
+{"id":"existing-neg-name-leningrad","text":"Ленинградская Ольга","expect":[],"forbid":["Ленинградская Ольга"]}
+{"id":"existing-neg-name-moskovskaya","text":"Московская Анна","expect":[],"forbid":["Московская Анна"]}
+{"id":"fio-caps-1","text":"ФИО заглавными: ИВАНОВ ИВАН ИВАНОВИЧ, подпись","expect":[{"type":"FIO","value":"ИВАНОВ ИВАН ИВАНОВИЧ"}]}
+{"id":"fio-caps-2","text":"ПЕТРОВА АННА СЕРГЕЕВНА","expect":[{"type":"FIO","value":"ПЕТРОВА АННА СЕРГЕЕВНА"}]}
+{"id":"fio-caps-3","text":"Ответственный: СИДОРОВ ПЕТР","expect":[{"type":"FIO","value":"СИДОРОВ ПЕТР"}]}
+{"id":"fio-caps-4","text":"СОКОЛОВ ДМИТРИЙ МИХАЙЛОВИЧ подтвердил","expect":[{"type":"FIO","value":"СОКОЛОВ ДМИТРИЙ МИХАЙЛОВИЧ"}]}
+{"id":"fio-mixed-1","text":"ИВАНОВ Иван Иванович подписал договор","expect":[{"type":"FIO","value":"ИВАНОВ Иван Иванович"}]}
+{"id":"fio-mixed-2","text":"Заявитель Смирнова ОЛЬГА Павловна","expect":[{"type":"FIO","value":"Смирнова ОЛЬГА Павловна"}]}
+{"id":"fio-caps-neg-1","text":"ДОГОВОР ПОСТАВКИ № 5","expect":[],"forbid":["ДОГОВОР ПОСТАВКИ"]}
+{"id":"fio-caps-neg-2","text":"АКТ ПРИЕМА ПЕРЕДАЧИ ОБОРУДОВАНИЯ","expect":[],"forbid":["АКТ ПРИЕМА ПЕРЕДАЧИ"]}
+{"id":"fio-caps-neg-3","text":"СЧЕТ НА ОПЛАТУ УСЛУГ","expect":[],"forbid":["СЧЕТ НА ОПЛАТУ"]}
+{"id":"fio-caps-neg-4","text":"ПРОТОКОЛ ЗАСЕДАНИЯ КОМИССИИ","expect":[],"forbid":["ПРОТОКОЛ ЗАСЕДАНИЯ КОМИССИИ"]}
+{"id":"fio-init-nospace-1","text":"подписал И.И.Иванов вчера","expect":[{"type":"FIO","value":"И.И.Иванов"}]}
+{"id":"fio-init-nospace-2","text":"отвечает И.Иванов по заявке","expect":[{"type":"FIO","value":"И.Иванов"}]}
+{"id":"fio-init-nospace-3","text":"передать А.С.Петрову договор","expect":[{"type":"FIO","value":"А.С.Петрову"}]}
+{"id":"fio-init-nospace-4","text":"согласовать с Петров И.С. сегодня","expect":[{"type":"FIO","value":"Петров И.С."}]}
+{"id":"fio-init-case-1","text":"от Ивановой Е.","expect":[{"type":"FIO","value":"Ивановой Е."}]}
+{"id":"fio-init-case-2","text":"передать Петрову А.А. пакет","expect":[{"type":"FIO","value":"Петрову А.А."}]}
+{"id":"fio-init-case-3","text":"подписано Сидоровым П.П. вчера","expect":[{"type":"FIO","value":"Сидоровым П.П."}]}
+{"id":"fio-init-case-4","text":"для Ковалёвой О.И. подготовлено","expect":[{"type":"FIO","value":"Ковалёвой О.И."}]}
+{"id":"fio-init-case-5","text":"доверенность на Соколова Д.","expect":[{"type":"FIO","value":"Соколова Д."}]}
+{"id":"fio-turkic-1","text":"Мамедов Эльчин Гусейн оглы","expect":[{"type":"FIO","value":"Мамедов Эльчин Гусейн оглы"}]}
+{"id":"fio-turkic-2","text":"Алиева Лейла Рашид кызы обратилась","expect":[{"type":"FIO","value":"Алиева Лейла Рашид кызы"}]}
+{"id":"fio-turkic-3","text":"Исмаилов Тимур Асан улы зарегистрирован","expect":[{"type":"FIO","value":"Исмаилов Тимур Асан улы"}]}
+{"id":"fio-turkic-4","text":"Ахмедова Дильноза Рахим гызы принята","expect":[{"type":"FIO","value":"Ахмедова Дильноза Рахим гызы"}]}
+{"id":"fio-turkic-5","text":"Осмонов Нурлан Бакыт уулу назначен","expect":[{"type":"FIO","value":"Осмонов Нурлан Бакыт уулу"}]}
+{"id":"fio-name-patr-1","text":"Добрый день, Анна Сергеевна!","expect":[{"type":"FIO","value":"Анна Сергеевна"}]}
+{"id":"fio-name-patr-2","text":"передать Ивану Петровичу документы","expect":[{"type":"FIO","value":"Ивану Петровичу"}]}
+{"id":"fio-name-patr-3","text":"согласовано с Марией Алексеевной","expect":[{"type":"FIO","value":"Марией Алексеевной"}]}
+{"id":"fio-name-patr-4","text":"получено от Дмитрия Николаевича вчера","expect":[{"type":"FIO","value":"Дмитрия Николаевича"}]}
+{"id":"fio-role-kim","text":"Менеджер Ким Алексей передал","expect":[{"type":"FIO","value":"Ким Алексей"}],"forbid":["Менеджер"]}
+{"id":"fio-role-exec","text":"Исполнитель Гарипова Лейсан Ильдаровна","expect":[{"type":"FIO","value":"Гарипова Лейсан Ильдаровна"}],"forbid":["Исполнитель"]}
+{"id":"fio-role-resp","text":"Ответственный Цой Андрей проверил","expect":[{"type":"FIO","value":"Цой Андрей"}],"forbid":["Ответственный"]}
+{"id":"fio-role-app","text":"Заявитель Ким А. В. подал жалобу","expect":[{"type":"FIO","value":"Ким А. В."}],"forbid":["Заявитель"]}
+{"id":"fio-role-driver","text":"Водитель Шмидт Виктор доставил груз","expect":[{"type":"FIO","value":"Шмидт Виктор"}],"forbid":["Водитель"]}
+{"id":"fio-role-doctor","text":"Врач Лебедь Ольга Петровна осмотрела","expect":[{"type":"FIO","value":"Лебедь Ольга Петровна"}],"forbid":["Врач"]}
+{"id":"fio-role-buyer","text":"Покупателя Соколова Сергея уведомили","expect":[{"type":"FIO","value":"Соколова Сергея"}],"forbid":["Покупателя"]}
+{"id":"fio-role-subscriber","text":"Абоненту Орловой Марии начислено","expect":[{"type":"FIO","value":"Орловой Марии"}],"forbid":["Абоненту"]}
+{"id":"fio-cis-names-1","text":"Валиев Ильнур Фаридович принят","expect":[{"type":"FIO","value":"Валиев Ильнур Фаридович"}]}
+{"id":"fio-cis-names-2","text":"Сафин Ильдус Азатович подписал","expect":[{"type":"FIO","value":"Сафин Ильдус Азатович"}]}
+{"id":"fio-cis-names-3","text":"Хабибуллина Гульшат Рустемовна назначена","expect":[{"type":"FIO","value":"Хабибуллина Гульшат Рустемовна"}]}
+{"id":"fio-cis-names-4","text":"Каримова Алсу Динаровна сообщила","expect":[{"type":"FIO","value":"Каримова Алсу Динаровна"}]}
+{"id":"fio-cis-names-5","text":"Саттарова Эльмира Дамировна согласовала","expect":[{"type":"FIO","value":"Саттарова Эльмира Дамировна"}]}
+{"id":"fio-cis-names-6","text":"Сериков Нурлан приехал","expect":[{"type":"FIO","value":"Сериков Нурлан"}]}
+{"id":"fio-cis-names-7","text":"Ахметова Айжан ответила","expect":[{"type":"FIO","value":"Ахметова Айжан"}]}
+{"id":"fio-cis-names-8","text":"Рахимова Дильноза получила письмо","expect":[{"type":"FIO","value":"Рахимова Дильноза"}]}
+{"id":"fio-cis-names-9","text":"Жумабаев Тимерлан утвердил план","expect":[{"type":"FIO","value":"Жумабаев Тимерлан"}]}
+{"id":"fio-cis-names-10","text":"передать Лейсан Гариповой справку","expect":[{"type":"FIO","value":"Лейсан Гариповой"}]}
+{"id":"fio-cis-names-11","text":"для Айгуль Сафиной оформлено","expect":[{"type":"FIO","value":"Айгуль Сафиной"}]}
+{"id":"fio-cis-names-12","text":"у Ильнура Валиева уточнили данные","expect":[{"type":"FIO","value":"Ильнура Валиева"}]}
+{"id":"fio-cis-names-13","text":"к Алсу Каримовой обратились","expect":[{"type":"FIO","value":"Алсу Каримовой"}]}
+{"id":"addr-nodots-1","text":"г Москва, ул Ленина, д 5, кв 12","expect":[{"type":"ADDRESS","value":"г Москва, ул Ленина, д 5, кв 12"}]}
+{"id":"addr-nodots-2","text":"Адрес: г Казань, ул Баумана, д 17","expect":[{"type":"ADDRESS","value":"г Казань, ул Баумана, д 17"}]}
+{"id":"addr-nodots-3","text":"г Самара, пр-т Кирова, д 10, корп 2, кв 45","expect":[{"type":"ADDRESS","value":"г Самара, пр-т Кирова, д 10, корп 2, кв 45"}]}
+{"id":"addr-nodots-4","text":"обл Московская, г Химки, ул Мира, д 4, стр 1","expect":[{"type":"ADDRESS","value":"обл Московская, г Химки, ул Мира, д 4, стр 1"}]}
+{"id":"addr-settlement-selo","text":"с. Ивановка, ул. Центральная, д. 1","expect":[{"type":"ADDRESS","value":"с. Ивановка, ул. Центральная, д. 1"}]}
+{"id":"addr-settlement-selo-full","text":"село Покровское, ул. Садовая, д. 12","expect":[{"type":"ADDRESS","value":"село Покровское, ул. Садовая, д. 12"}]}
+{"id":"addr-settlement-derevnya","text":"д. Берёзовка, ул. Лесная, д. 8","expect":[{"type":"ADDRESS","value":"д. Берёзовка, ул. Лесная, д. 8"}]}
+{"id":"addr-settlement-der","text":"дер. Малые Ключи, ул. Полевая, д. 3","expect":[{"type":"ADDRESS","value":"дер. Малые Ключи, ул. Полевая, д. 3"}]}
+{"id":"addr-settlement-pos","text":"пос. Сосновый, ул. Дачная, д. 6","expect":[{"type":"ADDRESS","value":"пос. Сосновый, ул. Дачная, д. 6"}]}
+{"id":"addr-settlement-pgt","text":"пгт Красногорский, ул. Мира, д. 14","expect":[{"type":"ADDRESS","value":"пгт Красногорский, ул. Мира, д. 14"}]}
+{"id":"addr-settlement-hutor","text":"х. Заречный, ул. Степная, д. 11","expect":[{"type":"ADDRESS","value":"х. Заречный, ул. Степная, д. 11"}]}
+{"id":"addr-settlement-stanica","text":"ст-ца Старочеркасская, ул. Почтовая, д. 5","expect":[{"type":"ADDRESS","value":"ст-ца Старочеркасская, ул. Почтовая, д. 5"}]}
+{"id":"addr-settlement-snt","text":"снт Берёзка, д. 24","expect":[{"type":"ADDRESS","value":"снт Берёзка, д. 24"}]}
+{"id":"addr-region-obl","text":"Московская обл., г. Химки, ул. Ленина 5-12","expect":[{"type":"ADDRESS","value":"Московская обл., г. Химки, ул. Ленина 5-12"}]}
+{"id":"addr-region-oblast","text":"Ленинградская область, г. Выборг, ул. Крепостная, д. 10","expect":[{"type":"ADDRESS","value":"Ленинградская область, г. Выборг, ул. Крепостная, д. 10"}]}
+{"id":"addr-region-krai","text":"Краснодарский край, г. Сочи, ул. Навагинская, д. 7","expect":[{"type":"ADDRESS","value":"Краснодарский край, г. Сочи, ул. Навагинская, д. 7"}]}
+{"id":"addr-region-raion","text":"Одинцовский р-н, с. Жаворонки, ул. Лесная, д. 3","expect":[{"type":"ADDRESS","value":"Одинцовский р-н, с. Жаворонки, ул. Лесная, д. 3"}]}
+{"id":"addr-region-resp-short","text":"Респ. Татарстан, г. Казань, ул. Баумана, 17","expect":[{"type":"ADDRESS","value":"Респ. Татарстан, г. Казань, ул. Баумана, 17"}]}
+{"id":"addr-region-resp-full","text":"Республика Татарстан, г. Набережные Челны, пр. Мира, д. 5","expect":[{"type":"ADDRESS","value":"Республика Татарстан, г. Набережные Челны, пр. Мира, д. 5"}]}
+{"id":"addr-street-pr","text":"пр. Мира, д. 12, кв. 5","expect":[{"type":"ADDRESS","value":"пр. Мира, д. 12, кв. 5"}]}
+{"id":"addr-street-proezd","text":"г. Москва, пр-д Заводской, д. 4","expect":[{"type":"ADDRESS","value":"г. Москва, пр-д Заводской, д. 4"}]}
+{"id":"addr-street-tupik","text":"г. Тула, туп. Зелёный, д. 6","expect":[{"type":"ADDRESS","value":"г. Тула, туп. Зелёный, д. 6"}]}
+{"id":"addr-street-alleya","text":"г. Омск, аллея Дружбы, д. 15","expect":[{"type":"ADDRESS","value":"г. Омск, аллея Дружбы, д. 15"}]}
+{"id":"addr-street-linia","text":"г. Санкт-Петербург, 6-я линия В.О., д. 21","expect":[{"type":"ADDRESS","value":"г. Санкт-Петербург, 6-я линия В.О., д. 21"}]}
+{"id":"addr-street-kvartal","text":"г. Ангарск, квартал Южный, д. 9","expect":[{"type":"ADDRESS","value":"г. Ангарск, квартал Южный, д. 9"}]}
+{"id":"addr-street-after-1","text":"Тверская улица, 7","expect":[{"type":"ADDRESS","value":"Тверская улица, 7"}]}
+{"id":"addr-street-after-2","text":"Ленинский проспект, д. 5","expect":[{"type":"ADDRESS","value":"Ленинский проспект, д. 5"}]}
+{"id":"addr-street-after-russia","text":"Россия, Москва, Тверская улица, 7","expect":[{"type":"ADDRESS","value":"Россия, Москва, Тверская улица, 7"}]}
+{"id":"addr-street-after-rf","text":"РФ, Санкт-Петербург, Невский проспект, д. 28","expect":[{"type":"ADDRESS","value":"РФ, Санкт-Петербург, Невский проспект, д. 28"}]}
+{"id":"addr-no-house-prefix-1","text":"ул. Ленина, 5","expect":[{"type":"ADDRESS","value":"ул. Ленина, 5"}]}
+{"id":"addr-no-house-prefix-2","text":"ул. Ленина, 5, 12","expect":[{"type":"ADDRESS","value":"ул. Ленина, 5, 12"}]}
+{"id":"addr-no-house-prefix-3","text":"ул. Ленина 5-12","expect":[{"type":"ADDRESS","value":"ул. Ленина 5-12"}]}
+{"id":"addr-neg-city-nodots","text":"Встреча в г Москва завтра","expect":[],"forbid":["г Москва"]}
+{"id":"addr-neg-pr-num","text":"пр. 3 к договору","expect":[],"forbid":["пр. 3"]}
+{"id":"addr-neg-city-dots","text":"проживает в г. Казань постоянно","expect":[],"forbid":["г. Казань"]}
+{"id":"date-short-1","text":"дата рождения 3.5.1985","expect":[{"type":"DATE","value":"3.5.1985"}]}
+{"id":"date-short-2","text":"оформлен 3.05.1985 по акту","expect":[{"type":"DATE","value":"3.05.1985"}]}
+{"id":"date-short-3","text":"принят 03.5.1985 на работу","expect":[{"type":"DATE","value":"03.5.1985"}]}
+{"id":"date-2digit-1","text":"родился 03.05.85","expect":[{"type":"DATE","value":"03.05.85"}]}
+{"id":"date-2digit-2","text":"подписано 15.11.98 сторонами","expect":[{"type":"DATE","value":"15.11.98"}]}
+{"id":"date-neg-version-1","text":"версия 1.12.10.20","expect":[],"forbid":["1.12.10.20","12.10.20"]}
+{"id":"date-neg-version-2","text":"обновление v2.10.20.1 установлено","expect":[],"forbid":["2.10.20","10.20.1"]}
+{"id":"date-neg-section","text":"пункт 12.05.24.1 регламента","expect":[],"forbid":["12.05.24"]}
+{"id":"date-neg-invalid-cal","text":"ошибка 31.02.85 в таблице","expect":[],"forbid":["31.02.85"]}
+{"id":"date-birthyear-1","text":"Иванов, 1985 г.р., прибыл","expect":[{"type":"DATE","value":"1985 г.р."}]}
+{"id":"date-birthyear-2","text":"Петрова, 1990 г. р., зачислена","expect":[{"type":"DATE","value":"1990 г. р."}]}
+{"id":"date-birthyear-3","text":"Сидоров 1978 года рождения","expect":[{"type":"DATE","value":"1978 года рождения"}]}
+{"id":"date-birthyear-4","text":"Смирнов, г.р. 1982, пропуск","expect":[{"type":"DATE","value":"г.р. 1982"}]}
+{"id":"date-birthyear-5","text":"Козлов, род. 1975, отметка","expect":[{"type":"DATE","value":"род. 1975"}]}
+{"id":"phone-intl-by","text":"тел. +375 29 123-45-67 (Минск)","expect":[{"type":"PHONE","value":"+375 29 123-45-67"}]}
+{"id":"phone-intl-uz","text":"контакт +998 90 123 45 67","expect":[{"type":"PHONE","value":"+998 90 123 45 67"}]}
+{"id":"phone-intl-us","text":"офис +1 202 555 0100","expect":[{"type":"PHONE","value":"+1 202 555 0100"}]}
+{"id":"phone-intl-de","text":"номер +49 (30) 1234567","expect":[{"type":"PHONE","value":"+49 (30) 1234567"}]}
+{"id":"phone-city-msk","text":"городской (495) 123-45-67","expect":[{"type":"PHONE","value":"(495) 123-45-67"}]}
+{"id":"phone-city-5digit","text":"справка (8352) 12-34-56","expect":[{"type":"PHONE","value":"(8352) 12-34-56"}]}
+{"id":"phone-short-prefixed-1","text":"тел. 12-34-56","expect":[{"type":"PHONE","value":"12-34-56"}]}
+{"id":"phone-short-prefixed-2","text":"телефон 123-45-67 добавлен","expect":[{"type":"PHONE","value":"123-45-67"}]}
+{"id":"phone-short-prefixed-3","text":"т. 45-67-89 дежурный","expect":[{"type":"PHONE","value":"45-67-89"}]}
+{"id":"phone-ext-1","text":"+7 495 123-45-67 доб. 123","expect":[{"type":"PHONE","value":"+7 495 123-45-67 доб. 123"}]}
+{"id":"phone-ext-2","text":"+7 (495) 123-45-67 доб.123","expect":[{"type":"PHONE","value":"+7 (495) 123-45-67 доб.123"}]}
+{"id":"phone-ext-3","text":"+7 812 123-45-67 ext. 12","expect":[{"type":"PHONE","value":"+7 812 123-45-67 ext. 12"}]}
+{"id":"phone-neg-sum","text":"сумма 12-34-56 руб.","expect":[],"forbid":["12-34-56"]}
+{"id":"phone-neg-sku","text":"артикул 123-45-67 на складе","expect":[],"forbid":["123-45-67"]}
+{"id":"email-cyr-rf","text":"почта иван@почта.рф","expect":[{"type":"EMAIL","value":"иван@почта.рф"}]}
+{"id":"email-cyr-rus","text":"связь анна.петрова@пример.рус","expect":[{"type":"EMAIL","value":"анна.петрова@пример.рус"}]}
+{"id":"email-cyr-moscow","text":"контакт info@город.москва","expect":[{"type":"EMAIL","value":"info@город.москва"}]}
+{"id":"email-cyr-deti","text":"школа mail@дети.дети","expect":[{"type":"EMAIL","value":"mail@дети.дети"}]}
+{"id":"email-cyr-online","text":"портал user@сайт.онлайн","expect":[{"type":"EMAIL","value":"user@сайт.онлайн"}]}
+{"id":"email-cyr-site","text":"клуб admin@тест.сайт","expect":[{"type":"EMAIL","value":"admin@тест.сайт"}]}
+{"id":"email-cyr-org","text":"фонд help@добро.орг","expect":[{"type":"EMAIL","value":"help@добро.орг"}]}
+{"id":"email-obf-bracket","text":"ivan [at] mail.ru","expect":[{"type":"EMAIL","value":"ivan [at] mail.ru"}]}
+{"id":"email-obf-paren","text":"ivan(at)mail.ru","expect":[{"type":"EMAIL","value":"ivan(at)mail.ru"}]}
+{"id":"email-obf-sobaka","text":"ivan собака mail.ru","expect":[{"type":"EMAIL","value":"ivan собака mail.ru"}]}
+{"id":"email-obf-spaces","text":"ivan @ mail . ru","expect":[{"type":"EMAIL","value":"ivan @ mail . ru"}]}
+{"id":"part2-order-not-passport","text":"Заказ 1234 567890 оплачен","expect":[],"forbid":["1234 567890"]}
+{"id":"part2-sku-not-passport","text":"Артикул 2023-123456 на складе","expect":[],"forbid":["2023-123456"]}
+{"id":"part2-inv-not-passport","text":"инв. № 4501 123456 на балансе","expect":[],"forbid":["4501 123456"]}
+{"id":"part2-code-not-passport","text":"код 0099 123456 недействителен","expect":[],"forbid":["0099 123456"]}
+{"id":"part2-org-fio","text":"Генеральный директор Сбербанка Краснов Г.О.","expect":[{"type":"FIO","value":"Краснов Г.О."}],"forbid":["Сбербанка Краснов"]}
+{"id":"part2-ooo-fio","text":"директор ООО «Ромашка» Петров П.П.","expect":[{"type":"FIO","value":"Петров П.П."}]}
+{"id":"part2-salutation","text":"Уважаемый Иван Петрович, просим рассмотреть","expect":[{"type":"FIO","value":"Иван Петрович"}],"forbid":["Уважаемый Иван Петрович"]}
+{"id":"part3-kim","text":"Ким Алексей подготовил отчёт","expect":[{"type":"FIO","value":"Ким Алексей"}]}
+{"id":"part3-shmidt","text":"Шмидт Андрей подписал акт","expect":[{"type":"FIO","value":"Шмидт Андрей"}]}
+{"id":"part3-moroz","text":"Мороз усилился к утру","expect":[],"forbid":["Мороз усилился"]}
+{"id":"clean-org-vector","text":"ООО «Вектор» и ПАО «Северсталь» заключили поставку","expect":[],"forbid":["ООО «Вектор»","ПАО «Северсталь»"]}
+{"id":"clean-sums","text":"Итого к оплате 150 000,00 руб., без НДС","expect":[],"forbid":["150 000,00"]}
+{"id":"clean-cities","text":"Доставка в г. Екатеринбург и г. Новосибирск","expect":[],"forbid":["г. Екатеринбург","г. Новосибирск"]}
+{"id":"clean-versions","text":"Установлена версия ПО 2.4.18 (сборка 1042)","expect":[],"forbid":["2.4.18","1042"]}
+{"id":"clean-orders","text":"Отгрузка по накладной № 45-18/2026 со склада № 3","expect":[],"forbid":["45-18/2026"]}
