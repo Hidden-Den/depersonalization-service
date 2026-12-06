@@ -64,3 +64,6 @@
 # modules.txt for `go build -mod=vendor`, and third-party license texts.
 !vendor/modules.txt
 !vendor/**/LICENSE*.txt
+
+# Embedded onboarding demo (go:embed in internal/desktop/demo.go): fictional data, needed at build time.
+!internal/desktop/demo/demo_clients.csv
