@@ -743,3 +743,66 @@ func TestCubicReviewFixes_M8(t *testing.T) {
 		t.Errorf("expected SPECIAL 'астма' trimmed at mixed-case ', Инн', got %+v", diagNoINN)
 	}
 }
+
+func TestWRK169_PassportSeriesAndExclusionWords(t *testing.T) {
+	// Negative cases: invalid series or exclusion word within 40 chars on same line.
+	negCases := []string{
+		"Заказ 1234 567890 оплачен",
+		"Артикул 2023-123456 на складе",
+		"инв. № 4501 123456",
+		"код 0099 123456",
+		"накладная 4510 123456",
+		"ТТН 4510 123456",
+		"счёт 4510 123456",
+		"счет-фактура 4510 123456",
+		"инвентарный 4510 123456",
+		"договор № 4510 123456",
+		"заявка 4510 123456",
+		"тикет 4510 123456",
+		"партия 4510 123456",
+		"лот 4510 123456",
+		"штрихкод 4510 123456",
+		"серийный номер 4510 123456",
+		"S/N 4510 123456",
+		"ОКПО 4510 123456",
+		"КПП 4510 123456",
+		"БИК 4510 123456",
+		// Bare INN-10 must also be suppressed by exclusion words.
+		"договор № 7707083893",
+		"счёт 7707083893",
+		"КПП 7707083893",
+		"БИК 7707083893",
+		"ОКПО 7707083893",
+	}
+	for _, input := range negCases {
+		if got := detector.FindTextMatches(input); len(got) != 0 {
+			t.Errorf("%q: expected no matches, got %+v", input, got)
+		}
+	}
+
+	// Positive cases: valid bare passport, cued passport (even with bad year or exclusion word),
+	// "Заказчик" (not "заказ"), and newline boundary resetting the 40-char exclusion window.
+	posCases := []struct {
+		input string
+		want  string
+	}{
+		{"4510 123456", "4510 123456"},
+		{"паспорт 1234 567890", "1234 567890"},
+		{"Паспорт представителя 45 10 654321", "45 10 654321"},
+		{"серия 4014 номер 382910", "4014 номер 382910"},
+		{"Заказчик 4510 123456", "4510 123456"},
+		{"Заказ 12\n4510 123456", "4510 123456"},
+	}
+	for _, tc := range posCases {
+		got := detector.FindTextMatches(tc.input)
+		if len(got) != 1 || got[0].EntityType != detector.EntityPassport || got[0].Value != tc.want {
+			t.Errorf("%q: expected PASSPORT %q, got %+v", tc.input, tc.want, got)
+		}
+	}
+
+	// Exclusion word > 40 chars before number does not suppress bare passport.
+	far := "Заказ оформлен для нового офиса компании, документы: 4510 123456"
+	if got := detector.FindTextMatches(far); len(got) != 1 || got[0].EntityType != detector.EntityPassport {
+		t.Errorf("expected PASSPORT when exclusion word > 40 chars before, got %+v", got)
+	}
+}

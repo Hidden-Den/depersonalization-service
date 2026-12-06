@@ -59,6 +59,57 @@ var (
 	ReAddressPrefixed = regexp.MustCompile(`(?i:(?:зарегистрирован(?:ный|ная|о|ы)?(?:\s+по\s+месту\s+(?:жительства|пребывания|регистрации))?(?:\s+по\s+адресу)?|проживающ(?:ий|ая|ее|ие)?(?:\s+по\s+адресу)?|по\s+месту\s+(?:жительства|пребывания|регистрации)(?:\s+по\s+адресу)?|адрес\s+(?:регистрации|проживания|прописки|местонахождения|объекта|помещения|рег\.?|прож\.?)|фактический\s+адрес|юридический\s+адрес|место\s+(?:жительства|нахождения|регистрации)|по\s+адресу|адрес)[:\s]+)([^\n\r\t;]{12,180})`)
 )
 
+// NonPIINumberExclusionWords lists non-PII document/item labels that suppress
+// cue-less passport and 10-digit INN rules when appearing within 40 chars before a number.
+var NonPIINumberExclusionWords = []string{
+	"заказ", "артикул", "накладная", "ТТН", "счёт", "счет-фактура",
+	"инв.", "инвентарный", "договор №", "заявка", "тикет", "партия",
+	"лот", "штрихкод", "серийный номер", "S/N", "ОКПО", "КПП", "БИК",
+}
+
+// reNonPIINumberExclusion matches normalized (lowercase, ё -> е) exclusion labels
+// at word boundaries so "заказ" does not reject "заказчик".
+var reNonPIINumberExclusion = regexp.MustCompile(
+	`(?:^|[^\p{L}\p{N}_])(` +
+		`инв\.` +
+		`|договор(?:а|у|ом|е)?[ \t]*№` +
+		`|(?:` +
+		`заказ(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|артикул(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|накладн(?:ая|ой|ую|ые|ых|ым|ыми)` +
+		`|ттн` +
+		`|счет-фактур(?:а|ы|е|у|ой|ою)?` +
+		`|счет(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|инв[ \t]+№` +
+		`|инвентарн(?:ый|ого|ому|ым|ом|ая|ой|ую|ое|ые|ых|ыми)` +
+		`|заявк(?:а|и|е|у|ой|ою|ам|ами|ах)` +
+		`|тикет(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|парти(?:я|и|ю|ей|ею|й|ям|ями|ях)` +
+		`|лот(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|штрих-?код(?:а|у|ом|е|ы|ов|ам|ами|ах)?` +
+		`|серийн(?:ый|ого|ому|ым|ом|ые|ых|ыми)[ \t]+номер(?:а|у|ом|е|ы|ов)?` +
+		`|s/n` +
+		`|окпо` +
+		`|кпп` +
+		`|бик` +
+		`)(?:$|[^\p{L}\p{N}_])` +
+		`)`,
+)
+
+func hasNonPIINumberExclusionBefore(text string, start int) bool {
+	win, _ := lastRunesBefore(text, start, 60)
+	if idx := strings.LastIndexAny(win, "\n\r"); idx >= 0 {
+		win = win[idx+1:]
+	}
+	norm := normalizeYo(win)
+	for _, loc := range reNonPIINumberExclusion.FindAllStringSubmatchIndex(norm, -1) {
+		if utf8.RuneCountInString(norm[loc[2]:]) <= 40 {
+			return true
+		}
+	}
+	return false
+}
+
 // IsBoundaryAfter checks whether the character immediately following end is a non-word boundary.
 func IsBoundaryAfter(text string, end int) bool {
 	if end >= len(text) {
@@ -426,7 +477,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return false
 	}
 
-	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFunc func(string) bool) {
+	addIndexMatchesCtx := func(indexes [][2]int, entityType EntityType, validateFunc func(string, int, int, string) bool) {
 		if isEntityDisabled(entityType) {
 			return
 		}
@@ -460,7 +511,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			if weak && overlapsExisting(start, end) {
 				continue
 			}
-			if validateFunc == nil || validateFunc(val) {
+			if validateFunc == nil || validateFunc(text, start, end, val) {
 				matches = append(matches, candidateMatch{
 					TextMatch: TextMatch{
 						Start:      start,
@@ -474,7 +525,17 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		}
 	}
 
-	addRegexMatches := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFunc func(string) bool) {
+	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFunc func(string) bool) {
+		if validateFunc == nil {
+			addIndexMatchesCtx(indexes, entityType, nil)
+			return
+		}
+		addIndexMatchesCtx(indexes, entityType, func(_ string, _, _ int, val string) bool {
+			return validateFunc(val)
+		})
+	}
+
+	addRegexMatchesCtx := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFunc func(string, int, int, string) bool) {
 		if isEntityDisabled(entityType) {
 			return
 		}
@@ -490,7 +551,17 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 				spans = append(spans, [2]int{loc[0], loc[1]})
 			}
 		}
-		addIndexMatches(spans, entityType, validateFunc)
+		addIndexMatchesCtx(spans, entityType, validateFunc)
+	}
+
+	addRegexMatches := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFunc func(string) bool) {
+		if validateFunc == nil {
+			addRegexMatchesCtx(re, submatchIdx, entityType, nil)
+			return
+		}
+		addRegexMatchesCtx(re, submatchIdx, entityType, func(_ string, _, _ int, val string) bool {
+			return validateFunc(val)
+		})
 	}
 
 	// 1. Bank card & 20-digit Account
@@ -557,12 +628,12 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	hasCue = false
 
 	// 6. Passport, Dept Code, OMS, and other identity documents (ID_DOC)
-	addRegexMatches(RePassport4_6, 1, EntityPassport, func(s string) bool {
-		return len(CleanDigits(s)) == 10
-	})
-	addRegexMatches(RePassport2_2_6, 1, EntityPassport, func(s string) bool {
-		return len(CleanDigits(s)) == 10
-	})
+	passportBareValid := func(text string, start, _ int, s string) bool {
+		d := CleanDigits(s)
+		return len(d) == 10 && ValidatePassportSeries(d[:4]) && !hasNonPIINumberExclusionBefore(text, start)
+	}
+	addRegexMatchesCtx(RePassport4_6, 1, EntityPassport, passportBareValid)
+	addRegexMatchesCtx(RePassport2_2_6, 1, EntityPassport, passportBareValid)
 	hasCue = true
 	addRegexMatches(RePassportPrefixed, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 10
@@ -661,7 +732,9 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
 	// and no stronger rule (phone, account, passport) already claimed it.
 	weak = true
-	addRegexMatches(ReINN10, 1, EntityINN, ValidateINN10)
+	addRegexMatchesCtx(ReINN10, 1, EntityINN, func(text string, start, _ int, s string) bool {
+		return ValidateINN10(s) && !hasNonPIINumberExclusionBefore(text, start)
+	})
 	weak = false
 
 	if len(matches) == 0 {

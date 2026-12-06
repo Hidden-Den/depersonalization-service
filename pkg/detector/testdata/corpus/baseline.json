@@ -24,7 +24,7 @@
     "DATE": {
       "precision": 1,
       "recall": 1,
-      "tp": 20,
+      "tp": 21,
       "fp": 0,
       "fn": 0
     },
@@ -78,10 +78,10 @@
       "fn": 0
     },
     "PASSPORT": {
-      "precision": 0.6363636363636364,
+      "precision": 1,
       "recall": 1,
-      "tp": 7,
-      "fp": 4,
+      "tp": 9,
+      "fp": 0,
       "fn": 0
     },
     "PHONE": {
@@ -340,8 +340,16 @@
     "oms-grouped",
     "oms-neg-osago",
     "oms-plain",
+    "part2-code-not-passport",
+    "part2-inn10-neg-bik",
+    "part2-inn10-neg-contract",
+    "part2-inv-not-passport",
     "part2-ooo-fio",
+    "part2-order-not-passport",
     "part2-org-fio",
+    "part2-passport-bare-valid",
+    "part2-passport-cued-any-year",
+    "part2-sku-not-passport",
     "part3-moroz",
     "phone-city-5digit",
     "phone-city-msk",
@@ -372,11 +380,7 @@
     "vehicle-vin-idts"
   ],
   "text_forbid_ids": [
-    "part2-code-not-passport",
-    "part2-inv-not-passport",
-    "part2-order-not-passport",
-    "part2-salutation",
-    "part2-sku-not-passport"
+    "part2-salutation"
   ],
   "columns": {
     "accuracy": 0.9696969696969697,

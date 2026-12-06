@@ -265,3 +265,7 @@
 {"id":"special-icd-mkb","text":"код по МКБ-10: F32","expect":[{"type":"SPECIAL","value":"F32"}]}
 {"id":"special-neg-flight","text":"рейс J45 вылетел","expect":[],"forbid":["J45"]}
 {"id":"special-neg-model","text":"модель F32 в наличии","expect":[],"forbid":["F32"]}
+{"id":"part2-passport-bare-valid","text":"данные 4510 123456 проверены","expect":[{"type":"PASSPORT","value":"4510 123456"}]}
+{"id":"part2-passport-cued-any-year","text":"паспорт 1234 567890 выдан","expect":[{"type":"PASSPORT","value":"1234 567890"}]}
+{"id":"part2-inn10-neg-contract","text":"договор № 7707083893 от 01.02.2026","expect":[{"type":"DATE","value":"01.02.2026"}],"forbid":["7707083893"]}
+{"id":"part2-inn10-neg-bik","text":"БИК 7707083893 указан в счёте","expect":[],"forbid":["7707083893"]}
