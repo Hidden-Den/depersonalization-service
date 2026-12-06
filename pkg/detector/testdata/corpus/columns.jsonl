@@ -65,3 +65,14 @@
 {"id":"col-m9-contact-phone","header":"Контакт","samples":["79000000001","79000000002"],"expect":"PHONE"}
 {"id":"col-m9-mixed-data","header":"Данные","samples":["ИНН 500100732259","тел 89000000001"],"expect":"FREE_TEXT"}
 {"id":"col-m9-inn10-org","header":"ИНН организаций","samples":["7707083893","7700000016"],"expect":"INN"}
+{"id":"col-oms-header","header":"Полис ОМС","samples":["7754310891000465","7754000000000123"],"expect":"OMS"}
+{"id":"col-oms-enp","header":"ЕНП","samples":["7754310891000465"],"expect":"OMS"}
+{"id":"col-oms-policy-num","header":"Номер полиса","samples":["7754310891000465"],"expect":"OMS"}
+{"id":"col-iddoc-zagran","header":"Загранпаспорт","samples":["75 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vu","header":"Водительское удостоверение","samples":["77 12 345678"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vu-short","header":"ВУ","samples":["77 АБ 123456"],"expect":"ID_DOC"}
+{"id":"col-iddoc-birth-cert","header":"Свидетельство о рождении","samples":["IV-МЮ № 123456"],"expect":"ID_DOC"}
+{"id":"col-iddoc-military","header":"Военный билет","samples":["АБ 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vnzh","header":"Вид на жительство","samples":["82 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-osago","header":"Полис ОСАГО","samples":["XXX 1234567890"],"expect":"ID_DOC"}
+{"id":"col-iddoc-kasko","header":"Полис КАСКО","samples":["КАС-123456"],"expect":"ID_DOC"}

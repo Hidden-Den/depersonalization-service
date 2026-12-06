@@ -123,6 +123,20 @@ func columnTypeDetails(colType formats.ColumnType) (typeName, desc, action strin
 		return "EMPLOYEE_ID", "Табельные номера сотрудников", "Обезличивание табельных номеров"
 	case formats.ColFreeText:
 		return "FREE_TEXT", "Свободный текст: заменяются только найденные ПДн", "Токены внутри текста"
+	case formats.ColOMS:
+		return "OMS", "Единый номер полиса ОМС", "Обезличивание полисов ОМС"
+	case formats.ColIDDoc:
+		return "ID_DOC", "Загранпаспорт, ВУ, свидетельство о рождении, военный билет, ВНЖ", "Обезличивание документов"
+	case formats.ColOGRNIP:
+		return "OGRNIP", "Регистрационный номер ИП", "Обезличивание ОГРНИП"
+	case formats.ColVehicle:
+		return "VEHICLE", "Госномер и VIN", "Обезличивание номеров ТС"
+	case formats.ColNetID:
+		return "NET_ID", "Сетевые адреса устройств", "Обезличивание сетевых адресов"
+	case formats.ColAccount:
+		return "ACCOUNT", "Ники в мессенджерах и ссылки на профили", "Обезличивание аккаунтов"
+	case formats.ColSpecial:
+		return "SPECIAL", "Здоровье, национальность, убеждения, судимость (ст. 10 152-ФЗ)", "Обезличивание особых категорий"
 	default:
 		return "UNKNOWN", "Обычное поле", "Без изменений"
 	}
@@ -796,6 +810,20 @@ func textEntityTypeName(t string) string {
 		return "Грейд"
 	case "EMPLOYEE_ID":
 		return "Табельный номер"
+	case "OMS":
+		return "Полис ОМС"
+	case "ID_DOC":
+		return "Документы личности"
+	case "OGRNIP":
+		return "ОГРНИП"
+	case "VEHICLE":
+		return "Транспорт"
+	case "NET_ID":
+		return "IP и MAC"
+	case "ACCOUNT":
+		return "Аккаунты"
+	case "SPECIAL":
+		return "Особые категории"
 	default:
 		return t
 	}
@@ -831,6 +859,20 @@ func textEntityDetails(t string) (desc, action string) {
 		return "Грейды и квалификационные разряды", "Обезличивание грейдов"
 	case "EMPLOYEE_ID":
 		return "Табельные номера сотрудников", "Обезличивание табельных номеров"
+	case "OMS":
+		return "Единый номер полиса ОМС", "Обезличивание полисов ОМС"
+	case "ID_DOC":
+		return "Загранпаспорт, ВУ, свидетельство о рождении, военный билет, ВНЖ", "Обезличивание документов"
+	case "OGRNIP":
+		return "Регистрационный номер ИП", "Обезличивание ОГРНИП"
+	case "VEHICLE":
+		return "Госномер и VIN", "Обезличивание номеров ТС"
+	case "NET_ID":
+		return "Сетевые адреса устройств", "Обезличивание сетевых адресов"
+	case "ACCOUNT":
+		return "Ники в мессенджерах и ссылки на профили", "Обезличивание аккаунтов"
+	case "SPECIAL":
+		return "Здоровье, национальность, убеждения, судимость (ст. 10 152-ФЗ)", "Обезличивание особых категорий"
 	default:
 		return "Персональные данные", "Обезличивание данных"
 	}
@@ -1113,7 +1155,10 @@ func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSni
 		}
 	}
 
-	entityOrder := []string{"FIO", "SNILS", "PASSPORT", "PHONE", "INN", "BANK_CARD", "CARD", "EMAIL", "ADDRESS", "DATE"}
+	entityOrder := []string{
+		"FIO", "SNILS", "PASSPORT", "OMS", "ID_DOC", "PHONE", "INN", "OGRNIP",
+		"BANK_CARD", "CARD", "EMAIL", "VEHICLE", "NET_ID", "ACCOUNT", "ADDRESS", "SPECIAL", "DATE",
+	}
 	var entities []domain.EntityInfo
 	cardIdx := 1
 

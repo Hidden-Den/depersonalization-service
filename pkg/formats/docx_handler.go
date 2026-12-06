@@ -914,13 +914,20 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 	typeOrder := []string{
 		string(detector.EntityFIO),
 		string(detector.EntityPassport),
+		string(detector.EntityOMS),
+		string(detector.EntityIDDoc),
 		string(detector.EntityPhone),
 		string(detector.EntitySNILS),
 		string(detector.EntityINN),
+		string(detector.EntityOGRNIP),
 		string(detector.EntityCard),
 		string(detector.EntityEmail),
+		string(detector.EntityVehicle),
+		string(detector.EntityNetID),
+		string(detector.EntityAccount),
 		string(detector.EntityBirthday),
 		string(detector.EntityAddress),
+		string(detector.EntitySpecial),
 	}
 
 	var entities []EntityCount

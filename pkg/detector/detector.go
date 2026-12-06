@@ -19,4 +19,11 @@ const (
 	EntityDate       EntityType = "DATE"
 	EntityGrade      EntityType = "GRADE"
 	EntityEmployeeID EntityType = "EMPLOYEE_ID"
+	EntityOMS        EntityType = "OMS"
+	EntityIDDoc      EntityType = "ID_DOC"
+	EntityOGRNIP     EntityType = "OGRNIP"
+	EntityVehicle    EntityType = "VEHICLE"
+	EntityNetID      EntityType = "NET_ID"
+	EntityAccount    EntityType = "ACCOUNT"
+	EntitySpecial    EntityType = "SPECIAL"
 )

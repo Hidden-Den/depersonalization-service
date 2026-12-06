@@ -43,6 +43,13 @@ const (
 	ColGrade
 	ColEmployeeID
 	ColFreeText
+	ColOMS
+	ColIDDoc
+	ColOGRNIP
+	ColVehicle
+	ColNetID
+	ColAccount
+	ColSpecial
 )
 
 func isNonPerson(h string) bool {
@@ -72,6 +79,20 @@ func hasWord(s, word string) bool {
 	for _, f := range fields {
 		if f == word {
 			return true
+		}
+	}
+	return false
+}
+
+func hasAnyWord(s string, words ...string) bool {
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for _, f := range fields {
+		for _, w := range words {
+			if f == w {
+				return true
+			}
 		}
 	}
 	return false
@@ -131,6 +152,14 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColUnknown
 	}
 
+	// 0. Birth certificate header contains "рождении", so classify it before date checks
+	// unless the header explicitly asks for a date or validity period.
+	if strings.Contains(h, "свидетельств") && strings.Contains(h, "рожден") &&
+		!strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
+		!strings.Contains(h, "срок") {
+		return ColIDDoc
+	}
+
 	// 1. Date / Period / Validity term (checked first so that composite headers like
 	// "Дата выдачи паспорта", "Срок действия карты", "Период" are classified as dates).
 	if !isCompetencySentence(h) {
@@ -160,6 +189,28 @@ func detectColumnTypeExact(header string) ColumnType {
 		strings.Contains(h, "инн физлица") || strings.Contains(h, "инн сотрудника") ||
 		strings.Contains(h, "инн клиента") || strings.Contains(h, "инн организации") {
 		return ColINN
+	}
+
+	// 3.5. Other identity documents (checked before OMS and Passport so "загранпаспорт",
+	// "полис ОСАГО", "полис КАСКО", "серия и номер ВУ" do not fall into Passport or OMS).
+	if strings.Contains(h, "загранпаспорт") ||
+		(strings.Contains(h, "заграничн") && strings.Contains(h, "паспорт")) ||
+		(strings.Contains(h, "водительск") && strings.Contains(h, "удостовер")) ||
+		strings.Contains(h, "вод. уд") || strings.Contains(h, "вод.уд") ||
+		strings.Contains(h, "в/у") || hasWord(h, "ву") ||
+		(strings.Contains(h, "свидетельств") && strings.Contains(h, "рожден")) ||
+		(strings.Contains(h, "военн") && strings.Contains(h, "билет")) ||
+		hasWord(h, "внж") || hasWord(h, "рвп") ||
+		strings.Contains(h, "вид на жительство") ||
+		strings.Contains(h, "осаго") || strings.Contains(h, "каско") {
+		return ColIDDoc
+	}
+
+	// 3.6. OMS policy (checked before Passport so "серия и номер полиса ОМС" is ColOMS, not ColPassport).
+	if !strings.Contains(h, "осаго") && !strings.Contains(h, "каско") &&
+		(hasAnyWord(h, "полис", "полиса", "полису", "полисом", "полисе", "полисы", "полисов", "омс", "енп") ||
+			strings.Contains(h, "полисомс")) {
+		return ColOMS
 	}
 
 	// 4. Passport
@@ -342,6 +393,20 @@ func ParseColumnType(s string) ColumnType {
 		return ColEmployeeID
 	case "FREE_TEXT":
 		return ColFreeText
+	case "OMS":
+		return ColOMS
+	case "ID_DOC":
+		return ColIDDoc
+	case "OGRNIP":
+		return ColOGRNIP
+	case "VEHICLE":
+		return ColVehicle
+	case "NET_ID":
+		return ColNetID
+	case "ACCOUNT":
+		return ColAccount
+	case "SPECIAL":
+		return ColSpecial
 	default:
 		return ColUnknown
 	}
@@ -380,6 +445,20 @@ func (c ColumnType) String() string {
 		return "EMPLOYEE_ID"
 	case ColFreeText:
 		return "FREE_TEXT"
+	case ColOMS:
+		return "OMS"
+	case ColIDDoc:
+		return "ID_DOC"
+	case ColOGRNIP:
+		return "OGRNIP"
+	case ColVehicle:
+		return "VEHICLE"
+	case ColNetID:
+		return "NET_ID"
+	case ColAccount:
+		return "ACCOUNT"
+	case ColSpecial:
+		return "SPECIAL"
 	default:
 		return "UNKNOWN"
 	}
@@ -868,6 +947,20 @@ func ColumnTypeToTokenType(ct ColumnType) (anonymizer.TokenType, bool) {
 		return anonymizer.TokenGrade, true
 	case ColEmployeeID:
 		return anonymizer.TokenEmployeeID, true
+	case ColOMS:
+		return anonymizer.TokenOMS, true
+	case ColIDDoc:
+		return anonymizer.TokenIDDoc, true
+	case ColOGRNIP:
+		return anonymizer.TokenOGRNIP, true
+	case ColVehicle:
+		return anonymizer.TokenVehicle, true
+	case ColNetID:
+		return anonymizer.TokenNetID, true
+	case ColAccount:
+		return anonymizer.TokenAccount, true
+	case ColSpecial:
+		return anonymizer.TokenSpecial, true
 	default:
 		return "", false
 	}
@@ -904,6 +997,20 @@ func EntityTypeToTokenType(entityType string) anonymizer.TokenType {
 		return anonymizer.TokenEmployeeID
 	case string(detector.EntityGrade):
 		return anonymizer.TokenGrade
+	case string(detector.EntityOMS):
+		return anonymizer.TokenOMS
+	case string(detector.EntityIDDoc):
+		return anonymizer.TokenIDDoc
+	case string(detector.EntityOGRNIP):
+		return anonymizer.TokenOGRNIP
+	case string(detector.EntityVehicle):
+		return anonymizer.TokenVehicle
+	case string(detector.EntityNetID):
+		return anonymizer.TokenNetID
+	case string(detector.EntityAccount):
+		return anonymizer.TokenAccount
+	case string(detector.EntitySpecial):
+		return anonymizer.TokenSpecial
 	default:
 		return anonymizer.TokenFIO
 	}

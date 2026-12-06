@@ -373,3 +373,83 @@ func TestCubicReviewFixes_TextAndRoles(t *testing.T) {
 		})
 	}
 }
+
+func TestWRK164_OMSAndIDDoc(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"oms_plain", "полис ОМС 7754310891000465", detector.EntityOMS, "7754310891000465"},
+		{"oms_grouped", "единый номер полиса: 7754 3108 9100 0465", detector.EntityOMS, "7754 3108 9100 0465"},
+		{"oms_enp", "ЕНП № 7754-3108-9100-0465 оформлен", detector.EntityOMS, "7754-3108-9100-0465"},
+		{"oms_beats_card_luhn", "полис ОМС 4532015112830366 выдан", detector.EntityOMS, "4532015112830366"},
+		{"oms_beats_card_grouped", "ОМС 4276 3800 1234 5678", detector.EntityOMS, "4276 3800 1234 5678"},
+		{"card_without_oms_cue", "карта 4276 3800 1234 5678", detector.EntityCard, "4276 3800 1234 5678"},
+		{"foreign_passport", "загранпаспорт 75 1234567", detector.EntityIDDoc, "75 1234567"},
+		{"foreign_passport_full", "заграничный паспорт № 75 1234567", detector.EntityIDDoc, "75 1234567"},
+		{"foreign_passport_short", "загран 75 1234567 выдан", detector.EntityIDDoc, "75 1234567"},
+		{"birth_cert_prefixed", "свидетельство о рождении IV-МЮ № 123456", detector.EntityIDDoc, "IV-МЮ № 123456"},
+		{"birth_cert_bare", "предъявил II-АБ 654321 в кассе", detector.EntityIDDoc, "II-АБ 654321"},
+		{"birth_cert_cyr_lookalike", "выдано ІХ-СМ № 112233", detector.EntityIDDoc, "ІХ-СМ № 112233"},
+		{"birth_cert_cyr_l", "выдано Л-АБ 445566", detector.EntityIDDoc, "Л-АБ 445566"},
+		{"driver_license_digits", "ВУ 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"driver_license_full", "водительское удостоверение 77 АБ 123456", detector.EntityIDDoc, "77 АБ 123456"},
+		{"driver_license_abbr", "вод. уд. 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"driver_license_slash", "в/у 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"military_id", "военный билет АБ 1234567", detector.EntityIDDoc, "АБ 1234567"},
+		{"residence_permit_full", "вид на жительство 82 1234567", detector.EntityIDDoc, "82 1234567"},
+		{"residence_permit_vnzh", "ВНЖ 821234567", detector.EntityIDDoc, "821234567"},
+		{"residence_permit_rvp", "РВП 77 1234567", detector.EntityIDDoc, "77 1234567"},
+		{"passport_unchanged", "паспорт 4510 123456", detector.EntityPassport, "4510 123456"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	// OSAGO 16 digits must not trigger OMS, and 17-digit policy numbers must be rejected.
+	negatives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+	}{
+		{"osago_not_oms", "полис ОСАГО 1234567890123456", detector.EntityOMS},
+		{"oms_too_long", "полис ОМС 77543108910004651", detector.EntityOMS},
+		{"military_too_short", "военный билет АБ 123456", detector.EntityIDDoc},
+		{"vuz_not_vu", "вуз 77 12 345678", detector.EntityIDDoc},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			for _, m := range detector.FindTextMatches(tc.text) {
+				if m.EntityType == tc.typ {
+					t.Errorf("%q: unexpected %s %q", tc.text, tc.typ, m.Value)
+				}
+			}
+		})
+	}
+
+	// Disabling OMS or ID_DOC via options skips them cleanly.
+	disText := "полис ОМС 7754310891000465, загранпаспорт 75 1234567"
+	noOMS := detector.FindTextMatchesWithOptions(disText, map[string]bool{"OMS": true})
+	if len(noOMS) != 1 || noOMS[0].EntityType != detector.EntityIDDoc {
+		t.Errorf("expected only ID_DOC when OMS disabled, got %+v", noOMS)
+	}
+	noID := detector.FindTextMatchesWithOptions(disText, map[string]bool{"ID_DOC": true})
+	if len(noID) != 1 || noID[0].EntityType != detector.EntityOMS {
+		t.Errorf("expected only OMS when ID_DOC disabled, got %+v", noID)
+	}
+}

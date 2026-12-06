@@ -151,3 +151,42 @@ func TestTXTHandler_LongLineRoundTrip(t *testing.T) {
 		t.Fatalf("expected round-trip match (count=%d), len=%d vs %d", count, restOut.Len(), len(longLine))
 	}
 }
+
+func TestTXTHandler_WRK164_OMSIDDocRoundTripAndDisable(t *testing.T) {
+	h := NewTXTHandler(anonymizer.New("salt-wrk164"))
+	input := "полис ОМС 7754310891000465, загранпаспорт 75 1234567, ВУ 77 12 345678"
+	dm := depmap.New("docs.txt")
+
+	var anonOut bytes.Buffer
+	if err := h.Process(context.Background(), strings.NewReader(input), &anonOut, map[string]interface{}{
+		"depmap": dm,
+	}); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+	gotAnon := anonOut.String()
+	if !strings.Contains(gotAnon, "[ОМС_0001]") || !strings.Contains(gotAnon, "[Документ_0001]") || !strings.Contains(gotAnon, "[Документ_0002]") {
+		t.Fatalf("expected [ОМС_0001] and [Документ_0001/0002], got %q", gotAnon)
+	}
+
+	var restOut bytes.Buffer
+	cnt, err := RestoreTXT(context.Background(), strings.NewReader(gotAnon), &restOut, dm)
+	if err != nil {
+		t.Fatalf("RestoreTXT failed: %v", err)
+	}
+	if cnt != 3 || restOut.String() != input {
+		t.Fatalf("expected full roundtrip (cnt=%d), got %q, want %q", cnt, restOut.String(), input)
+	}
+
+	// Disable OMS -> OMS stays open, ID_DOC still tokenized.
+	var disOut bytes.Buffer
+	dmDis := depmap.New("docs-dis.txt")
+	if err := h.Process(context.Background(), strings.NewReader(input), &disOut, map[string]interface{}{
+		"depmap":            dmDis,
+		"disabled_entities": []string{"OMS"},
+	}); err != nil {
+		t.Fatalf("Process disabled failed: %v", err)
+	}
+	if !strings.Contains(disOut.String(), "7754310891000465") || !strings.Contains(disOut.String(), "[Документ_0001]") {
+		t.Fatalf("expected OMS intact and ID_DOC tokenized, got %q", disOut.String())
+	}
+}

@@ -217,3 +217,19 @@
 {"id":"clean-cities","text":"Доставка в г. Екатеринбург и г. Новосибирск","expect":[],"forbid":["г. Екатеринбург","г. Новосибирск"]}
 {"id":"clean-versions","text":"Установлена версия ПО 2.4.18 (сборка 1042)","expect":[],"forbid":["2.4.18","1042"]}
 {"id":"clean-orders","text":"Отгрузка по накладной № 45-18/2026 со склада № 3","expect":[],"forbid":["45-18/2026"]}
+{"id":"oms-plain","text":"полис ОМС 7754310891000465","expect":[{"type":"OMS","value":"7754310891000465"}]}
+{"id":"oms-grouped","text":"единый номер полиса: 7754 3108 9100 0465","expect":[{"type":"OMS","value":"7754 3108 9100 0465"}]}
+{"id":"oms-enp","text":"ЕНП № 7754-3108-9100-0465 оформлен","expect":[{"type":"OMS","value":"7754-3108-9100-0465"}]}
+{"id":"oms-beats-card","text":"полис ОМС 4532015112830366 выдан","expect":[{"type":"OMS","value":"4532015112830366"}]}
+{"id":"oms-neg-osago","text":"полис ОСАГО 1234567890123456","expect":[],"forbid":["1234567890123456"]}
+{"id":"iddoc-zagran","text":"загранпаспорт 75 1234567","expect":[{"type":"ID_DOC","value":"75 1234567"}]}
+{"id":"iddoc-zagran-full","text":"заграничный паспорт № 75 1234567","expect":[{"type":"ID_DOC","value":"75 1234567"}]}
+{"id":"iddoc-birth-cert-prefixed","text":"свидетельство о рождении IV-МЮ № 123456","expect":[{"type":"ID_DOC","value":"IV-МЮ № 123456"}]}
+{"id":"iddoc-birth-cert-bare","text":"предъявил II-АБ 654321 в кассе","expect":[{"type":"ID_DOC","value":"II-АБ 654321"}]}
+{"id":"iddoc-birth-cert-cyr","text":"выдано ІХ-СМ № 112233","expect":[{"type":"ID_DOC","value":"ІХ-СМ № 112233"}]}
+{"id":"iddoc-vu-digits","text":"ВУ 77 12 345678","expect":[{"type":"ID_DOC","value":"77 12 345678"}]}
+{"id":"iddoc-vu-letters","text":"водительское удостоверение 77 АБ 123456","expect":[{"type":"ID_DOC","value":"77 АБ 123456"}]}
+{"id":"iddoc-military","text":"военный билет АБ 1234567","expect":[{"type":"ID_DOC","value":"АБ 1234567"}]}
+{"id":"iddoc-vnzh","text":"вид на жительство 82 1234567","expect":[{"type":"ID_DOC","value":"82 1234567"}]}
+{"id":"iddoc-rvp","text":"РВП 771234567","expect":[{"type":"ID_DOC","value":"771234567"}]}
+{"id":"iddoc-passport-stays","text":"паспорт 4510 123456","expect":[{"type":"PASSPORT","value":"4510 123456"}]}

@@ -155,6 +155,20 @@ func entityTypeToColumnType(et detector.EntityType) ColumnType {
 		return ColEmployeeID
 	case detector.EntityGrade:
 		return ColGrade
+	case detector.EntityOMS:
+		return ColOMS
+	case detector.EntityIDDoc:
+		return ColIDDoc
+	case detector.EntityOGRNIP:
+		return ColOGRNIP
+	case detector.EntityVehicle:
+		return ColVehicle
+	case detector.EntityNetID:
+		return ColNetID
+	case detector.EntityAccount:
+		return ColAccount
+	case detector.EntitySpecial:
+		return ColSpecial
 	default:
 		return ColUnknown
 	}

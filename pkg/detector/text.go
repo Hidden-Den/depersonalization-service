@@ -26,7 +26,7 @@ var (
 
 	RePassport4_6      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}[\s\-]+(?:№|N|no\.)?\s*\d{6})`)
 	RePassport2_2_6    = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}\s+\d{2}\s*(?:№|N|no\.)?\s*\d{6})`)
-	RePassportPrefixed = regexp.MustCompile(`(?i)(?:паспорт(?:а| гражданина рф)?(?:\s*(?:серия|номер|№|N|серии|номеру|серия\s+и\s+номер))*|серия\s+и\s+номер\s+паспорта)[:\s]*([0-9\s№Nno\.\-]{9,24})`)
+	RePassportPrefixed = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:паспорт(?:а| гражданина рф)?(?:\s*(?:серия|номер|№|N|серии|номеру|серия\s+и\s+номер))*|серия\s+и\s+номер\s+паспорта)[:\s]*([0-9\s№Nno\.\-]{9,24})`)
 	// "серия 4014 номер 382910": the word between series and number breaks the digit-only rules.
 	RePassportSeriesNumber = regexp.MustCompile(`(?i)(?:серия|серии)[:\s]*(\d{2}\s?\d{2}[\s,]*(?:номер|номера|№|N)[:\s№]*\d{6})`)
 	RePassportDeptCode     = regexp.MustCompile(`(?i)(?:код\s+подразделения|код\s+подр\.?|код\s+подр)[:\s№]*(\d{3}[\s\-]\d{3})`)
@@ -395,10 +395,15 @@ func FindTextMatches(text string) []TextMatch {
 
 // FindTextMatchesWithOptions searches text with support for disabling specific EntityType categories.
 func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMatch {
-	var matches []TextMatch
+	type candidateMatch struct {
+		TextMatch
+		hasCue bool
+	}
+	var matches []candidateMatch
 
 	// weak rules only add a match where no other rule has matched yet.
 	weak := false
+	hasCue := false
 	overlapsExisting := func(start, end int) bool {
 		for _, m := range matches {
 			if start < m.End && m.Start < end {
@@ -456,11 +461,14 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 				continue
 			}
 			if validateFunc == nil || validateFunc(val) {
-				matches = append(matches, TextMatch{
-					Start:      start,
-					End:        end,
-					Value:      val,
-					EntityType: entityType,
+				matches = append(matches, candidateMatch{
+					TextMatch: TextMatch{
+						Start:      start,
+						End:        end,
+						Value:      val,
+						EntityType: entityType,
+					},
+					hasCue: hasCue,
 				})
 			}
 		}
@@ -494,9 +502,11 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReCardGrouped, 1, EntityCard, func(s string) bool {
 		return HasCardPrefix(CleanDigits(s)) && !looksLikeYearList(s)
 	})
+	hasCue = true
 	addRegexMatches(ReBankAccount, 1, EntityCard, func(s string) bool {
 		return len(CleanDigits(s)) == 20
 	})
+	hasCue = false
 	addRegexMatches(ReAccountStandalone, 1, EntityCard, func(s string) bool {
 		return len(CleanDigits(s)) == 20
 	})
@@ -508,9 +518,11 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReSNILS11Digits, 1, EntitySNILS, func(s string) bool {
 		return ValidateSNILS(s)
 	})
+	hasCue = true
 	addRegexMatches(ReSNILSPrefixed, 1, EntitySNILS, func(s string) bool {
 		return len(CleanDigits(s)) == 11
 	})
+	hasCue = false
 
 	// 3. Email (Cyrillic/Latin and obfuscated variants)
 	addRegexMatches(ReEmail, 1, EntityEmail, nil)
@@ -520,25 +532,30 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid)
 	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
 	addRegexMatches(RePhoneCity, 1, EntityPhone, isCityPhoneValid)
+	hasCue = true
 	addRegexMatches(RePhonePrefixed, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
 	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid)
+	hasCue = false
 
 	// 5. INN
 	addRegexMatches(ReINN12, 1, EntityINN, func(s string) bool {
 		return ValidateINN12(s)
 	})
+	hasCue = true
 	addRegexMatches(ReINNPrefixed, 1, EntityINN, func(s string) bool {
 		d := CleanDigits(s)
 		return len(d) == 10 || len(d) == 12
 	})
+	hasCue = false
 
-	// 6. Passport & Dept Code
+	// 6. Passport, Dept Code, OMS, and other identity documents (ID_DOC)
 	addRegexMatches(RePassport4_6, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 10
 	})
 	addRegexMatches(RePassport2_2_6, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 10
 	})
+	hasCue = true
 	addRegexMatches(RePassportPrefixed, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 10
 	})
@@ -548,17 +565,39 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(RePassportDeptCode, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 6
 	})
+	addRegexMatches(ReOMSPrefixed, 1, EntityOMS, func(s string) bool {
+		return len(CleanDigits(s)) == 16
+	})
+	addRegexMatches(ReIDDocForeignPassport, 1, EntityIDDoc, func(s string) bool {
+		return len(CleanDigits(s)) == 9
+	})
+	addRegexMatches(ReIDDocDriverLicense, 1, EntityIDDoc, func(s string) bool {
+		d := len(CleanDigits(s))
+		return d == 8 || d == 10
+	})
+	addRegexMatches(ReIDDocMilitaryID, 1, EntityIDDoc, func(s string) bool {
+		return len(CleanDigits(s)) == 7
+	})
+	addRegexMatches(ReIDDocResidence, 1, EntityIDDoc, func(s string) bool {
+		return len(CleanDigits(s)) == 9
+	})
+	hasCue = false
+	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, nil)
 
 	// 7. Address
 	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid)
 	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid)
+	hasCue = true
 	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid)
+	hasCue = false
 
 	// 8. FIO (Full names, Turkic patronymics, role prefixes, initials, Name+Surname / Name+Patronymic, ALL CAPS)
 	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid)
 	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid)
+	hasCue = true
 	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid)
 	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid)
+	hasCue = false
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid)
 	weak = true
@@ -583,8 +622,10 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return err == nil
 	})
 	addRegexMatches(ReDateMonthName, 1, EntityDate, IsMonthNameDateValid)
+	hasCue = true
 	addRegexMatches(ReDateBirthYearSuffix, 1, EntityDate, nil)
 	addRegexMatches(ReDateBirthYearPrefix, 1, EntityDate, nil)
+	hasCue = false
 
 	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
 	// and no stronger rule (phone, account, passport) already claimed it.
@@ -592,17 +633,24 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReINN10, 1, EntityINN, ValidateINN10)
 	weak = false
 
-	if len(matches) <= 1 {
-		return matches
+	if len(matches) == 0 {
+		return nil
+	}
+	if len(matches) == 1 {
+		return []TextMatch{matches[0].TextMatch}
 	}
 
-	// Filter overlapping matches: prefer earlier start, then longer match, then explicit entity priority
+	// Filter overlapping matches: prefer earlier start, then longer match,
+	// then explicit cue-based rule over bare format rule, then entity priority.
 	sort.SliceStable(matches, func(i, j int) bool {
 		if matches[i].Start != matches[j].Start {
 			return matches[i].Start < matches[j].Start
 		}
 		if matches[i].End != matches[j].End {
 			return matches[i].End > matches[j].End
+		}
+		if matches[i].hasCue != matches[j].hasCue {
+			return matches[i].hasCue
 		}
 		return entityPriority(matches[i].EntityType) < entityPriority(matches[j].EntityType)
 	})
@@ -611,7 +659,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	lastEnd := -1
 	for _, m := range matches {
 		if m.Start >= lastEnd {
-			deduped = append(deduped, m)
+			deduped = append(deduped, m.TextMatch)
 			lastEnd = m.End
 		}
 	}
@@ -661,21 +709,35 @@ func entityPriority(t EntityType) int {
 		return 1
 	case EntityPassport:
 		return 2
-	case EntitySNILS:
+	case EntityOMS:
 		return 3
-	case EntityINN:
+	case EntityIDDoc:
 		return 4
-	case EntityEmail:
+	case EntitySNILS:
 		return 5
-	case EntityPhone:
+	case EntityINN:
 		return 6
-	case EntityFIO:
+	case EntityOGRNIP:
 		return 7
-	case EntityAddress:
+	case EntityEmail:
 		return 8
-	case EntityDate:
+	case EntityVehicle:
 		return 9
-	default:
+	case EntityNetID:
 		return 10
+	case EntityAccount:
+		return 11
+	case EntityPhone:
+		return 12
+	case EntityFIO:
+		return 13
+	case EntityAddress:
+		return 14
+	case EntitySpecial:
+		return 15
+	case EntityDate:
+		return 16
+	default:
+		return 17
 	}
 }

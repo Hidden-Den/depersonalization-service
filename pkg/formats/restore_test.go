@@ -1453,3 +1453,177 @@ func TestRestoreDOCX_And_ODT_RunSplitTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreExcel_WRK164_OMSIDDocRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "docs.xlsx")
+	anonPath := filepath.Join(dir, "docs_anon.xlsx")
+	restPath := filepath.Join(dir, "docs_restored.xlsx")
+
+	xl := excelize.NewFile()
+	sheet := xl.GetSheetName(0)
+	_ = xl.SetCellValue(sheet, "A1", "Полис ОМС")
+	_ = xl.SetCellValue(sheet, "B1", "Загранпаспорт")
+	_ = xl.SetCellValue(sheet, "C1", "Свидетельство о рождении")
+	_ = xl.SetCellValue(sheet, "A2", "7754310891000465")
+	_ = xl.SetCellValue(sheet, "B2", "75 1234567")
+	_ = xl.SetCellValue(sheet, "C2", "IV-МЮ № 123456")
+	if err := xl.SaveAs(srcPath); err != nil {
+		_ = xl.Close()
+		t.Fatalf("SaveAs failed: %v", err)
+	}
+	_ = xl.Close()
+
+	dm := depmap.New("docs.xlsx")
+	handler := formats.NewExcelHandler(anonymizer.New("salt-wrk164-xlsx"))
+	srcF, err := os.Open(srcPath)
+	if err != nil {
+		t.Fatalf("open src xlsx: %v", err)
+	}
+	anonF, err := os.Create(anonPath)
+	if err != nil {
+		_ = srcF.Close()
+		t.Fatalf("create anon xlsx: %v", err)
+	}
+	procErr := handler.Process(context.Background(), srcF, anonF, map[string]interface{}{
+		"depmap": dm,
+	})
+	_ = anonF.Close()
+	_ = srcF.Close()
+	if procErr != nil {
+		t.Fatalf("Excel Process failed: %v", procErr)
+	}
+
+	af, err := excelize.OpenFile(anonPath)
+	if err != nil {
+		t.Fatalf("open anon xlsx: %v", err)
+	}
+	a2, _ := af.GetCellValue(sheet, "A2")
+	b2, _ := af.GetCellValue(sheet, "B2")
+	c2, _ := af.GetCellValue(sheet, "C2")
+	_ = af.Close()
+
+	if a2 != "[ОМС_0001]" || b2 != "[Документ_0001]" || c2 != "[Документ_0002]" {
+		t.Fatalf("unexpected anonymized tokens: A2=%q B2=%q C2=%q", a2, b2, c2)
+	}
+
+	cnt, err := formats.RestoreExcel(context.Background(), anonPath, restPath, dm, nil)
+	if err != nil {
+		t.Fatalf("RestoreExcel failed: %v", err)
+	}
+	if cnt != 3 {
+		t.Fatalf("expected 3 restored cells, got %d", cnt)
+	}
+
+	rf, err := excelize.OpenFile(restPath)
+	if err != nil {
+		t.Fatalf("open restored xlsx: %v", err)
+	}
+	ra2, _ := rf.GetCellValue(sheet, "A2")
+	rb2, _ := rf.GetCellValue(sheet, "B2")
+	rc2, _ := rf.GetCellValue(sheet, "C2")
+	_ = rf.Close()
+
+	if ra2 != "7754310891000465" || rb2 != "75 1234567" || rc2 != "IV-МЮ № 123456" {
+		t.Fatalf("unexpected restored cells: A2=%q B2=%q C2=%q", ra2, rb2, rc2)
+	}
+}
+
+func TestRestoreExcel_WRK164_AllSevenCategoriesRoundTripAndDisable(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "all7.xlsx")
+	anonPath := filepath.Join(dir, "all7_anon.xlsx")
+	restPath := filepath.Join(dir, "all7_restored.xlsx")
+
+	headers := []string{"Полис ОМС", "Загранпаспорт", "Поле_ОГРНИП", "Поле_Авто", "Поле_Сеть", "Поле_Ник", "Поле_Спец", "Отключено_ОМС"}
+	values := []string{"7754310891000465", "75 1234567", "304500116000157", "А123ВС 777", "192.168.10.25", "@ivan_petrov88", "J45.0", "7754310891000999"}
+
+	xl := excelize.NewFile()
+	sheet := xl.GetSheetName(0)
+	for i := range headers {
+		ch, _ := excelize.CoordinatesToCellName(i+1, 1)
+		cv, _ := excelize.CoordinatesToCellName(i+1, 2)
+		_ = xl.SetCellValue(sheet, ch, headers[i])
+		_ = xl.SetCellValue(sheet, cv, values[i])
+	}
+	if err := xl.SaveAs(srcPath); err != nil {
+		_ = xl.Close()
+		t.Fatalf("SaveAs failed: %v", err)
+	}
+	_ = xl.Close()
+
+	dm := depmap.New("all7.xlsx")
+	handler := formats.NewExcelHandler(anonymizer.New("salt-all7"))
+	srcF, err := os.Open(srcPath)
+	if err != nil {
+		t.Fatalf("open src: %v", err)
+	}
+	anonF, err := os.Create(anonPath)
+	if err != nil {
+		_ = srcF.Close()
+		t.Fatalf("create anon: %v", err)
+	}
+	procErr := handler.Process(context.Background(), srcF, anonF, map[string]interface{}{
+		"depmap": dm,
+		"columns": map[string]string{
+			"Поле_ОГРНИП":   "OGRNIP",
+			"Поле_Авто":     "VEHICLE",
+			"Поле_Сеть":     "NET_ID",
+			"Поле_Ник":      "ACCOUNT",
+			"Поле_Спец":     "SPECIAL",
+			"Отключено_ОМС": "OMS",
+		},
+		"disabled_columns": []int{8},
+	})
+	_ = anonF.Close()
+	_ = srcF.Close()
+	if procErr != nil {
+		t.Fatalf("Process failed: %v", procErr)
+	}
+
+	wantTokens := []string{
+		"[ОМС_0001]",
+		"[Документ_0001]",
+		"[ОГРНИП_0001]",
+		"[Авто_0001]",
+		"[Сеть_0001]",
+		"[Ник_0001]",
+		"[Спец_0001]",
+		"7754310891000999",
+	}
+	af, err := excelize.OpenFile(anonPath)
+	if err != nil {
+		t.Fatalf("open anon: %v", err)
+	}
+	for i, want := range wantTokens {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 2)
+		got, _ := af.GetCellValue(sheet, cell)
+		if got != want {
+			_ = af.Close()
+			t.Fatalf("col %d (%s): got %q, want %q", i+1, headers[i], got, want)
+		}
+	}
+	_ = af.Close()
+
+	cnt, err := formats.RestoreExcel(context.Background(), anonPath, restPath, dm, nil)
+	if err != nil {
+		t.Fatalf("RestoreExcel failed: %v", err)
+	}
+	if cnt != 7 {
+		t.Fatalf("expected 7 restored cells, got %d", cnt)
+	}
+
+	rf, err := excelize.OpenFile(restPath)
+	if err != nil {
+		t.Fatalf("open restored: %v", err)
+	}
+	for i, want := range values {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 2)
+		got, _ := rf.GetCellValue(sheet, cell)
+		if got != want {
+			_ = rf.Close()
+			t.Fatalf("restored col %d (%s): got %q, want %q", i+1, headers[i], got, want)
+		}
+	}
+	_ = rf.Close()
+}
