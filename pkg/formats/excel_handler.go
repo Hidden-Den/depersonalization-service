@@ -180,6 +180,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		}
 		colTypes := ResolveColumnTypesWithSamples(headers, sampleData, options)
 		ApplyColumnModes(sheetName, colTypes, options)
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := make(map[int]bool)
@@ -288,7 +289,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 						if i < len(colTypes) && !disabledMap[col1Based] {
 							colType = colTypes[i]
 						}
-						newVal, changed := ApplyCell(ts, colType, v, depMap)
+						newVal, changed := ApplyCellExcluding(ts, colType, v, depMap, exclusions[col1Based])
 						dataCells[i] = newVal
 
 						if changed && depMap != nil {
@@ -308,7 +309,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 						if i < len(colTypes) && !disabledMap[col1Based] {
 							colType = colTypes[i]
 						}
-						newVal, changed := ApplyCell(ts, colType, v, depMap)
+						newVal, changed := ApplyCellExcluding(ts, colType, v, depMap, exclusions[col1Based])
 						rowBuf = append(rowBuf, newVal)
 
 						if changed && depMap != nil {

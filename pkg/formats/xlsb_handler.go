@@ -279,6 +279,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		}
 		colTypes := ResolveColumnTypesWithSamples(headers, sample[headerRowIndex+1:], options)
 		ApplyColumnModes(sheetName, colTypes, options)
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
@@ -330,7 +331,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 					if i < len(colTypes) && !disabledMap[col1Based] {
 						colType = colTypes[i]
 					}
-					newVal, changed := ApplyCell(ts, colType, v, dm)
+					newVal, changed := ApplyCellExcluding(ts, colType, v, dm, exclusions[col1Based])
 					dataCells[i] = newVal
 
 					if changed && dm != nil {
@@ -405,4 +406,91 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 	}
 
 	return dm, nil
+}
+
+// ForEachColumnValue streams all data-row cell values in the given 1-based column of sheetName.
+func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName string, colIndex int, fn func(string) error) error {
+	if colIndex < 1 {
+		return fmt.Errorf("invalid column index: %d", colIndex)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	wb, err := xlsb.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open xlsb workbook: %w", err)
+	}
+	defer wb.Close()
+
+	sheetList := wb.Sheets()
+	if len(sheetList) == 0 {
+		return nil
+	}
+
+	targetName := sheetList[0]
+	if sheetName != "" {
+		for _, s := range sheetList {
+			if s == sheetName {
+				targetName = s
+				break
+			}
+		}
+	}
+
+	sheet, err := wb.SheetByName(targetName)
+	if err != nil {
+		return fmt.Errorf("failed to open sheet %s: %w", targetName, err)
+	}
+
+	var sample [][]string
+	col0 := colIndex - 1
+	boundsResolved := false
+	for row := range sheet.Rows(false) {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cols := make([]string, len(row))
+		for cIdx, cell := range row {
+			cols[cIdx] = sheet.FormatCell(cell)
+		}
+		if len(sample) < 40 {
+			sample = append(sample, cols)
+			continue
+		}
+		if !boundsResolved {
+			bounds := DetectHeaderBounds(sample, nil)
+			boundsResolved = true
+			for r := bounds.DataStartIdx; r < len(sample); r++ {
+				if col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
+					if err := fn(sample[r][col0]); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if col0 < len(cols) && strings.TrimSpace(cols[col0]) != "" {
+			if err := fn(cols[col0]); err != nil {
+				return err
+			}
+		}
+	}
+	if sheet.Err != nil {
+		return fmt.Errorf("error reading sheet %s: %w", targetName, sheet.Err)
+	}
+
+	if !boundsResolved && len(sample) > 0 {
+		bounds := DetectHeaderBounds(sample, nil)
+		for r := bounds.DataStartIdx; r < len(sample); r++ {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
+				if err := fn(sample[r][col0]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

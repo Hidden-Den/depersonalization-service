@@ -99,6 +99,17 @@ export interface FileInfo {
 
 export type ColumnMode = 'auto' | 'free_text' | 'off';
 
+export interface PreviewOptions {
+  disabledCols: number[];
+  freeTextCols: number[];
+  freeTextExclusions?: Record<number, string[]>;
+}
+
+export interface CategoryCount {
+  type: string;
+  count: number;
+}
+
 export interface PDFRedactionBox {
   page: number;
   x: number;
@@ -115,6 +126,7 @@ export interface ProcessOptions {
   disabledCols?: number[];
   disabledBySheet?: Record<string, number[]>;
   columnModesBySheet?: Record<string, Record<number, ColumnMode>>;
+  freeTextExclusionsBySheet?: Record<string, Record<number, string[]>>;
   createKey?: boolean;
   keyPassword?: string;
   keyPath?: string;

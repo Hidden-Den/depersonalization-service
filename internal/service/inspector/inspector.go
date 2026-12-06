@@ -220,7 +220,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 				if j < len(colTypes) {
 					ct = colTypes[j]
 				}
-				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
 			}
 			previewRows = append(previewRows, domain.PreviewRow{
 				Index:  rowCount,
@@ -252,7 +252,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 				if j < len(colTypes) {
 					ct = colTypes[j]
 				}
-				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
 			}
 			previewRows = append(previewRows, domain.PreviewRow{
 				Index:  rowCount,
@@ -374,7 +374,7 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 			if j < len(colTypes) {
 				ct = colTypes[j]
 			}
-			after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+			after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
 		}
 		previewRows = append(previewRows, domain.PreviewRow{
 			Index:  len(previewRows) + 1,
@@ -593,7 +593,7 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 				if j < len(colTypes) {
 					ct = colTypes[j]
 				}
-				after[j], _ = formats.ApplyCell(ts, ct, val, nil)
+				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
 			}
 			previewRows = append(previewRows, domain.PreviewRow{
 				Index:  currRow,

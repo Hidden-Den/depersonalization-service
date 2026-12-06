@@ -302,14 +302,15 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	effectiveShuffle := opts.ShuffleRows && isTableFormat
 
 	options := map[string]interface{}{
-		"columns":                   opts.Columns,
-		"disabled_columns":          opts.DisabledCols,
-		"disabled_columns_by_sheet": opts.DisabledBySheet,
-		"column_modes_by_sheet":     opts.ColumnModesBySheet,
-		"progress_callback":         progressCallback,
-		"shuffle_rows":              effectiveShuffle,
-		"salt":                      salt,
-		"input_path":                opts.InputPath,
+		"columns":                       opts.Columns,
+		"disabled_columns":              opts.DisabledCols,
+		"disabled_columns_by_sheet":     opts.DisabledBySheet,
+		"column_modes_by_sheet":         opts.ColumnModesBySheet,
+		"free_text_exclusions_by_sheet": opts.FreeTextExclusionsBySheet,
+		"progress_callback":             progressCallback,
+		"shuffle_rows":                  effectiveShuffle,
+		"salt":                          salt,
+		"input_path":                    opts.InputPath,
 	}
 
 	if ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt" || ext == ".text" {

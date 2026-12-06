@@ -9,9 +9,11 @@
 import type {
   AppInfo,
   AuditRecord,
+  CategoryCount,
   FileInfo,
   KeyFileInfo,
   PasswordValidationResult,
+  PreviewOptions,
   PreviewRow,
   ProcessOptions,
   ProcessResult,
@@ -41,6 +43,16 @@ interface DesktopApp {
     disabledCols: number[],
     freeTextCols: number[]
   ): Promise<PreviewRow[]>;
+  GetSheetRowsWithOptions(
+    path: string,
+    sheetName: string,
+    offset: number,
+    limit: number,
+    salt: string,
+    opts: PreviewOptions
+  ): Promise<PreviewRow[]>;
+  GetFreeTextCategories(path: string, sheetName: string, colIndex: number): Promise<CategoryCount[]>;
+  CancelFreeTextCategories(): Promise<void>;
   ProcessFileWithOptions(options: ProcessOptions): Promise<ProcessResult>;
   CancelCurrentOperation(): Promise<void>;
   SaveFileDialog(defaultName: string): Promise<string>;
@@ -101,6 +113,9 @@ export const InspectFile = bind('InspectFile');
 export const GetFileBase64 = bind('GetFileBase64');
 export const GetSheetRows = bind('GetSheetRows');
 export const GetSheetRowsWithModes = bind('GetSheetRowsWithModes');
+export const GetSheetRowsWithOptions = bind('GetSheetRowsWithOptions');
+export const GetFreeTextCategories = bind('GetFreeTextCategories');
+export const CancelFreeTextCategories = bind('CancelFreeTextCategories');
 export const ProcessFileWithOptions = bind('ProcessFileWithOptions');
 export const CancelCurrentOperation = bind('CancelCurrentOperation');
 export const SaveFileDialog = bind('SaveFileDialog');

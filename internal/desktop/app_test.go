@@ -806,3 +806,31 @@ func TestDesktopApp_ConcurrentGetAuditRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopApp_FreeTextCategoriesAndPreviewOptions(t *testing.T) {
+	app := newTestApp()
+	tmpDir := t.TempDir()
+	csvPath := filepath.Join(tmpDir, "freetext_cats.csv")
+	content := "ID,Комментарий\n1,\"Звонила 12.03.2026, тел. +7 (900) 000-00-11\"\n"
+	if err := os.WriteFile(csvPath, []byte(content), 0644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+
+	cats, err := app.GetFreeTextCategories(csvPath, "", 2)
+	if err != nil {
+		t.Fatalf("GetFreeTextCategories: %v", err)
+	}
+	if len(cats) < 2 {
+		t.Fatalf("expected at least 2 categories, got %+v", cats)
+	}
+
+	rows, err := app.GetSheetRowsWithOptions(csvPath, "", 0, 10, "salt-app", domain.PreviewOptions{
+		FreeTextExclusions: map[int][]string{2: {"DATE"}},
+	})
+	if err != nil {
+		t.Fatalf("GetSheetRowsWithOptions: %v", err)
+	}
+	if len(rows) != 1 || rows[0].After[1] != "Звонила 12.03.2026, тел. [Тел_0001]" {
+		t.Fatalf("unexpected preview row: %+v", rows)
+	}
+}

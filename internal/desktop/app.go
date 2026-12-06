@@ -39,6 +39,9 @@ type DesktopApp struct {
 	cancel      context.CancelFunc
 	isRunning   bool
 	isCanceling bool
+	catMu       sync.Mutex
+	catSeq      uint64
+	catCancels  map[uint64]context.CancelFunc
 }
 
 // New creates a new DesktopApp instance wired with the provided services.
@@ -157,11 +160,56 @@ func (a *DesktopApp) GetSheetRows(path, sheetName string, offset, limit int, sal
 // GetSheetRowsWithModes fetches a paginated window of rows for a specific sheet,
 // applying both disabledCols and manual freeTextCols (1-based column indices).
 func (a *DesktopApp) GetSheetRowsWithModes(path, sheetName string, offset, limit int, salt string, disabledCols, freeTextCols []int) ([]domain.PreviewRow, error) {
+	return a.GetSheetRowsWithOptions(path, sheetName, offset, limit, salt, domain.PreviewOptions{
+		DisabledCols: disabledCols,
+		FreeTextCols: freeTextCols,
+	})
+}
+
+// GetSheetRowsWithOptions fetches a paginated window of rows for a specific sheet,
+// applying disabledCols, manual freeTextCols, and per-column free-text category exclusions.
+func (a *DesktopApp) GetSheetRowsWithOptions(path, sheetName string, offset, limit int, salt string, opts domain.PreviewOptions) ([]domain.PreviewRow, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.prev.GetSheetRowsWithModes(ctx, path, sheetName, offset, limit, salt, disabledCols, freeTextCols)
+	return a.prev.GetSheetRowsWithOptions(ctx, path, sheetName, offset, limit, salt, opts)
+}
+
+// GetFreeTextCategories scans every data row of colIndex (1-based) in sheetName
+// and returns detected PII categories with fragment counts.
+func (a *DesktopApp) GetFreeTextCategories(path, sheetName string, colIndex int) ([]domain.CategoryCount, error) {
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	opCtx, cancel := context.WithCancel(baseCtx)
+	a.catMu.Lock()
+	a.catSeq++
+	id := a.catSeq
+	if a.catCancels == nil {
+		a.catCancels = make(map[uint64]context.CancelFunc)
+	}
+	a.catCancels[id] = cancel
+	a.catMu.Unlock()
+	defer func() {
+		a.catMu.Lock()
+		delete(a.catCancels, id)
+		a.catMu.Unlock()
+		cancel()
+	}()
+
+	return a.prev.GetFreeTextCategories(opCtx, path, sheetName, colIndex)
+}
+
+// CancelFreeTextCategories cancels any in-flight GetFreeTextCategories scans.
+func (a *DesktopApp) CancelFreeTextCategories() {
+	a.catMu.Lock()
+	defer a.catMu.Unlock()
+	for id, cancel := range a.catCancels {
+		cancel()
+		delete(a.catCancels, id)
+	}
 }
 
 // ProcessFileWithOptions processes the input file with full domain.ProcessOptions.
