@@ -447,7 +447,7 @@ func IsFIOInitialsValid(match string) bool {
 		if initialsFirst && addressAbbreviations[initialLetters] {
 			return false
 		}
-		if !IsSurnameForm(surnamePart) {
+		if !IsSurnameOrAmbiguousForm(surnamePart) {
 			return false
 		}
 	}

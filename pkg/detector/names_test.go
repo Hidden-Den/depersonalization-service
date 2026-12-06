@@ -1,6 +1,7 @@
 package detector
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -134,6 +135,7 @@ func TestWRK159_FIOVariantsAndOffsets(t *testing.T) {
 }
 
 func TestWRK159_RegionalNamesMinimum(t *testing.T) {
+	ensureNamesLoaded()
 	total := len(maleGivenNames) + len(femaleGivenNames)
 	// Baseline had 655 entries (359 male + 296 female); WRK-159 requires >= 300 added.
 	if total < 955 {
@@ -147,5 +149,118 @@ func TestWRK159_RegionalNamesMinimum(t *testing.T) {
 		if !IsFirstNameForm(name) {
 			t.Errorf("expected IsFirstNameForm(%q) = true", name)
 		}
+	}
+}
+
+func TestWRK173_EmbeddedDicts(t *testing.T) {
+	ensureNamesLoaded()
+
+	// 1. Dictionary size constraints (WRK-173: 5-10k surnames).
+	rawSurnames := loadDictLines("dict/surnames.txt", 7500)
+	if len(rawSurnames) < 5000 || len(rawSurnames) > 10000 {
+		t.Fatalf("expected 5000..10000 surnames in surnames.txt, got %d", len(rawSurnames))
+	}
+	for _, w := range rawSurnames {
+		if _, blocked := surnameStoplist[w]; blocked {
+			t.Errorf("surnames.txt must not contain stoplist word %q", w)
+		}
+		if _, isName := firstNameForms[w]; isName && w != "ким" {
+			t.Errorf("surnames.txt contains given-name form %q", w)
+		}
+	}
+
+	// 2. Surname declension rules (WRK-173).
+	for _, w := range []string{
+		"Ким", "Цой", "Шоу",
+		"Греф", "Грефа", "Грефу", "Грефом",
+		"Бондарь", "Бондаря", "Бондарю", "Бондарем",
+		"Мельник", "Мельника", "Мельнику", "Мельником",
+		"Шмидт", "Шмидта", "Шмидту",
+	} {
+		if !IsSurnameForm(w) {
+			t.Errorf("IsSurnameForm(%q) = false, want true", w)
+		}
+	}
+
+	// Indeclinables must not generate inflected forms.
+	for _, base := range []string{"Ким", "Цой", "Шоу", "Шевченко", "Зима"} {
+		forms := BuildSurnameForms(base)
+		if len(forms) != 1 || forms[0] != normalizeYo(base) {
+			t.Errorf("BuildSurnameForms(%q) = %v, want single indeclinable form", base, forms)
+		}
+	}
+
+	// 3. Ambiguous surnames: rejected standalone, allowed adjacent to name/initials/patronymic.
+	for _, w := range []string{
+		"Волк", "Мороз", "Орёл", "Орел", "Кузнец", "Лебедь",
+		"Соловей", "Жук", "Гусь", "Коваль", "Круглый", "Медведь", "Заяц",
+	} {
+		if IsSurnameForm(w) {
+			t.Errorf("ambiguous surname %q must return IsSurnameForm=false standalone", w)
+		}
+		if !IsAmbiguousSurnameForm(w) {
+			t.Errorf("expected IsAmbiguousSurnameForm(%q) = true", w)
+		}
+		if !IsSurnameOrAmbiguousForm(w) {
+			t.Errorf("expected IsSurnameOrAmbiguousForm(%q) = true", w)
+		}
+	}
+
+	// 4. End-to-end FIO detection examples from WRK-173.
+	cases := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{"tsoi", "Цой Виктор", []string{"Цой Виктор"}},
+		{"kim", "Ким Алексей", []string{"Ким Алексей"}},
+		{"gref", "Греф Герман", []string{"Греф Герман"}},
+		{"bondar_dative", "передал Бондарю Ивану", []string{"Бондарю Ивану"}},
+		{"shmidt", "Шмидт Андрей", []string{"Шмидт Андрей"}},
+		{"melnik_female", "Мельник Ирина", []string{"Мельник Ирина"}},
+		{"moroz_full", "Мороз Анна Петровна", []string{"Мороз Анна Петровна"}},
+		{"moroz_weather", "Мороз усилился", nil},
+		{"wolf_fairytale", "Волк и семеро козлят", nil},
+		{"wolf_initials", "Волк И. А. подписал", []string{"Волк И. А."}},
+		{"winter_non_name", "Зимой Анна пришла", nil},
+		{"round_table", "Круглый стол", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fioValues(FindTextMatches(tc.text))
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("FindTextMatches(%q) FIO = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWRK173_DictMemoryBudget(t *testing.T) {
+	runtime.GC()
+	var mBefore, mAfter runtime.MemStats
+	runtime.ReadMemStats(&mBefore)
+
+	sur := loadSurnameDict("dict/surnames.txt", 48000)
+	amb := loadSurnameDict("dict/surnames_ambiguous.txt", 2800)
+	male := loadDictLines("dict/given_names_male.txt", 640)
+	female := loadDictLines("dict/given_names_female.txt", 512)
+
+	runtime.GC()
+	runtime.ReadMemStats(&mAfter)
+
+	var retained uint64
+	if mAfter.HeapAlloc > mBefore.HeapAlloc {
+		retained = mAfter.HeapAlloc - mBefore.HeapAlloc
+	}
+	runtime.KeepAlive(sur)
+	runtime.KeepAlive(amb)
+	runtime.KeepAlive(male)
+	runtime.KeepAlive(female)
+
+	const limit = 10 * 1024 * 1024 // 10 MB
+	t.Logf("dictionary retained heap: %.2f MB (surnames forms=%d, ambiguous forms=%d)",
+		float64(retained)/(1024*1024), len(sur), len(amb))
+	if retained > limit {
+		t.Errorf("dictionary heap %d bytes exceeds 10 MB limit (%d)", retained, limit)
 	}
 }

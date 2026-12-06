@@ -364,7 +364,7 @@ func IsFullFIOPatronymicValid(s string) bool {
 	if len(parts) != 3 {
 		return false
 	}
-	if !IsSurnameForm(parts[0]) && IsFirstNameForm(parts[1]) && IsPatronymicForm(parts[2]) {
+	if !IsSurnameOrAmbiguousForm(parts[0]) && IsFirstNameForm(parts[1]) && IsPatronymicForm(parts[2]) {
 		if isLikelyVerbOrGreetingPrefix(parts[0]) {
 			return false
 		}
@@ -517,7 +517,7 @@ func findCapsFIOMatches(text string) [][2]int {
 			if IsBoundaryAfter(tcRun, e) {
 				sub := tcRun[s:e]
 				parts := strings.Fields(sub)
-				if len(parts) == 3 && IsFIOValid(sub) && IsSurnameForm(parts[0]) {
+				if len(parts) == 3 && IsFIOValid(sub) && IsSurnameOrAmbiguousForm(parts[0]) {
 					addCand(s, e)
 				}
 			}
@@ -574,5 +574,5 @@ func IsCapsFIOInitialsValid(s string) bool {
 	if dotCount == 1 && initialsFirst && addressAbbreviations[initLetters] {
 		return false
 	}
-	return IsSurnameForm(tcSurname)
+	return IsSurnameOrAmbiguousForm(tcSurname)
 }

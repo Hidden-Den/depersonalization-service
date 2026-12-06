@@ -274,3 +274,8 @@
 {"id":"part2-salutation-full","text":"Уважаемая Анна Сергеевна Петрова!","expect":[{"type":"FIO","value":"Анна Сергеевна Петрова"}],"forbid":["Уважаемая","Уважаемая Анна Сергеевна Петрова"]}
 {"id":"part2-salutation-gospodin","text":"Господину Сидорову П.П. направлено","expect":[{"type":"FIO","value":"Сидорову П.П."}],"forbid":["Господину","Господину Сидорову"]}
 {"id":"part2-fio-overlap-initials","text":"Директор Виктории Смирнов А.В. утвердил","expect":[{"type":"FIO","value":"Смирнов А.В."}],"forbid":["Виктории Смирнов"]}
+{"id":"part3-tsoi","text":"Цой Виктор выступил на совещании","expect":[{"type":"FIO","value":"Цой Виктор"}]}
+{"id":"part3-gref","text":"Греф Герман подписал приказ","expect":[{"type":"FIO","value":"Греф Герман"}]}
+{"id":"part3-bondar","text":"передал Бондарю Ивану документы","expect":[{"type":"FIO","value":"Бондарю Ивану"}]}
+{"id":"part3-moroz-fio","text":"Мороз Анна Петровна принята в отдел","expect":[{"type":"FIO","value":"Мороз Анна Петровна"}]}
+{"id":"part3-volk-neg","text":"Волк и семеро козлят","expect":[],"forbid":["Волк"]}

@@ -37,10 +37,10 @@
     },
     "FIO": {
       "precision": 1,
-      "recall": 0.9705882352941176,
-      "tp": 66,
+      "recall": 1,
+      "tp": 72,
       "fp": 0,
-      "fn": 2
+      "fn": 0
     },
     "ID_DOC": {
       "precision": 1,
@@ -356,7 +356,14 @@
     "part2-salutation-full",
     "part2-salutation-gospodin",
     "part2-sku-not-passport",
+    "part3-bondar",
+    "part3-gref",
+    "part3-kim",
     "part3-moroz",
+    "part3-moroz-fio",
+    "part3-shmidt",
+    "part3-tsoi",
+    "part3-volk-neg",
     "phone-city-5digit",
     "phone-city-msk",
     "phone-ext-1",
