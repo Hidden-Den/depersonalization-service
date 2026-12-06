@@ -15,10 +15,10 @@ import (
 	"dep_service/pkg/detector"
 )
 
-const (
-	maxTXTLineBytes        = 10 * 1024 * 1024 // 10 MB per line
-	maxTXTIndexBufferBytes = 64 * 1024 * 1024 // 64 MB cap when buffering non-seekable readers
-)
+const maxTXTLineBytes = 10 * 1024 * 1024 // 10 MB per line
+
+// maxTXTIndexBufferBytes caps buffering when building PersonIndex on non-seekable text streams.
+var maxTXTIndexBufferBytes int64 = 64 * 1024 * 1024
 
 func indexTXTReader(ctx context.Context, r io.Reader) (*detector.PersonIndex, error) {
 	idx := detector.NewPersonIndex()
@@ -58,18 +58,18 @@ func buildTXTPersonIndexAndReset(ctx context.Context, r io.Reader, buildIdx bool
 		}
 	}
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, io.LimitReader(r, maxTXTIndexBufferBytes)); err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(r, maxTXTIndexBufferBytes+1)); err != nil {
 		return nil, nil, fmt.Errorf("error buffering text stream: %w", err)
 	}
 	data := buf.Bytes()
+	if int64(len(data)) > maxTXTIndexBufferBytes {
+		return nil, nil, fmt.Errorf("non-seekable text stream exceeds %d-byte limit for person indexing", maxTXTIndexBufferBytes)
+	}
 	idx, err := indexTXTReader(ctx, bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(data) < maxTXTIndexBufferBytes {
-		return bytes.NewReader(data), idx, nil
-	}
-	return io.MultiReader(bytes.NewReader(data), r), idx, nil
+	return bytes.NewReader(data), idx, nil
 }
 
 // TXTHandler processes plain text (.txt) files with DLP-safe semantic tokenization.

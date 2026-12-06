@@ -345,6 +345,11 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
 			personIdx = detector.NewPersonIndex()
 			for r := headerRowIndex + 1; r < sheetRows; r++ {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				default:
+				}
 				IndexSheetRow(personIdx, colTypes, disabledMap, getXLSRowValues(safeGetXLSRow(sheet, r)))
 			}
 		}
@@ -548,6 +553,97 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 			if err := fn(cols[col0]); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// ForEachSheetDataRow resolves headers/sample on sheetName and streams all data rows in order.
+func (h *XLSHandler) ForEachSheetDataRow(
+	ctx context.Context,
+	path, sheetName string,
+	onHeader func(headers []string, sampleData [][]string) error,
+	onRow func(row []string) error,
+) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open xls file: %w", err)
+	}
+	defer f.Close()
+
+	wb, err := xls.OpenReader(f, "utf-8")
+	if err != nil {
+		return fmt.Errorf("failed to parse xls: %w", err)
+	}
+	if wb == nil {
+		return fmt.Errorf("failed to parse xls workbook: %s", path)
+	}
+
+	numSheets := wb.NumSheets()
+	if numSheets == 0 {
+		return nil
+	}
+
+	var target *xls.WorkSheet
+	for i := 0; i < numSheets; i++ {
+		s := wb.GetSheet(i)
+		if s == nil {
+			continue
+		}
+		if sheetName == "" || s.Name == sheetName {
+			target = s
+			break
+		}
+	}
+	if target == nil {
+		if sheetName != "" {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
+		return nil
+	}
+
+	sheetRows := 0
+	if int(target.MaxRow) > 0 || safeGetXLSRow(target, 0) != nil {
+		sheetRows = int(target.MaxRow) + 1
+	}
+	var sample [][]string
+	for r := 0; r < sheetRows && len(sample) < 40; r++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		sample = append(sample, getXLSRowValues(safeGetXLSRow(target, r)))
+	}
+	if len(sample) == 0 {
+		return nil
+	}
+
+	bounds := DetectHeaderBounds(sample, nil)
+	headers := BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sample) {
+		sampleData = sample[bounds.DataStartIdx:]
+	}
+	if onHeader != nil {
+		if err := onHeader(headers, sampleData); err != nil {
+			return err
+		}
+	}
+	if onRow == nil {
+		return nil
+	}
+	for r := bounds.DataStartIdx; r < sheetRows; r++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := onRow(getXLSRowValues(safeGetXLSRow(target, r))); err != nil {
+			return err
 		}
 	}
 	return nil

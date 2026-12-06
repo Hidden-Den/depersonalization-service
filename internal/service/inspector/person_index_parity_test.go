@@ -67,8 +67,8 @@ func TestWRK176_InspectorTables_FreeTextPersonIndex(t *testing.T) {
 	if len(info.PreviewRows) < 2 {
 		t.Fatalf("expected 2 preview rows, got %d", len(info.PreviewRows))
 	}
-	if strings.Contains(info.PreviewRows[0].After[1], "Петрову") {
-		t.Errorf("XLSX preview row 1 should mask 'Петрову' via sheet PersonIndex, got %q", info.PreviewRows[0].After[1])
+	if strings.Contains(info.PreviewRows[0].After[1], "Петрову") || !strings.Contains(info.PreviewRows[0].After[1], "[ФИО_") || !strings.Contains(info.PreviewRows[0].After[1], "Передать ") {
+		t.Errorf("XLSX preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", info.PreviewRows[0].After[1])
 	}
 
 	// 2. CSV with same cross-row person reference.
@@ -84,7 +84,7 @@ func TestWRK176_InspectorTables_FreeTextPersonIndex(t *testing.T) {
 	if len(csvInfo.PreviewRows) < 2 {
 		t.Fatalf("expected 2 CSV preview rows, got %d", len(csvInfo.PreviewRows))
 	}
-	if strings.Contains(csvInfo.PreviewRows[0].After[1], "Петрову") {
-		t.Errorf("CSV preview row 1 should mask 'Петрову' via sheet PersonIndex, got %q", csvInfo.PreviewRows[0].After[1])
+	if strings.Contains(csvInfo.PreviewRows[0].After[1], "Петрову") || !strings.Contains(csvInfo.PreviewRows[0].After[1], "[ФИО_") || !strings.Contains(csvInfo.PreviewRows[0].After[1], "Выдать пропуск ") {
+		t.Errorf("CSV preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", csvInfo.PreviewRows[0].After[1])
 	}
 }

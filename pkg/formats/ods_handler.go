@@ -304,6 +304,11 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
 			personIdx = detector.NewPersonIndex()
 			for rIdx := headerRowIndex + 1; rIdx < len(sheet.rows); rIdx++ {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				default:
+				}
 				IndexSheetRow(personIdx, colTypes, disabledMap, rowToStrings(sheet.rows[rIdx]))
 			}
 		}
@@ -995,6 +1000,11 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
 			personIdx = detector.NewPersonIndex()
 			for rIdx := headerRowIndex + 1; rIdx < len(sheet.rows); rIdx++ {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				default:
+				}
 				IndexSheetRow(personIdx, colTypes, disabledMap, rowToStrings(sheet.rows[rIdx]))
 			}
 		}
@@ -1147,6 +1157,99 @@ func (h *ODSHandler) ForEachColumnValue(ctx context.Context, r io.ReaderAt, size
 				}
 				break
 			}
+		}
+	}
+	return nil
+}
+
+// ForEachSheetDataRow resolves headers/sample on sheetName and streams all data rows in order.
+func (h *ODSHandler) ForEachSheetDataRow(
+	ctx context.Context,
+	r io.ReaderAt,
+	size int64,
+	sheetName string,
+	onHeader func(headers []string, sampleData [][]string) error,
+	onRow func(row []string) error,
+) error {
+	if r == nil {
+		return errors.New("reader cannot be nil")
+	}
+	if size <= 0 {
+		return errors.New("invalid file size")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return fmt.Errorf("failed to open ods zip: %w", err)
+	}
+	contentBytes, err := readZipEntry(zr, "content.xml")
+	if err != nil {
+		return err
+	}
+	doc, err := parseODSDoc(contentBytes)
+	if err != nil {
+		return fmt.Errorf("failed to parse content.xml: %w", err)
+	}
+	if len(doc.sheets) == 0 {
+		return nil
+	}
+
+	target := doc.sheets[0]
+	if sheetName != "" {
+		found := false
+		for _, s := range doc.sheets {
+			if s.name == sheetName {
+				target = s
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
+	}
+	if len(target.rows) == 0 {
+		return nil
+	}
+
+	sampleLimit := len(target.rows)
+	if sampleLimit > 40 {
+		sampleLimit = 40
+	}
+	sampleRows := make([][]string, sampleLimit)
+	for rIdx := 0; rIdx < sampleLimit; rIdx++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		sampleRows[rIdx] = rowToStrings(target.rows[rIdx])
+	}
+
+	bounds := DetectHeaderBounds(sampleRows, nil)
+	headers := BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sampleRows) {
+		sampleData = sampleRows[bounds.DataStartIdx:]
+	}
+	if onHeader != nil {
+		if err := onHeader(headers, sampleData); err != nil {
+			return err
+		}
+	}
+	if onRow == nil {
+		return nil
+	}
+	for rIdx := bounds.DataStartIdx; rIdx < len(target.rows); rIdx++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := onRow(rowToStrings(target.rows[rIdx])); err != nil {
+			return err
 		}
 	}
 	return nil

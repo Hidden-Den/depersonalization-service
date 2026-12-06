@@ -15,6 +15,9 @@ import (
 	"dep_service/pkg/detector"
 )
 
+// maxBufferedFreeTextRows caps in-memory row buffering for single-pass PersonIndex in XLSX.
+var maxBufferedFreeTextRows = 25000
+
 // ExcelHandler implements FormatHandler for Microsoft Excel (.xlsx) files using streaming.
 type ExcelHandler struct {
 	Anon *anonymizer.Anonymizer
@@ -248,7 +251,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		}
 		var pendingDataRows []pendingExcelRow
 
-		const maxBufferedFreeTextRows = 25000
+		// Bound in-memory buffering for PersonIndex; larger sheets fall back to a second streaming read.
 		rowBuf := make([]interface{}, 0, 64)
 
 		writeHeaderOrPreamble := func(rowNum int, colValues []string) error {

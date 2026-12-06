@@ -476,6 +476,24 @@ func TestCorpusMetrics(t *testing.T) {
 		idx.AddText(doc)
 		return detector.FindTextMatchesInContext(doc, nil, idx)
 	})
+	docLineRes := evaluateCorpusCases(t, docEntries, func(doc string) []detector.TextMatch {
+		lines := strings.SplitAfter(doc, "\n")
+		idx := detector.NewPersonIndex()
+		for _, line := range lines {
+			idx.AddText(line)
+		}
+		var out []detector.TextMatch
+		offset := 0
+		for _, line := range lines {
+			for _, m := range detector.FindTextMatchesInContext(line, nil, idx) {
+				m.Start += offset
+				m.End += offset
+				out = append(out, m)
+			}
+			offset += len(line)
+		}
+		return out
+	})
 	combined := mergeTypeMetrics(textRes.metrics, docRes.metrics)
 
 	t.Log(formatTypeMetricsTable("TEXT CORPUS BY TYPE", textRes.metrics))
@@ -484,9 +502,13 @@ func TestCorpusMetrics(t *testing.T) {
 	}
 	t.Log(formatTypeMetricsTable("DOCS CORPUS BY TYPE", docRes.metrics))
 	t.Log(formatDocMetricsTable(docRes.perCase))
+	t.Log(formatTypeMetricsTable("DOCS LINE/PARAGRAPH BOUNDARY BY TYPE", docLineRes.metrics))
 	t.Log(formatTypeMetricsTable("COMBINED CORPUS BY TYPE", combined))
 	if len(docRes.details) > 0 {
 		t.Logf("Docs mismatches (%d):\n%s", len(docRes.details), strings.Join(docRes.details, "\n"))
+	}
+	if len(docLineRes.details) > 0 {
+		t.Logf("Docs line-boundary mismatches (%d):\n%s", len(docLineRes.details), strings.Join(docLineRes.details, "\n"))
 	}
 
 	if *update {
@@ -509,6 +531,7 @@ func TestCorpusMetrics(t *testing.T) {
 		writeBaselineFile(t, corpusBaselinePath, &base)
 		checkTargetThresholds(t, "text", textRes.metrics)
 		checkTargetThresholds(t, "docs", docRes.metrics)
+		checkTargetThresholds(t, "docs-lines", docLineRes.metrics)
 		checkTargetThresholds(t, "combined", combined)
 		return
 	}
@@ -529,6 +552,7 @@ func TestCorpusMetrics(t *testing.T) {
 	}
 	checkTargetThresholds(t, "text", textRes.metrics)
 	checkTargetThresholds(t, "docs", docRes.metrics)
+	checkTargetThresholds(t, "docs-lines", docLineRes.metrics)
 	checkTargetThresholds(t, "combined", combined)
 }
 

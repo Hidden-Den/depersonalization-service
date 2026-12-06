@@ -57,30 +57,57 @@ func ensureNamesLoaded() {
 }
 
 func buildGivenNameForms(word string) []string {
+	return buildGivenNameFormsForGender(word, false, false)
+}
+
+func buildGivenNameFormsForGender(word string, isMaleHint, isFemaleHint bool) []string {
 	ensureNamesLoaded()
 	norm := normalizeYo(strings.TrimSpace(word))
 	if norm == "" {
 		return nil
-	}
-	base := norm
-	if b, ok := givenFormToBase[norm]; ok {
-		base = b
 	}
 	seen := make(map[string]struct{}, 8)
 	emit := func(f string) {
 		seen[f] = struct{}{}
 	}
 	emit(norm)
-	if _, isMale := maleGivenSet[base]; isMale {
-		appendMaleNameDeclensions(base, emit)
+
+	_, directMale := maleGivenSet[norm]
+	_, directFem := femaleGivenSet[norm]
+
+	switch {
+	case isFemaleHint && directFem:
+		appendFemaleNameDeclensions(norm, emit)
+	case isMaleHint:
+		if directMale {
+			appendMaleNameDeclensions(norm, emit)
+		} else if b, ok := givenFormToBase[norm]; ok {
+			if _, okM := maleGivenSet[b]; okM {
+				appendMaleNameDeclensions(b, emit)
+			}
+		}
+	case directMale || directFem:
+		if directMale {
+			appendMaleNameDeclensions(norm, emit)
+		}
+		if directFem {
+			appendFemaleNameDeclensions(norm, emit)
+		}
+	default:
+		if b, ok := givenFormToBase[norm]; ok {
+			if _, okM := maleGivenSet[b]; okM {
+				appendMaleNameDeclensions(b, emit)
+			}
+			if _, okF := femaleGivenSet[b]; okF {
+				appendFemaleNameDeclensions(b, emit)
+			}
+		}
 	}
-	if _, isFem := femaleGivenSet[base]; isFem {
-		appendFemaleNameDeclensions(base, emit)
-	}
+
 	if len(seen) == 1 {
 		// Unlisted given name fallback
-		appendMaleNameDeclensions(base, emit)
-		appendFemaleNameDeclensions(base, emit)
+		appendMaleNameDeclensions(norm, emit)
+		appendFemaleNameDeclensions(norm, emit)
 	}
 	out := make([]string, 0, len(seen))
 	for f := range seen {

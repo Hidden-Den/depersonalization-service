@@ -52,6 +52,18 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 	}
 
+	var (
+		rs          io.ReadSeeker
+		startPos    int64
+		startPosErr error
+	)
+	if seeker, ok := r.(io.ReadSeeker); ok {
+		startPos, startPosErr = seeker.Seek(0, io.SeekCurrent)
+		if startPosErr == nil {
+			rs = seeker
+		}
+	}
+
 	csvReader, comma, err := NewEncodingAwareCSVReader(r, explicitDelim)
 	if err != nil {
 		return fmt.Errorf("failed to initialize csv reader: %w", err)
@@ -183,10 +195,75 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		return outRow
 	}
 
-	if shouldShuffle || needsPersonIdx {
+	if !shouldShuffle && needsPersonIdx && rs != nil {
+		personIdx := detector.NewPersonIndex()
+		for i := headerIdx + 1; i < len(initialRows); i++ {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			IndexSheetRow(personIdx, colTypes, disabledMap, initialRows[i])
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			record, err := csvReader.Read()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return fmt.Errorf("failed reading csv row: %w", err)
+			}
+			IndexSheetRow(personIdx, colTypes, disabledMap, record)
+		}
+		if _, err := rs.Seek(startPos, io.SeekStart); err != nil {
+			return fmt.Errorf("failed rewinding csv stream: %w", err)
+		}
+		csvReader2, _, err := NewEncodingAwareCSVReader(rs, comma)
+		if err != nil {
+			return fmt.Errorf("failed to reinitialize csv reader: %w", err)
+		}
+		for i := 0; i <= headerIdx; i++ {
+			if _, err := csvReader2.Read(); err != nil {
+				return fmt.Errorf("failed skipping csv header on pass 2: %w", err)
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			record, err := csvReader2.Read()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return fmt.Errorf("failed reading csv row: %w", err)
+			}
+			if err := csvWriter.Write(transformRow(record, personIdx)); err != nil {
+				return fmt.Errorf("failed writing csv row: %w", err)
+			}
+			rowCount++
+			if progressFn != nil && rowCount%50 == 0 {
+				progressFn(rowCount)
+			}
+		}
+		if progressFn != nil && rowCount%50 != 0 {
+			progressFn(rowCount)
+		}
+	} else if shouldShuffle || needsPersonIdx {
 		var rawDataRows [][]string
+		var bufferedBytes int64
 		for i := headerIdx + 1; i < len(initialRows); i++ {
 			rawDataRows = append(rawDataRows, initialRows[i])
+			for _, cell := range initialRows[i] {
+				bufferedBytes += int64(len(cell))
+			}
 		}
 		for {
 			select {
@@ -201,6 +278,12 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 					break
 				}
 				return fmt.Errorf("failed reading csv row: %w", err)
+			}
+			for _, cell := range record {
+				bufferedBytes += int64(len(cell))
+			}
+			if !shouldShuffle && bufferedBytes > maxTXTIndexBufferBytes {
+				return fmt.Errorf("non-seekable csv stream exceeds %d-byte limit for person indexing", maxTXTIndexBufferBytes)
 			}
 			rawDataRows = append(rawDataRows, record)
 		}

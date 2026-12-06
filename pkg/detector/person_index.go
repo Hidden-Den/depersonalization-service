@@ -40,6 +40,27 @@ func NewPersonIndex() *PersonIndex {
 	}
 }
 
+func (idx *PersonIndex) ensureInit() {
+	if idx.bySurname == nil {
+		idx.bySurname = make(map[string][]*personRecord)
+	}
+	if idx.byGiven == nil {
+		idx.byGiven = make(map[string][]*personRecord)
+	}
+	if idx.byPatronymic == nil {
+		idx.byPatronymic = make(map[string][]*personRecord)
+	}
+	if idx.seenCols == nil {
+		idx.seenCols = make(map[string]struct{})
+	}
+	if idx.seenPersons == nil {
+		idx.seenPersons = make(map[string]struct{})
+	}
+	if idx.seenTexts == nil {
+		idx.seenTexts = make(map[string]struct{})
+	}
+}
+
 // Len returns the number of indexed person records. Safe on nil receiver.
 func (idx *PersonIndex) Len() int {
 	if idx == nil {
@@ -94,6 +115,7 @@ func (idx *PersonIndex) AddText(text string) {
 	if idx == nil || !hasAtLeastTwoUpperCyrillic(text) {
 		return
 	}
+	idx.ensureInit()
 	if len(text) <= 512 {
 		if idx.seenTexts != nil {
 			if _, seen := idx.seenTexts[text]; seen {
@@ -129,6 +151,7 @@ func (idx *PersonIndex) AddColumnValue(entityType EntityType, value string) {
 	if idx == nil {
 		return
 	}
+	idx.ensureInit()
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return
@@ -170,6 +193,7 @@ func (idx *PersonIndex) addFIOString(raw string) {
 }
 
 func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
+	idx.ensureInit()
 	pKey := normalizeYo(surname) + "|" + normalizeYo(given) + "|" + normalizeYo(pat) + "|" + string(i1) + string(i2)
 	if _, seen := idx.seenPersons[pKey]; seen {
 		return
@@ -178,13 +202,14 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 		idx.seenPersons[pKey] = struct{}{}
 	}
 	ensureNamesLoaded()
+	gender := detectPersonGender(given, pat)
 	rec := &personRecord{
 		init1: i1,
 		init2: i2,
 	}
 
 	if surname != "" {
-		forms := expandIndexedSurnameForms(surname)
+		forms := expandIndexedSurnameFormsForGender(surname, gender)
 		if len(forms) > 0 {
 			rec.surnameForms = make(map[string]struct{}, len(forms))
 			for _, f := range forms {
@@ -194,7 +219,7 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 		}
 	}
 	if given != "" {
-		gForms := buildGivenNameForms(given)
+		gForms := buildGivenNameFormsForGender(given, gender == genderMale, gender == genderFemale)
 		if len(gForms) > 0 {
 			rec.givenForms = make(map[string]struct{}, len(gForms))
 			for _, f := range gForms {
@@ -414,6 +439,161 @@ func recoverCanonicalSurnameBase(w string) (string, bool) {
 	}
 
 	return w, false
+}
+
+type personGender uint8
+
+const (
+	genderUnknown personGender = iota
+	genderMale
+	genderFemale
+)
+
+func detectPersonGender(given, pat string) personGender {
+	p := normalizeYo(strings.TrimSpace(pat))
+	if p != "" {
+		for _, suf := range []string{
+			"овна", "овны", "овне", "овну", "овной", "овною",
+			"евна", "евны", "евне", "евну", "евной", "евною",
+			"ична", "ичны", "ичне", "ичну", "ичной", "ичною",
+			"кызы", "гызы",
+		} {
+			if strings.HasSuffix(p, suf) {
+				return genderFemale
+			}
+		}
+		for _, suf := range []string{
+			"ович", "овича", "овичу", "овичем", "овиче",
+			"евич", "евича", "евичу", "евичем", "евиче",
+			"ич", "ича", "ичу", "ичем", "иче",
+			"оглы", "уулу", "улы",
+		} {
+			if strings.HasSuffix(p, suf) {
+				return genderMale
+			}
+		}
+	}
+	g := normalizeYo(strings.TrimSpace(given))
+	if g != "" {
+		_, isMaleBase := maleGivenSet[g]
+		_, isFemBase := femaleGivenSet[g]
+		if isMaleBase && !isFemBase {
+			return genderMale
+		}
+		if isFemBase && !isMaleBase {
+			return genderFemale
+		}
+		if base, ok := givenFormToBase[g]; ok {
+			_, m := maleGivenSet[base]
+			_, f := femaleGivenSet[base]
+			if m && !f {
+				return genderMale
+			}
+			if f && !m {
+				return genderFemale
+			}
+		}
+	}
+	return genderUnknown
+}
+
+func filterGenderedSurnameForms(forms []string, g personGender) []string {
+	if g == genderUnknown || len(forms) <= 1 {
+		return forms
+	}
+	isFemPossessive := func(w string) bool {
+		for _, suf := range []string{
+			"ова", "овой", "ову", "овою",
+			"ева", "евой", "еву", "евою",
+			"ина", "иной", "ину", "иною",
+			"ына", "ыной", "ыну", "ыною",
+		} {
+			if strings.HasSuffix(w, suf) {
+				return true
+			}
+		}
+		return false
+	}
+	isMascPossessive := func(w string) bool {
+		for _, suf := range []string{
+			"ов", "овым", "ове",
+			"ев", "евым", "еве",
+			"ин", "иным", "ине",
+			"ын", "ыным", "ыне",
+		} {
+			if strings.HasSuffix(w, suf) {
+				return true
+			}
+		}
+		return false
+	}
+	isFemAdj := func(w string) bool {
+		for _, suf := range []string{"ская", "цкая", "скую", "цкую", "скою", "цкою", "ая", "яя", "ую", "юю"} {
+			if strings.HasSuffix(w, suf) {
+				return true
+			}
+		}
+		return false
+	}
+	isMascAdj := func(w string) bool {
+		for _, suf := range []string{"ский", "цкий", "ского", "цкого", "скому", "цкому", "ским", "цким", "ском", "цком", "ый", "ий", "ого", "ому", "ым", "ом", "его", "ему", "им", "ем"} {
+			if strings.HasSuffix(w, suf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var hasFemPoss, hasMascPoss, hasFemAdj, hasMascAdj bool
+	for _, f := range forms {
+		if isFemPossessive(f) {
+			hasFemPoss = true
+		}
+		if isMascPossessive(f) {
+			hasMascPoss = true
+		}
+		if isFemAdj(f) {
+			hasFemAdj = true
+		}
+		if isMascAdj(f) {
+			hasMascAdj = true
+		}
+	}
+	if !(hasFemPoss && hasMascPoss) && !(hasFemAdj && hasMascAdj) {
+		return forms
+	}
+
+	out := make([]string, 0, len(forms))
+	for _, f := range forms {
+		if hasFemPoss && hasMascPoss {
+			if g == genderFemale && (isMascPossessive(f) || strings.HasSuffix(f, "ы") || strings.HasSuffix(f, "ых") || strings.HasSuffix(f, "ыми")) {
+				continue
+			}
+			if g == genderMale && (isFemPossessive(f) && !strings.HasSuffix(f, "ова") && !strings.HasSuffix(f, "ева") && !strings.HasSuffix(f, "ина") && !strings.HasSuffix(f, "ына") && !strings.HasSuffix(f, "ову") && !strings.HasSuffix(f, "еву") && !strings.HasSuffix(f, "ину") && !strings.HasSuffix(f, "ыну")) {
+				continue
+			}
+		}
+		if hasFemAdj && hasMascAdj {
+			if g == genderFemale && (isMascAdj(f) || strings.HasSuffix(f, "ие") || strings.HasSuffix(f, "их") || strings.HasSuffix(f, "ими") || strings.HasSuffix(f, "ые") || strings.HasSuffix(f, "ых") || strings.HasSuffix(f, "ыми")) {
+				continue
+			}
+			if g == genderMale && (isFemAdj(f) || strings.HasSuffix(f, "ской") || strings.HasSuffix(f, "цкой") || strings.HasSuffix(f, "ой") || strings.HasSuffix(f, "ей") || strings.HasSuffix(f, "ою") || strings.HasSuffix(f, "ею")) {
+				if !strings.HasSuffix(f, "ой") || strings.HasSuffix(f, "ской") || strings.HasSuffix(f, "цкой") {
+					continue
+				}
+			}
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		return forms
+	}
+	return out
+}
+
+func expandIndexedSurnameFormsForGender(raw string, g personGender) []string {
+	forms := expandIndexedSurnameForms(raw)
+	return filterGenderedSurnameForms(forms, g)
 }
 
 func expandIndexedSurnameForms(raw string) []string {

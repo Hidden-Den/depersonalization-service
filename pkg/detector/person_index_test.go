@@ -199,3 +199,33 @@ func TestWRK175_PersonIndex_NilAndDisabled(t *testing.T) {
 		t.Fatalf("expected non-FIO matches preserved when FIO disabled, got %+v", disabledFIO)
 	}
 }
+
+func TestWRK175_PersonIndex_ZeroValueAndGenderedForms(t *testing.T) {
+	t.Run("zero_value_safe", func(t *testing.T) {
+		var idx PersonIndex
+		idx.AddColumnValue(EntityFIO, "Петров Иван Сергеевич")
+		idx.AddText("Дополнительная запись для Сидорова Алексея.")
+		got := fioValues(FindTextMatchesInContext("Уведомить Петрова и Сидорова.", nil, &idx))
+		if !slices.Equal(got, []string{"Петрова", "Сидорова"}) {
+			t.Fatalf("zero-value PersonIndex got %v, want [Петрова Сидорова]", got)
+		}
+	})
+
+	t.Run("shared_name_aleksandra_female_and_male", func(t *testing.T) {
+		idx := NewPersonIndex()
+		idx.AddText("Представитель Смирнова Александра Ивановна. Поручитель Иванов Александр Петрович.")
+		got := fioValues(FindTextMatchesInContext("Документ от Смирновой и Александры Ивановны, а также от Александра Петровича.", nil, idx))
+		if !slices.Equal(got, []string{"Смирновой", "Александры Ивановны", "Александра Петровича"}) {
+			t.Fatalf("gendered given name mismatch: got %v", got)
+		}
+	})
+
+	t.Run("female_surname_does_not_match_male_surname", func(t *testing.T) {
+		idx := NewPersonIndex()
+		idx.AddText("Подписант Смирнова Анна Петровна.")
+		got := fioValues(FindTextMatchesInContext("Передать Смирновой; при этом Смирнов и Смирновым не относятся к ней.", nil, idx))
+		if !slices.Equal(got, []string{"Смирновой"}) {
+			t.Fatalf("female surname should not match masculine Смирнов/Смирновым, got %v", got)
+		}
+	})
+}
