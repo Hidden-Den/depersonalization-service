@@ -348,7 +348,7 @@ func IsFIOValid(s string) bool {
 		return false
 	}
 	for _, p := range parts {
-		if fioStopWords[strings.ToLower(p)] {
+		if fioStopWords[strings.ToLower(p)] || isSalutationWord(p) {
 			return false
 		}
 		subparts := strings.Split(p, "-")
@@ -422,7 +422,7 @@ func IsFIOInitialsValid(match string) bool {
 		}
 	}
 	surnameUpper := strings.ToUpper(strings.Trim(surnamePart, ".,:;!?\"'()[]{} \t"))
-	if nonFIOKeywords[surnameUpper] || addressAbbreviations[surnameUpper] {
+	if nonFIOKeywords[surnameUpper] || addressAbbreviations[surnameUpper] || isSalutationWord(surnamePart) {
 		return false
 	}
 	if dotCount == 1 {
@@ -455,9 +455,13 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	// weak rules only add a match where no other rule has matched yet.
 	weak := false
 	hasCue := false
-	overlapsExisting := func(start, end int) bool {
+	overlapsExisting := func(start, end int, entityType EntityType, val string) bool {
+		preferFIO := entityType == EntityFIO && fioHasInitialsOrPatronymic(val)
 		for _, m := range matches {
 			if start < m.End && m.Start < end {
+				if preferFIO && m.EntityType == EntityFIO && !fioHasInitialsOrPatronymic(m.Value) {
+					continue
+				}
 				return true
 			}
 		}
@@ -499,6 +503,20 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 				end = start + len(val)
 			}
 
+			if entityType == EntityFIO {
+				stripped, offset := stripLeadingSalutations(val)
+				if offset > 0 {
+					if stripped == "" {
+						continue
+					}
+					start += offset
+					val = stripped
+					if validateFunc == nil && len(strings.Fields(val)) < 2 {
+						continue
+					}
+				}
+			}
+
 			if !IsBoundaryAfter(text, end) {
 				continue
 			}
@@ -508,7 +526,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			if entityType == EntityDate && !isDateContextValid(text, start, end, val) {
 				continue
 			}
-			if weak && overlapsExisting(start, end) {
+			if weak && overlapsExisting(start, end, entityType, val) {
 				continue
 			}
 			if validateFunc == nil || validateFunc(text, start, end, val) {
@@ -743,6 +761,29 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	if len(matches) == 1 {
 		return []TextMatch{matches[0].TextMatch}
 	}
+
+	// Among overlapping FIO candidates, prefer one with initials or a patronymic
+	// even if a plain-word FIO candidate starts earlier.
+	filtered := make([]candidateMatch, 0, len(matches))
+	for i, m := range matches {
+		if m.EntityType == EntityFIO && !fioHasInitialsOrPatronymic(m.Value) {
+			beaten := false
+			for j, other := range matches {
+				if i == j || other.EntityType != EntityFIO {
+					continue
+				}
+				if m.Start < other.End && other.Start < m.End && fioHasInitialsOrPatronymic(other.Value) {
+					beaten = true
+					break
+				}
+			}
+			if beaten {
+				continue
+			}
+		}
+		filtered = append(filtered, m)
+	}
+	matches = filtered
 
 	// Filter overlapping matches: prefer earlier start, then longer match,
 	// then explicit cue-based rule over bare format rule, then entity priority.

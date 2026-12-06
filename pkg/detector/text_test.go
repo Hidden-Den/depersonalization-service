@@ -806,3 +806,43 @@ func TestWRK169_PassportSeriesAndExclusionWords(t *testing.T) {
 		t.Errorf("expected PASSPORT when exclusion word > 40 chars before, got %+v", got)
 	}
 }
+
+func TestWRK170_FIORoleOrgPriorityAndSalutations(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{"role_org_initials", "Генеральный директор Сбербанка Краснов Г.О.", []string{"Краснов Г.О."}},
+		{"role_ooo_initials", "директор ООО «Ромашка» Петров П.П.", []string{"Петров П.П."}},
+		{"role_direct_fio", "клиент Иванов Иван", []string{"Иванов Иван"}},
+		{"role_org_only_no_match", "руководитель Отдела Продаж", nil},
+		{"role_org_then_name", "директор Сбербанка Иванов Иван", []string{"Иванов Иван"}},
+		{"overlap_prefer_initials", "Директор Виктории Смирнов А.В.", []string{"Смирнов А.В."}},
+		{"overlap_prefer_patronymic", "Директор Виктории Смирнова Анна Сергеевна", []string{"Смирнова Анна Сергеевна"}},
+		{"salutation_name_patr", "Уважаемый Иван Петрович, сообщаем", []string{"Иван Петрович"}},
+		{"salutation_full_fio", "Уважаемая Анна Сергеевна Петрова!", []string{"Анна Сергеевна Петрова"}},
+		{"salutation_gospodin_initials", "Господину Сидорову П.П.", []string{"Сидорову П.П."}},
+		{"salutation_mnogouvazh", "Многоуважаемая Елена Ивановна, просим", []string{"Елена Ивановна"}},
+		{"salutation_dorogoy", "Дорогой Алексей Смирнов!", []string{"Алексей Смирнов"}},
+		{"salutation_gospozha", "Госпожа Соколова Мария подтвердила", []string{"Соколова Мария"}},
+		{"salutation_g_n", "Г-н Петров И.С. подписал", []string{"Петров И.С."}},
+		{"salutation_g_zha", "Г-жа Иванова Е.А. согласовала", []string{"Иванова Е.А."}},
+		{"salutation_chain", "Уважаемый Г-н Иван Петрович,", []string{"Иван Петрович"}},
+		{"salutation_alone_no_match", "Господин П.П.", nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := detector.FindTextMatches(tc.input)
+			if len(got) != len(tc.want) {
+				t.Fatalf("%q: got %d matches %+v, want %d %v", tc.input, len(got), got, len(tc.want), tc.want)
+			}
+			for i, w := range tc.want {
+				if got[i].EntityType != detector.EntityFIO || got[i].Value != w {
+					t.Errorf("%q[%d]: got (%s, %q), want (FIO, %q)", tc.input, i, got[i].EntityType, got[i].Value, w)
+				}
+			}
+		})
+	}
+}

@@ -36,11 +36,11 @@
       "fn": 0
     },
     "FIO": {
-      "precision": 0.9838709677419355,
-      "recall": 0.953125,
-      "tp": 61,
-      "fp": 1,
-      "fn": 3
+      "precision": 1,
+      "recall": 0.9705882352941176,
+      "tp": 66,
+      "fp": 0,
+      "fn": 2
     },
     "ID_DOC": {
       "precision": 1,
@@ -341,6 +341,7 @@
     "oms-neg-osago",
     "oms-plain",
     "part2-code-not-passport",
+    "part2-fio-overlap-initials",
     "part2-inn10-neg-bik",
     "part2-inn10-neg-contract",
     "part2-inv-not-passport",
@@ -349,6 +350,11 @@
     "part2-org-fio",
     "part2-passport-bare-valid",
     "part2-passport-cued-any-year",
+    "part2-role-dept-neg",
+    "part2-role-direct-fio",
+    "part2-salutation",
+    "part2-salutation-full",
+    "part2-salutation-gospodin",
     "part2-sku-not-passport",
     "part3-moroz",
     "phone-city-5digit",
@@ -378,9 +384,6 @@
     "vehicle-plate-lat",
     "vehicle-vin",
     "vehicle-vin-idts"
-  ],
-  "text_forbid_ids": [
-    "part2-salutation"
   ],
   "columns": {
     "accuracy": 0.9696969696969697,

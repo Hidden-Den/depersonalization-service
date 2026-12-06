@@ -409,7 +409,7 @@ func IsNamePatronymicValid(s string) bool {
 				return false
 			}
 		}
-		if isPersonRoleWord(p) {
+		if isPersonRoleWord(p) || isSalutationWord(p) {
 			return false
 		}
 	}
@@ -429,7 +429,7 @@ func IsNameSurnameValid(s string) bool {
 				return false
 			}
 		}
-		if isPersonRoleWord(p) {
+		if isPersonRoleWord(p) || isSalutationWord(p) {
 			return false
 		}
 	}

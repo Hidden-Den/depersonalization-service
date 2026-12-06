@@ -269,3 +269,8 @@
 {"id":"part2-passport-cued-any-year","text":"паспорт 1234 567890 выдан","expect":[{"type":"PASSPORT","value":"1234 567890"}]}
 {"id":"part2-inn10-neg-contract","text":"договор № 7707083893 от 01.02.2026","expect":[{"type":"DATE","value":"01.02.2026"}],"forbid":["7707083893"]}
 {"id":"part2-inn10-neg-bik","text":"БИК 7707083893 указан в счёте","expect":[],"forbid":["7707083893"]}
+{"id":"part2-role-dept-neg","text":"руководитель Отдела Продаж согласовал","expect":[],"forbid":["Отдела Продаж","руководитель Отдела Продаж"]}
+{"id":"part2-role-direct-fio","text":"клиент Иванов Иван обратился","expect":[{"type":"FIO","value":"Иванов Иван"}],"forbid":["клиент"]}
+{"id":"part2-salutation-full","text":"Уважаемая Анна Сергеевна Петрова!","expect":[{"type":"FIO","value":"Анна Сергеевна Петрова"}],"forbid":["Уважаемая","Уважаемая Анна Сергеевна Петрова"]}
+{"id":"part2-salutation-gospodin","text":"Господину Сидорову П.П. направлено","expect":[{"type":"FIO","value":"Сидорову П.П."}],"forbid":["Господину","Господину Сидорову"]}
+{"id":"part2-fio-overlap-initials","text":"Директор Виктории Смирнов А.В. утвердил","expect":[{"type":"FIO","value":"Смирнов А.В."}],"forbid":["Виктории Смирнов"]}
