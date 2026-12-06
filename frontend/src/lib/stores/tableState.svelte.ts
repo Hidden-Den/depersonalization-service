@@ -1,4 +1,4 @@
-import type { ColumnMode, PreviewRow } from '../types/domain';
+import type { CategoryCount, ColumnMode, PreviewRow } from '../types/domain';
 
 class TableState {
   // Use $state.raw to avoid reactive proxying of large row arrays (thousands of cells)
@@ -6,6 +6,9 @@ class TableState {
   activeSheetIndex = $state<number>(0);
   disabledColumnsBySheet = $state<Record<string, number[]>>({});
   columnModesBySheet = $state<Record<string, Record<number, ColumnMode>>>({});
+  freeTextExclusionsBySheet = $state<Record<string, Record<number, string[]>>>({});
+  openColumnMenu = $state<{ sheet: string; col: number } | null>(null);
+  private freeTextCategoriesCache = new Map<string, CategoryCount[]>();
   columnWidths = $state<number[]>([]);
   isBefore = $state<boolean>(false);
   isFullscreen = $state<boolean>(false);
@@ -67,6 +70,7 @@ class TableState {
   }
 
   setColumnMode(sheetName: string, colIndex: number, mode: ColumnMode): void {
+    const wasManualFreeText = this.columnModesBySheet[sheetName]?.[colIndex] === 'free_text';
     const currentDisabled = this.disabledColumnsBySheet[sheetName] || [];
     if (mode === 'off') {
       if (!currentDisabled.includes(colIndex)) {
@@ -102,6 +106,10 @@ class TableState {
         };
       }
     }
+
+    if (mode === 'off' || (wasManualFreeText && mode !== 'free_text')) {
+      this.clearFreeTextExclusions(sheetName, colIndex);
+    }
   }
 
   getColumnMode(sheetName: string, colIndex: number): ColumnMode {
@@ -118,6 +126,68 @@ class TableState {
       .filter(([, mode]) => mode === 'free_text')
       .map(([col]) => Number(col))
       .sort((a, b) => a - b);
+  }
+
+  freeTextExclusions(sheetName: string, colIndex: number): string[] {
+    return this.freeTextExclusionsBySheet[sheetName]?.[colIndex] || [];
+  }
+
+  freeTextExclusionsForSheet(sheetName: string): Record<number, string[]> {
+    return this.freeTextExclusionsBySheet[sheetName] || {};
+  }
+
+  toggleFreeTextCategory(sheetName: string, colIndex: number, category: string): void {
+    const currentSheet = { ...(this.freeTextExclusionsBySheet[sheetName] || {}) };
+    const currentList = currentSheet[colIndex] || [];
+    const nextList = currentList.includes(category)
+      ? currentList.filter((c) => c !== category)
+      : [...currentList, category];
+
+    if (nextList.length === 0) {
+      delete currentSheet[colIndex];
+    } else {
+      currentSheet[colIndex] = nextList;
+    }
+
+    if (Object.keys(currentSheet).length === 0) {
+      const next = { ...this.freeTextExclusionsBySheet };
+      delete next[sheetName];
+      this.freeTextExclusionsBySheet = next;
+    } else {
+      this.freeTextExclusionsBySheet = {
+        ...this.freeTextExclusionsBySheet,
+        [sheetName]: currentSheet
+      };
+    }
+  }
+
+  clearFreeTextExclusions(sheetName: string, colIndex: number): void {
+    const sheetMap = this.freeTextExclusionsBySheet[sheetName];
+    if (!sheetMap || !(colIndex in sheetMap)) return;
+    const nextSheet = { ...sheetMap };
+    delete nextSheet[colIndex];
+    if (Object.keys(nextSheet).length === 0) {
+      const next = { ...this.freeTextExclusionsBySheet };
+      delete next[sheetName];
+      this.freeTextExclusionsBySheet = next;
+    } else {
+      this.freeTextExclusionsBySheet = {
+        ...this.freeTextExclusionsBySheet,
+        [sheetName]: nextSheet
+      };
+    }
+  }
+
+  setOpenColumnMenu(target: { sheet: string; col: number } | null): void {
+    this.openColumnMenu = target;
+  }
+
+  getCachedFreeTextCategories(filePath: string, sheetName: string, colIndex: number): CategoryCount[] | undefined {
+    return this.freeTextCategoriesCache.get(`${filePath}\0${sheetName}\0${colIndex}`);
+  }
+
+  setCachedFreeTextCategories(filePath: string, sheetName: string, colIndex: number, cats: CategoryCount[]): void {
+    this.freeTextCategoriesCache.set(`${filePath}\0${sheetName}\0${colIndex}`, cats);
   }
 
   setIsBefore(isBefore: boolean): void {
@@ -145,6 +215,9 @@ class TableState {
     this.activeSheetIndex = 0;
     this.disabledColumnsBySheet = {};
     this.columnModesBySheet = {};
+    this.freeTextExclusionsBySheet = {};
+    this.openColumnMenu = null;
+    this.freeTextCategoriesCache.clear();
     this.columnWidths = [];
     this.isBefore = false;
     this.isFullscreen = false;

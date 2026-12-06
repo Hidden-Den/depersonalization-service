@@ -3,7 +3,7 @@
   import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
   import { zoomState } from '../../stores/zoomState.svelte';
-  import { GetSheetRowsWithModes } from '../../api/wails';
+  import { GetSheetRowsWithOptions } from '../../api/wails';
   import type { EntityInfo, PreviewRow } from '../../types/domain';
   import { splitTokens } from '../../utils/tokens';
   import Modal from '../ui/Modal.svelte';
@@ -211,9 +211,19 @@
     tableState.setIsLoadingRows(false);
   });
 
+  function buildPreviewStateKey(sheet: string): string {
+    const ft = tableState.freeTextCols(sheet).join(',');
+    const excl = tableState.freeTextExclusionsForSheet(sheet);
+    const exclPart = Object.keys(excl)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((colKey) => `${colKey}:${[...(excl[Number(colKey)] || [])].sort().join('+')}`)
+      .join(';');
+    return `${ft}|${exclPart}`;
+  }
+
   $effect(() => {
     const currentSheet = sheetName;
-    const currentKey = tableState.freeTextCols(currentSheet).join(',');
+    const currentKey = buildPreviewStateKey(currentSheet);
     if (currentSheet !== lastObservedSheet) {
       lastObservedSheet = currentSheet;
       lastObservedFreeTextKey = currentKey;
@@ -221,8 +231,8 @@
       clearAutoFillTimer();
       loadAttemptCompleted = false;
       tableState.setIsLoadingRows(false);
-      // Switching sheets restores the inspector's rows, which ignore manual modes: reapply them.
-      if (currentKey && appState.currentFilePath) {
+      // Switching sheets restores the inspector's rows, which ignore manual modes/exclusions: reapply them.
+      if (currentKey !== '|' && appState.currentFilePath) {
         untrack(() => {
           refreshPreviewRows();
         });
@@ -250,14 +260,17 @@
     tableState.setIsLoadingRows(false);
     try {
       const count = Math.max(10, Math.min(tableState.previewRows.length, 50));
-      const updatedRows = await GetSheetRowsWithModes(
+      const updatedRows = await GetSheetRowsWithOptions(
         reqPath,
         reqSheet,
         0,
         count,
         appState.currentSalt,
-        disabledCols,
-        tableState.freeTextCols(reqSheet)
+        {
+          disabledCols,
+          freeTextCols: tableState.freeTextCols(reqSheet),
+          freeTextExclusions: tableState.freeTextExclusionsForSheet(reqSheet)
+        }
       );
       if (seq !== fetchSeq || appState.currentFilePath !== reqPath || sheetName !== reqSheet) return;
       if (updatedRows && updatedRows.length > 0) {
@@ -286,14 +299,17 @@
     try {
       const offset = tableState.previewRows.length;
       const limit = 50;
-      const newRows = await GetSheetRowsWithModes(
+      const newRows = await GetSheetRowsWithOptions(
         reqPath,
         reqSheet,
         offset,
         limit,
         appState.currentSalt,
-        disabledCols,
-        tableState.freeTextCols(reqSheet)
+        {
+          disabledCols,
+          freeTextCols: tableState.freeTextCols(reqSheet),
+          freeTextExclusions: tableState.freeTextExclusionsForSheet(reqSheet)
+        }
       );
       if (seq !== fetchSeq || appState.currentFilePath !== reqPath || sheetName !== reqSheet) return;
       if (newRows && newRows.length > 0) {
@@ -361,6 +377,7 @@
           {@const isDisabled = disabledCols.includes(col1Based)}
           {@const title = h && h.trim() ? h : `Колонка ${col1Based}`}
           <th
+            data-col={col1Based}
             style="width: {tableState.columnWidths[col1Based] || 180}px;"
             class="py-3 px-3 font-semibold text-[#1C1917] select-none border-r border-[#F0EFEB] bg-white"
           >

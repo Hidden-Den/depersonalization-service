@@ -13,6 +13,7 @@
   import { copyToClipboard } from '../../services/clipboard';
   import type { PasswordValidationResult } from '../../types/domain';
   import { getDefaultOutputPath, splitPath } from '../../utils/path';
+  import { formatCategoryList } from '../../utils/tokens';
   import Modal from '../ui/Modal.svelte';
   import ModalHeader from '../ui/ModalHeader.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -124,6 +125,52 @@
   });
 
   let lastFilePath = '';
+
+  const activeFreeTextExclusionsBySheet = $derived.by<Record<string, Record<number, string[]>>>(() => {
+    const info = appState.currentFileInfo;
+    if (!info || info.fileType !== 'table') return {};
+    const out: Record<string, Record<number, string[]>> = {};
+    for (const [sheet, cols] of Object.entries(tableState.freeTextExclusionsBySheet)) {
+      const disabled = tableState.disabledColumnsBySheet[sheet] || [];
+      const sheetObj = info.sheets?.find((s) => s.name === sheet);
+      const entities = sheetObj ? sheetObj.entities : info.entities || [];
+      const filtered: Record<number, string[]> = {};
+      for (const [colKey, cats] of Object.entries(cols)) {
+        const colIdx = Number(colKey);
+        if (!cats || cats.length === 0 || disabled.includes(colIdx)) continue;
+        const mode = tableState.getColumnMode(sheet, colIdx);
+        const isAutoFreeText = entities.some((e) => e.columnIndex === colIdx && e.type === 'FREE_TEXT');
+        if (mode === 'free_text' || (mode === 'auto' && isAutoFreeText)) {
+          filtered[colIdx] = cats;
+        }
+      }
+      if (Object.keys(filtered).length > 0) {
+        out[sheet] = filtered;
+      }
+    }
+    return out;
+  });
+
+  const freeTextExclusionWarnings = $derived.by<string[]>(() => {
+    const info = appState.currentFileInfo;
+    if (!info || info.fileType !== 'table') return [];
+    const warnings: string[] = [];
+    for (const [sheet, cols] of Object.entries(activeFreeTextExclusionsBySheet)) {
+      const sheetObj = info.sheets?.find((s) => s.name === sheet);
+      const headers = sheetObj ? sheetObj.headers : info.headers || [];
+      for (const [colKey, cats] of Object.entries(cols)) {
+        const colIdx = Number(colKey);
+        const colName = headers[colIdx - 1]?.trim() || `Колонка ${colIdx}`;
+        const list = formatCategoryList(cats);
+        warnings.push(
+          sheet
+            ? `Лист «${sheet}», столбец «${colName}»: не заменяются ${list}`
+            : `Столбец «${colName}»: не заменяются ${list}`
+        );
+      }
+    }
+    return warnings;
+  });
 
   function replaceFileExtension(filePath: string, newExt: string): string {
     const { dir, baseName, sep } = splitPath(filePath);
@@ -331,6 +378,8 @@
         ? (archivePath.trim() || getDefaultOutputPath(destPath, 'zip'))
         : '';
 
+      const freeTextExclusionsBySheet = activeFreeTextExclusionsBySheet;
+
       const result = await ProcessFileWithOptions({
         inputPath: appState.currentFilePath,
         outputPath: destPath,
@@ -338,6 +387,8 @@
         disabledCols: globalDisabled,
         disabledBySheet,
         columnModesBySheet: Object.keys(columnModesBySheet).length > 0 ? columnModesBySheet : undefined,
+        freeTextExclusionsBySheet:
+          Object.keys(freeTextExclusionsBySheet).length > 0 ? freeTextExclusionsBySheet : undefined,
         createKey: effectiveCreateKey,
         keyPassword: effectiveKeyPassword,
         keyPath: effectiveKeyPath,
@@ -400,6 +451,24 @@
             {/if}
           </span>
         </div>
+
+        {#if freeTextExclusionWarnings.length > 0}
+          <div
+            id="save-freetext-exclusions-warning"
+            role="alert"
+            class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 space-y-1"
+          >
+            <div class="flex items-center gap-1.5 font-semibold text-xs">
+              <Icon name="warning" class="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>Часть персональных данных останется в исходном виде</span>
+            </div>
+            <ul class="space-y-0.5 pl-5 list-disc text-[0.6875rem] text-amber-800 leading-snug">
+              {#each freeTextExclusionWarnings as line}
+                <li>{line}</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
 
         {#if supportedFormats.length > 1}
           <div class="space-y-2 border border-[#E8E7E3] rounded-lg p-3.5 bg-white">
