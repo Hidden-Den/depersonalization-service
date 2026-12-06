@@ -16,17 +16,17 @@
     },
     "DATE": {
       "precision": 1,
-      "recall": 0.45,
-      "tp": 9,
+      "recall": 1,
+      "tp": 20,
       "fp": 0,
-      "fn": 11
+      "fn": 0
     },
     "EMAIL": {
       "precision": 1,
-      "recall": 0.15384615384615385,
-      "tp": 2,
+      "recall": 1,
+      "tp": 13,
       "fp": 0,
-      "fn": 11
+      "fn": 0
     },
     "FIO": {
       "precision": 0.9838709677419355,
@@ -50,11 +50,11 @@
       "fn": 0
     },
     "PHONE": {
-      "precision": 0.6923076923076923,
-      "recall": 0.42857142857142855,
-      "tp": 9,
-      "fp": 4,
-      "fn": 12
+      "precision": 0.9545454545454546,
+      "recall": 1,
+      "tp": 21,
+      "fp": 1,
+      "fn": 0
     },
     "SNILS": {
       "precision": 1,

@@ -35,24 +35,23 @@ var (
 	ReINNPrefixed = regexp.MustCompile(`(?i)(?:ИНН|INN)[:\s№]*\b(\d{10,12})\b`)
 	ReINN10       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{10})`)
 
-	// +7 with any grouping; 7 or 8 grouped 3-3-2-2 or 3-7; or strictly dotted 8.916.123.45.67.
-	// Without "+" the separators stay narrow: the PDF handler also scans raw content
-	// streams, where sequences like "8 595.276 842.0 re" are drawing operands.
-	RePhone         = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\+\s*7[\s\-.]*\(?\s*\d{3}\s*\)?(?:[\s\-.]*\d){7}|[78][\s\-\(]*\d{3}[\s\-\)]*(?:\d{3}[\s\-]*\d{2}[\s\-]*\d{2}|\d{7})|[78]\.\d{3}\.\d{3}\.\d{2}\.\d{2})`)
-	RePhonePrefixed = regexp.MustCompile(`(?i)(?:тел(?:ефон)?|моб\.?|сот\.?|доп\.?\s*тел\.?)[:\s]*((?:\+7|8)?[0-9\s\-\(\)]{10,18})`)
+	// Without "+" the separators stay narrow: pdf_redact_glyphs.go (detectGlyphTerms)
+	// inspects PDF text tokens, where drawing operands like "8 595.276 842.0 re" can appear.
+	RePhone         = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:\+[ \t]*7[ \t\-.]*\(?(?:[ \t]*\d{3}[ \t]*)\)?(?:[ \t\-.]*\d){7}|[78][ \t\-\(]*\d{3}[ \t\-\)]*(?:\d{3}[ \t\-]*\d{2}[ \t\-]*\d{2}|\d{7})|[78]\.\d{3}\.\d{3}\.\d{2}\.\d{2})` + phoneExtPattern + `?)`)
+	RePhonePrefixed = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])` + phoneLabelPattern + `[: \t]*((?:(?:\+\d{1,3}|8)[ \t\-]*)?\(?\d{3,5}\)?(?:[ \t\-]*\d){6,11}` + phoneExtPattern + `?)`)
 
 	ReCard16            = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:\d{4}[\s\-]?){4})`)
 	ReCardGrouped       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}(?:[ \-]\d{4}){3})`)
 	ReBankAccount       = regexp.MustCompile(`(?i)(?:р/с|р/сч|расчетный\s+счет|расчётный\s+счёт|номер\s+счета|лицевой\s+счет|л/с|к/с|к/сч|корр(?:еспондентский)?\.?\s+счет|счет|счёт)[:\s№]*([0-9]{20})`)
 	ReAccountStandalone = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:40[5-8]|30[1-2]|42[3-6])\d{17})`)
 
-	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`)
+	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(` + emailLocalClass + `@(?:` + emailDomainLabel + `\.)+` + emailTLDPattern + `)`)
 
 	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|улы|гызы|инична))`)
 	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
 	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|[А-ЯЁ]\.)\s*[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)`)
 
-	ReDateDMY       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}\.\d{2}\.\d{4})`)
+	ReDateDMY       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_\.])(\d{1,2}\.\d{1,2}\.\d{4})`)
 	ReDateYMD       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}-\d{2}-\d{2})`)
 	ReDateSlash     = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}/\d{2}/\d{4})`)
 	ReDateMonthName = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`)
@@ -450,6 +449,9 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			if entityType == EntityAddress && !isAddressContextValid(text, start, end, val) {
 				continue
 			}
+			if entityType == EntityDate && !isDateContextValid(text, start, end, val) {
+				continue
+			}
 			if weak && overlapsExisting(start, end) {
 				continue
 			}
@@ -510,18 +512,16 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return len(CleanDigits(s)) == 11
 	})
 
-	// 3. Email
+	// 3. Email (Cyrillic/Latin and obfuscated variants)
 	addRegexMatches(ReEmail, 1, EntityEmail, nil)
+	addRegexMatches(ReEmailObfuscated, 1, EntityEmail, nil)
 
-	// 4. Phone
-	addRegexMatches(RePhone, 1, EntityPhone, func(s string) bool {
-		d := CleanDigits(s)
-		return len(d) >= 10 && len(d) <= 11
-	})
-	addRegexMatches(RePhonePrefixed, 1, EntityPhone, func(s string) bool {
-		d := CleanDigits(s)
-		return len(d) >= 10 && len(d) <= 11
-	})
+	// 4. Phone (RU, international E.164, city landlines, prefixed/short local)
+	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid)
+	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
+	addRegexMatches(RePhoneCity, 1, EntityPhone, isCityPhoneValid)
+	addRegexMatches(RePhonePrefixed, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
+	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid)
 
 	// 5. INN
 	addRegexMatches(ReINN12, 1, EntityINN, func(s string) bool {
@@ -571,11 +571,9 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	})
 	weak = false
 
-	// 9. Dates
-	addRegexMatches(ReDateDMY, 1, EntityDate, func(s string) bool {
-		_, err := time.Parse("02.01.2006", s)
-		return err == nil
-	})
+	// 9. Dates (short D.M.YYYY, DD.MM.YY, YMD, slash, month names, birth years)
+	addRegexMatches(ReDateDMY, 1, EntityDate, isDateDMYValid)
+	addRegexMatches(ReDateDMY2, 1, EntityDate, isDateDMY2Valid)
 	addRegexMatches(ReDateYMD, 1, EntityDate, func(s string) bool {
 		_, err := time.Parse("2006-01-02", s)
 		return err == nil
@@ -585,6 +583,8 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return err == nil
 	})
 	addRegexMatches(ReDateMonthName, 1, EntityDate, IsMonthNameDateValid)
+	addRegexMatches(ReDateBirthYearSuffix, 1, EntityDate, nil)
+	addRegexMatches(ReDateBirthYearPrefix, 1, EntityDate, nil)
 
 	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
 	// and no stronger rule (phone, account, passport) already claimed it.
