@@ -13,12 +13,14 @@
     badge?: Snippet;
     /** Справа, перед крестиком: дополнительные кнопки. */
     actions?: Snippet;
+    /** Линия под шапкой. В коротких диалогах её лучше убрать. */
+    divider?: boolean;
   }
 
-  const { titleId, title, onClose, leading, badge, actions }: Props = $props();
+  const { titleId, title, onClose, leading, badge, actions, divider = true }: Props = $props();
 </script>
 
-<div class="flex items-center justify-between gap-3 border-b border-[#F0EFEB] pb-3">
+<div class="flex items-center justify-between gap-3 {divider ? 'border-b border-[#F0EFEB] pb-3' : ''}">
   <div class="flex items-center gap-2.5 min-w-0">
     {@render leading?.()}
     <h2 id={titleId} class="text-sm font-bold text-[#1C1917]">{title}</h2>
