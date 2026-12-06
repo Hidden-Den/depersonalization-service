@@ -207,6 +207,81 @@ func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, neg
 	return posCtx, negCtx
 }
 
+type intervalNode struct {
+	start, end int
+	prio       uint64
+	left       *intervalNode
+	right      *intervalNode
+}
+
+type intervalTreap struct {
+	root  *intervalNode
+	state uint64
+}
+
+func newIntervalTreap() *intervalTreap {
+	return &intervalTreap{state: 0x9e3779b97f4a7c15}
+}
+
+func (t *intervalTreap) nextPrio() uint64 {
+	x := t.state
+	x ^= x << 13
+	x ^= x >> 7
+	x ^= x << 17
+	t.state = x
+	return x
+}
+
+func (t *intervalTreap) overlaps(start, end int) bool {
+	n := t.root
+	for n != nil {
+		if end <= n.start {
+			n = n.left
+		} else if start >= n.end {
+			n = n.right
+		} else {
+			return true
+		}
+	}
+	return false
+}
+
+func rotateRight(y *intervalNode) *intervalNode {
+	x := y.left
+	y.left = x.right
+	x.right = y
+	return x
+}
+
+func rotateLeft(x *intervalNode) *intervalNode {
+	y := x.right
+	x.right = y.left
+	y.left = x
+	return y
+}
+
+func insertIntervalNode(root *intervalNode, start, end int, prio uint64) *intervalNode {
+	if root == nil {
+		return &intervalNode{start: start, end: end, prio: prio}
+	}
+	if start < root.start {
+		root.left = insertIntervalNode(root.left, start, end, prio)
+		if root.left.prio < root.prio {
+			root = rotateRight(root)
+		}
+	} else {
+		root.right = insertIntervalNode(root.right, start, end, prio)
+		if root.right.prio < root.prio {
+			root = rotateLeft(root)
+		}
+	}
+	return root
+}
+
+func (t *intervalTreap) insert(start, end int) {
+	t.root = insertIntervalNode(t.root, start, end, t.nextPrio())
+}
+
 func resolveCandidateOverlaps(cands []scoredCandidate) []scoredCandidate {
 	if len(cands) <= 1 {
 		return cands
@@ -247,15 +322,10 @@ func resolveCandidateOverlaps(cands []scoredCandidate) []scoredCandidate {
 			return cluster[i].Start < cluster[j].Start
 		})
 		pickedStart := len(out)
+		treap := newIntervalTreap()
 		for _, cand := range cluster {
-			overlaps := false
-			for _, a := range out[pickedStart:] {
-				if cand.Start < a.End && a.Start < cand.End {
-					overlaps = true
-					break
-				}
-			}
-			if !overlaps {
+			if !treap.overlaps(cand.Start, cand.End) {
+				treap.insert(cand.Start, cand.End)
 				out = append(out, cand)
 			}
 		}

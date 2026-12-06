@@ -1,8 +1,12 @@
 package detector
 
 import (
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -182,6 +186,12 @@ func TestWRK173_EmbeddedDicts(t *testing.T) {
 		}
 	}
 
+	// Hyphenated surnames with different component form counts must emit mixed inflections.
+	hyphForms := BuildSurnameForms("Петровский-Ковалёв")
+	if !slices.Contains(hyphForms, "петровскому-ковалеву") {
+		t.Errorf("expected petrovskomu-kovalevu in BuildSurnameForms, got %v", hyphForms)
+	}
+
 	// Indeclinables must not generate inflected forms.
 	for _, base := range []string{"Ким", "Цой", "Шоу", "Шевченко", "Зима"} {
 		forms := BuildSurnameForms(base)
@@ -235,15 +245,15 @@ func TestWRK173_EmbeddedDicts(t *testing.T) {
 	}
 }
 
-func TestWRK173_DictMemoryBudget(t *testing.T) {
+func TestWRK173_DictMemoryBudgetHelper(t *testing.T) {
+	if os.Getenv("DEP_TEST_DICT_MEM_SUBPROC") != "1" {
+		return
+	}
 	runtime.GC()
 	var mBefore, mAfter runtime.MemStats
 	runtime.ReadMemStats(&mBefore)
 
-	sur := loadSurnameDict("dict/surnames.txt", 48000)
-	amb := loadSurnameDict("dict/surnames_ambiguous.txt", 2800)
-	male := loadDictLines("dict/given_names_male.txt", 640)
-	female := loadDictLines("dict/given_names_female.txt", 512)
+	ensureNamesLoaded()
 
 	runtime.GC()
 	runtime.ReadMemStats(&mAfter)
@@ -252,14 +262,39 @@ func TestWRK173_DictMemoryBudget(t *testing.T) {
 	if mAfter.HeapAlloc > mBefore.HeapAlloc {
 		retained = mAfter.HeapAlloc - mBefore.HeapAlloc
 	}
-	runtime.KeepAlive(sur)
-	runtime.KeepAlive(amb)
-	runtime.KeepAlive(male)
-	runtime.KeepAlive(female)
+	t.Logf("RETAINED_BYTES=%d surnames=%d ambiguous=%d firstNames=%d",
+		retained, len(dictSurnameForms), len(ambiguousSurnameForms), len(firstNameForms))
+}
 
+func TestWRK173_DictMemoryBudget(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestWRK173_DictMemoryBudgetHelper$")
+	cmd.Env = append(os.Environ(), "DEP_TEST_DICT_MEM_SUBPROC=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("subprocess failed: %v\n%s", err, string(out))
+	}
+	var retained uint64
+	found := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if idx := strings.Index(line, "RETAINED_BYTES="); idx >= 0 {
+			rest := line[idx+len("RETAINED_BYTES="):]
+			fields := strings.Fields(rest)
+			if len(fields) > 0 {
+				v, convErr := strconv.ParseUint(fields[0], 10, 64)
+				if convErr == nil {
+					retained = v
+					found = true
+					break
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("could not parse RETAINED_BYTES from subprocess output:\n%s", string(out))
+	}
 	const limit = 10 * 1024 * 1024 // 10 MB
-	t.Logf("dictionary retained heap: %.2f MB (surnames forms=%d, ambiguous forms=%d)",
-		float64(retained)/(1024*1024), len(sur), len(amb))
+	t.Logf("production ensureNamesLoaded() retained heap: %.2f MB (%d bytes)",
+		float64(retained)/(1024*1024), retained)
 	if retained > limit {
 		t.Errorf("dictionary heap %d bytes exceeds 10 MB limit (%d)", retained, limit)
 	}

@@ -73,8 +73,23 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 	})
 
 	t.Run("phone_outranks_inn10", func(t *testing.T) {
-		// 11-digit phone where a 10-digit slice is a valid INN-10 must remain PHONE.
-		matches := FindTextMatches("звонить 87707083893")
+		// Phone "+7 7707083893" contains a 10-digit valid INN-10 ("7707083893"), so both PHONE
+		// and INN candidates are emitted and overlap resolution must pick PHONE.
+		const sample = "звонить +7 7707083893"
+		cands := FindTextCandidates(sample, nil)
+		var sawPhone, sawINN bool
+		for _, c := range cands {
+			if c.Type == EntityPhone {
+				sawPhone = true
+			}
+			if c.Type == EntityINN {
+				sawINN = true
+			}
+		}
+		if !sawPhone || !sawINN {
+			t.Fatalf("expected both PHONE and INN candidates in %q, got %+v", sample, cands)
+		}
+		matches := FindTextMatches(sample)
 		if len(matches) != 1 || matches[0].EntityType != EntityPhone {
 			t.Fatalf("expected single PHONE match, got %+v", matches)
 		}
@@ -121,13 +136,43 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 
 	t.Run("score_bounds_and_disabled", func(t *testing.T) {
 		cands := FindTextCandidates("ИНН 7707083893, тел. +7 (916) 123-45-67", map[string]bool{"PHONE": true})
+		sawINN := false
 		for _, c := range cands {
 			if c.Score < 0 || c.Score > 1 {
 				t.Errorf("candidate score out of [0,1]: %+v", c)
 			}
+			if c.Type == EntityINN {
+				sawINN = true
+			}
 			if c.Type == EntityPhone {
 				t.Errorf("disabled PHONE should not emit candidates: %+v", c)
 			}
+		}
+		if !sawINN {
+			t.Fatalf("expected at least one INN candidate when only PHONE is disabled, got %+v", cands)
+		}
+	})
+
+	t.Run("resolve_overlaps_large_cluster", func(t *testing.T) {
+		// 2000 overlapping candidates inside a single cluster (all overlap with span [0, 4000)).
+		cands := make([]scoredCandidate, 0, 2001)
+		for i := 0; i < 2000; i++ {
+			cands = append(cands, scoredCandidate{
+				Start: i * 2,
+				End:   i*2 + 3,
+				Type:  EntityFIO,
+				Score: 0.70,
+			})
+		}
+		cands = append(cands, scoredCandidate{
+			Start: 0,
+			End:   4000,
+			Type:  EntityAddress,
+			Score: 0.90,
+		})
+		resolved := resolveCandidateOverlaps(cands)
+		if len(resolved) != 1 || resolved[0].Start != 0 || resolved[0].End != 4000 {
+			t.Fatalf("expected single winning span [0, 4000), got %+v", resolved)
 		}
 	})
 }

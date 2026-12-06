@@ -144,15 +144,9 @@ func BuildSurnameForms(base string) []string {
 		if len(parts) == 2 && hasMinRunes(parts[0], 2) && hasMinRunes(parts[1], 2) {
 			f1 := BuildSurnameForms(parts[0])
 			f2 := BuildSurnameForms(parts[1])
-			for _, x := range f2 {
-				out = appendUniqueForms(out, parts[0]+"-"+x)
-			}
 			for _, y := range f1 {
-				out = appendUniqueForms(out, y+"-"+parts[1])
-			}
-			if len(f1) == len(f2) {
-				for i := range f1 {
-					out = appendUniqueForms(out, f1[i]+"-"+f2[i])
+				for _, x := range f2 {
+					out = appendUniqueForms(out, y+"-"+x)
 				}
 			}
 		}
