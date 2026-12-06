@@ -12,7 +12,7 @@ import (
 // Network identifier (IPv4, IPv6, MAC) and messenger/social account regular expressions and validators (M8).
 var (
 	reIPv4Base = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{1,3}(?:\.\d{1,3}){3})`)
-	reIPv6Cand = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_:])((?:[0-9a-fA-F]{1,4}:|:){2,}[0-9a-fA-F]{0,4}(?:%[a-zA-Z0-9._-]*[a-zA-Z0-9_-])?(?:/\d{1,3})?)`)
+	reIPv6Cand = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_:])((?:[0-9a-fA-F]{1,4}:|:){2,}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4})(?:%[a-zA-Z0-9._-]*[a-zA-Z0-9_-])?(?:/\d{1,3})?)`)
 
 	reMACColon  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_:\-])((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})`)
 	reMACHyphen = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_:\-])((?:[0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2})`)
@@ -25,7 +25,7 @@ var (
 	// ReAccountURL matches unambiguous messenger and social profile URLs without needing a cue word.
 	ReAccountURL = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_./@])((?:https?://)?(?:www\.)?(?:(?:t\.me|telegram\.me)/[a-zA-Z0-9_]{3,64}|vk\.com/[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*|ok\.ru/profile/[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*|instagram\.com/[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*))`)
 
-	reAccountSampleAt = regexp.MustCompile(`^@[a-zA-Z0-9_]{2,32}$`)
+	reAccountSampleAt = regexp.MustCompile(`^@[a-zA-Z0-9_]{5,32}$`)
 	reSimpleLogin     = regexp.MustCompile(`^[a-zA-Z0-9._-]{2,64}$`)
 )
 
@@ -37,7 +37,10 @@ var ipv4RejectWords = map[string]bool{
 }
 
 var ipv4AfterRejectWords = map[string]bool{
-	"версия": true, "вер": true, "ver": true, "version": true, "build": true, "сборка": true,
+	"версия": true, "версии": true, "версией": true, "версию": true, "версиях": true,
+	"вер": true, "ver": true, "version": true,
+	"build": true, "сборка": true, "сборки": true, "сборку": true,
+	"v": true,
 }
 
 var accountCueWords = map[string]bool{
@@ -230,8 +233,14 @@ func isIPv6StringValid(s string) bool {
 	if nonEmpty == 0 {
 		return false
 	}
+	lastPart := parts[len(parts)-1]
+	hasEmbeddedIPv4 := strings.Contains(lastPart, ".")
 	if strings.Contains(core, "::") {
 		if len(parts) < 3 {
+			return false
+		}
+	} else if hasEmbeddedIPv4 {
+		if len(parts) != 7 {
 			return false
 		}
 	} else if len(parts) != 8 {
@@ -356,5 +365,14 @@ func IsSimpleLoginSample(s string) bool {
 	if IsAccountSample(s) {
 		return true
 	}
-	return reSimpleLogin.MatchString(s) && !strings.Contains(s, "@")
+	if !reSimpleLogin.MatchString(s) || strings.Contains(s, "@") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+			return true
+		}
+	}
+	return false
 }

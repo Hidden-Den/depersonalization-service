@@ -710,3 +710,36 @@ func TestWRK167_SpecialCategories(t *testing.T) {
 		t.Errorf("expected empty matches when SPECIAL disabled, got %+v", dis)
 	}
 }
+
+func TestCubicReviewFixes_M8(t *testing.T) {
+	// 1. Birth certificate case-insensitivity and strict Roman numeral validation.
+	lowerBirth := detector.FindTextMatches("свидетельство о рождении iv-мю № 123456")
+	if len(lowerBirth) != 1 || lowerBirth[0].EntityType != detector.EntityIDDoc || lowerBirth[0].Value != "iv-мю № 123456" {
+		t.Errorf("lowercase birth cert failed: %+v", lowerBirth)
+	}
+	if badRoman := detector.FindTextMatches("серия XXXXXX-АБ 123456"); len(badRoman) != 0 {
+		t.Errorf("expected invalid Roman series XXXXXX rejected, got %+v", badRoman)
+	}
+
+	// 2. IPv4-embedded IPv6 addresses.
+	v4inV6 := detector.FindTextMatches("подключение с ::ffff:192.0.2.1")
+	if len(v4inV6) != 1 || v4inV6[0].EntityType != detector.EntityNetID || v4inV6[0].Value != "::ffff:192.0.2.1" {
+		t.Errorf("IPv4-embedded IPv6 failed: %+v", v4inV6)
+	}
+
+	// 3. Inflected version word after IPv4 candidate.
+	if verAfter := detector.FindTextMatches("1.2.3.4 версии ПО"); len(verAfter) != 0 {
+		t.Errorf("expected '1.2.3.4 версии ПО' rejected as IPv4, got %+v", verAfter)
+	}
+
+	// 4. Hyphenated/derived words are not ICD-10 cues, and mixed-case ", Инн" cuts SPECIAL diagnosis cleanly.
+	for _, neg := range []string{"диагноз-исключение I10", "диагнозирование I10"} {
+		if got := detector.FindTextMatches(neg); len(got) != 0 {
+			t.Errorf("%q: expected no matches, got %+v", neg, got)
+		}
+	}
+	diagNoINN := detector.FindTextMatchesWithOptions("Диагноз: астма, Инн 500100732259", map[string]bool{"INN": true})
+	if len(diagNoINN) != 1 || diagNoINN[0].EntityType != detector.EntitySpecial || diagNoINN[0].Value != "астма" {
+		t.Errorf("expected SPECIAL 'астма' trimmed at mixed-case ', Инн', got %+v", diagNoINN)
+	}
+}

@@ -590,7 +590,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return len(CleanDigits(s)) == 9
 	})
 	hasCue = false
-	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, nil)
+	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, IsBirthCertSeriesValid)
 
 	// 6.5. Vehicle identifiers (Russian license plates and explicitly cued VIN)
 	addRegexMatches(ReVehiclePlate, 1, EntityVehicle, nil)

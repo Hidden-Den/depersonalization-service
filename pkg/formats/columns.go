@@ -129,6 +129,18 @@ func isNumericScoreOrRating(s string) bool {
 	return false
 }
 
+func isDigitsAndSeparatorsOnly(s string) bool {
+	hasDigit := false
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			hasDigit = true
+		} else if r != ' ' && r != '\t' && r != '-' {
+			return false
+		}
+	}
+	return hasDigit
+}
+
 func isVersionHeader(header string) bool {
 	h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
 	return strings.Contains(h, "верси") || strings.Contains(h, "сборк") ||
@@ -240,9 +252,13 @@ func detectColumnTypeExact(header string) ColumnType {
 	}
 
 	// 3.6. OMS policy (checked before Passport so "серия и номер полиса ОМС" is ColOMS, not ColPassport).
+	// Exclude other voluntary/unrelated insurance policies (ДМС, ОСАГО, КАСКО, жизнь, имущество) unless OMS/ЕНП is explicit.
+	hasExplicitOMSCue := hasAnyWord(h, "омс", "енп") || strings.Contains(h, "полисомс")
+	hasOtherPolicyType := strings.Contains(h, "осаго") || strings.Contains(h, "каско") ||
+		hasWord(h, "дмс") || strings.Contains(h, "жизн") || strings.Contains(h, "имуществ") ||
+		strings.Contains(h, "турист")
 	if !strings.Contains(h, "осаго") && !strings.Contains(h, "каско") &&
-		(hasAnyWord(h, "полис", "полиса", "полису", "полисом", "полисе", "полисы", "полисов", "омс", "енп") ||
-			strings.Contains(h, "полисомс")) {
+		(hasExplicitOMSCue || (!hasOtherPolicyType && hasAnyWord(h, "полис", "полиса", "полису", "полисом", "полисе", "полисы", "полисов"))) {
 		return ColOMS
 	}
 
@@ -795,16 +811,16 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if reDatePattern.MatchString(v) {
 				dateCount++
 			}
-			if reSNILSPattern.MatchString(v) || detector.ValidateSNILS(v) {
+			if reSNILSPattern.MatchString(v) || (isDigitsAndSeparatorsOnly(v) && detector.ValidateSNILS(v)) {
 				snilsCount++
 			}
 			if rePassportPattern.MatchString(v) {
 				passportCount++
 			}
-			if detector.ValidateINN12(v) {
+			if isDigitsAndSeparatorsOnly(v) && detector.ValidateINN12(v) {
 				innCount++
 			}
-			if len(detector.CleanDigits(v)) == len(v) && detector.ValidateOGRNIP(v) {
+			if isDigitsAndSeparatorsOnly(v) && detector.ValidateOGRNIP(v) {
 				ogrnipCount++
 			}
 			if detector.IsVehiclePlate(v) {

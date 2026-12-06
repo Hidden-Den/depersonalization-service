@@ -1,6 +1,11 @@
 package detector
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
+
+var reCanonicalRoman = regexp.MustCompile(`^(?:C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$`)
 
 // OMS policy and non-passport identity document (ID_DOC) regular expressions (M8).
 var (
@@ -28,10 +33,11 @@ var (
 			`)(?:[ \t:№\-–—]+(?:(?:серия|серии|номер|номера|№|N|no\.?)[ \t:№\-–—]+)*|[ \t]*[:№]\s*)(\d{2}[ \t\-]*(?:(?:№|N|no\.?)[ \t]*)?\d{7})`,
 	)
 
-	// ReIDDocBirthCert matches an unambiguous Russian/Soviet birth certificate series and number
-	// such as "IV-МЮ № 123456" or "II-АБ 654321" (Latin Roman numerals and Cyrillic lookalikes І, Х, С, Л).
+	// ReIDDocBirthCert matches a Russian/Soviet birth certificate series and number
+	// such as "IV-МЮ № 123456" or "II-АБ 654321" (Latin Roman numerals and Cyrillic lookalikes І, Х, С, Л, any case);
+	// series validity is enforced by IsBirthCertSeriesValid.
 	ReIDDocBirthCert = regexp.MustCompile(
-		`(?:^|[^\p{L}\p{N}_])([IVXLCІХСЛ]{1,6}-[А-ЯЁ]{2}(?:[ \t]*№[ \t]*|[ \t]+(?:N[ \t]*)?)\d{6})`,
+		`(?i)(?:^|[^\p{L}\p{N}_])([IVXLCІХСЛ]{1,6}-[А-ЯЁ]{2}(?:[ \t]*№[ \t]*|[ \t]+(?:N[ \t]*)?)\d{6})`,
 	)
 
 	// ReIDDocDriverLicense matches driver's license numbers ("NN NN NNNNNN" or "NN АБ NNNNNN")
@@ -60,3 +66,30 @@ var (
 			`)(?:[ \t:№\-–—]+(?:(?:серия|серии|номер|номера|№|N|no\.?)[ \t:№\-–—]+)*|[ \t]*[:№]\s*)(\d{2}[ \t]*(?:(?:№|N|no\.?)[ \t]*)?\d{7}|\d{9})`,
 	)
 )
+
+// IsBirthCertSeriesValid verifies that the prefix before '-' is a valid Roman numeral (with Cyrillic lookalikes І, Х, С, Л).
+func IsBirthCertSeriesValid(s string) bool {
+	dash := strings.IndexByte(s, '-')
+	if dash <= 0 {
+		return false
+	}
+	var b strings.Builder
+	for _, r := range s[:dash] {
+		switch r {
+		case 'I', 'i', 'І', 'і':
+			b.WriteByte('I')
+		case 'V', 'v':
+			b.WriteByte('V')
+		case 'X', 'x', 'Х', 'х':
+			b.WriteByte('X')
+		case 'L', 'l', 'Л', 'л':
+			b.WriteByte('L')
+		case 'C', 'c', 'С', 'с':
+			b.WriteByte('C')
+		default:
+			return false
+		}
+	}
+	norm := b.String()
+	return len(norm) > 0 && len(norm) <= 6 && reCanonicalRoman.MatchString(norm)
+}

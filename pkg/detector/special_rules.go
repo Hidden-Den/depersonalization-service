@@ -31,7 +31,20 @@ var (
 	)
 
 	specialJoinedICDRe = regexp.MustCompile(`[ \t]+(?:и|или)[ \t]+[A-TV-Z]\d{2}(?:\.\d{1,2})?`)
+
+	specialStopMarkerRe = regexp.MustCompile(
+		`(?i)(?:` +
+			`,\s*(?:инн|снилс|огрн|тел\.?|e-?mail|паспорт|полис|дата|код|адрес|врач|назначен|жалоб|выписан|пациент)` +
+			`|\.\s+(?:дата|срок|врач|тел\.?|телефон|e-?mail|инн|снилс|паспорт|полис|адрес|назначен|лечение|рекомендац|жалоб|пациент)` +
+			`)`,
+	)
 )
+
+var specialICDCueWords = map[string]bool{
+	"диагноз": true, "диагноза": true, "диагнозу": true, "диагнозом": true, "диагнозе": true,
+	"диагнозы": true, "диагнозов": true, "диагнозам": true, "диагнозами": true, "диагнозах": true,
+	"мкб": true, "мкб10": true, "ds": true,
+}
 
 func hasICD10CueBefore(text string, start int) bool {
 	win, winOffset := lastRunesBefore(text, start, 60)
@@ -81,8 +94,14 @@ func hasICD10CueBefore(text string, start int) bool {
 			wEnd += ws
 		}
 		w := strings.ToLower(win[wStart:wEnd])
-		if strings.HasPrefix(w, "диагноз") || strings.HasPrefix(w, "мкб") || w == "ds" {
-			if utf8.RuneCountInString(text[winOffset+wStart:start]) <= 40 {
+		if specialICDCueWords[w] {
+			// Reject hyphenated non-marker compounds like "диагноз-исключение" while keeping "МКБ-10".
+			isHyphenCompound := false
+			if wEnd < len(win) && win[wEnd] == '-' {
+				rAfterDash, _ := utf8.DecodeRuneInString(win[wEnd+1:])
+				isHyphenCompound = unicode.IsLetter(rAfterDash)
+			}
+			if !isHyphenCompound && utf8.RuneCountInString(text[winOffset+wStart:start]) <= 40 {
 				return true
 			}
 		}
@@ -97,24 +116,12 @@ func trimSpecialDiagnosis(s string) string {
 		s = strings.TrimSpace(s[:idx])
 	}
 
-	stopMarkers := []string{
-		", ИНН", ", инн", ", СНИЛС", ", снилс", ", ОГРН", ", огрн",
-		", тел", ", Тел", ", email", ", Email", ", E-mail", ", e-mail",
-		", паспорт", ", Паспорт", ", полис", ", Полис", ", дата", ", Дата",
-		", код", ", Код", ", адрес", ", Адрес", ", врач", ", Врач",
-		", назначен", ", Назначен", ", жалоб", ", Жалоб", ", выписан", ", Выписан",
-		", пациент", ", Пациент",
-		". Дата", ". дата", ". Срок", ". срок", ". Врач", ". врач",
-		". Тел", ". тел", ". Телефон", ". телефон", ". Email", ". email",
-		". ИНН", ". инн", ". СНИЛС", ". снилс", ". Паспорт", ". паспорт",
-		". Полис", ". полис", ". Адрес", ". адрес", ". Назначен", ". назначен",
-		". Лечение", ". лечение", ". Рекомендац", ". рекомендац",
-		". Жалоб", ". жалоб", ". Пациент", ". пациент",
-	}
-	for _, marker := range stopMarkers {
-		if idx := strings.Index(s, marker); idx != -1 {
-			s = strings.TrimSpace(s[:idx])
+	for {
+		loc := specialStopMarkerRe.FindStringIndex(s)
+		if loc == nil {
+			break
 		}
+		s = strings.TrimSpace(s[:loc[0]])
 	}
 
 	if loc := specialFieldBreakRe.FindStringIndex(s); loc != nil {

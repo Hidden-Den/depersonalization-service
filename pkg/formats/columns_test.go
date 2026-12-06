@@ -541,3 +541,24 @@ func TestWRK167_SpecialHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestCubicReviewFixes_ColumnsM8(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"Полис ДМС", []string{"123456789"}, ColUnknown},
+		{"Полис страхования жизни", nil, ColUnknown},
+		{"Полис ОМС", []string{"7754310891000465"}, ColOMS},
+		{"Рег_ОГРНИП", []string{"319 7746 0012 3453", "320-5081-009876-53"}, ColOGRNIP},
+		{"Поле_ник", []string{"@100000000074", "@ivan_petrov88"}, ColAccount},
+		{"Короткие_метки", []string{"@ab", "@xy"}, ColUnknown},
+		{"Логин", []string{"--", ".."}, ColEmail},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}

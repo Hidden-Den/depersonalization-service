@@ -1349,7 +1349,10 @@ func TestInspect_WRK164_OMSIDDocAndAllNewColumnDetails(t *testing.T) {
 		info.Sheets[0].Entities[2].Type != "ID_DOC" || info.Sheets[0].Entities[3].Type != "ID_DOC" {
 		t.Fatalf("unexpected column types: %+v", info.Sheets[0].Entities)
 	}
-	if info.Sheets[0].PreviewRows[0].After[0] != "[ОМС_0001]" || info.Sheets[0].PreviewRows[0].After[1] != "[Документ_0001]" {
+	if info.Sheets[0].PreviewRows[0].After[0] != "[ОМС_0001]" ||
+		info.Sheets[0].PreviewRows[0].After[1] != "[Документ_0001]" ||
+		info.Sheets[0].PreviewRows[0].After[2] != "[Документ_0002]" ||
+		info.Sheets[0].PreviewRows[0].After[3] != "[Документ_0003]" {
 		t.Fatalf("unexpected preview tokens: %+v", info.Sheets[0].PreviewRows[0].After)
 	}
 
