@@ -107,7 +107,7 @@ jobs:
         run: npm --prefix frontend run check
 
       - name: Интерфейс — unit-тесты
-        run: node --test frontend/src/lib/stores/zoomState.test.mjs
+        run: node --test frontend/src/lib/stores/zoomState.test.mjs frontend/src/lib/tour/placement.test.mjs
 
       - name: gofmt
         run: |

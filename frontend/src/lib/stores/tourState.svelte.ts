@@ -1,0 +1,195 @@
+import { PrepareDemoFile } from '../api/wails';
+import { clearCurrentFile, loadFile } from '../services/fileLoader';
+import { TOUR_STEPS, type TourScene, type TourStep } from '../tour/steps';
+import { appState, type AppMode } from './appState.svelte';
+
+const STORAGE_KEY = 'dep_app_tour_done';
+
+function readDone(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeDone(): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, '1');
+  } catch (e) {
+    console.warn('Не удалось сохранить отметку о прохождении обучения:', e);
+  }
+}
+
+class TourState {
+  readonly steps: readonly TourStep[] = TOUR_STEPS;
+  active = $state(false);
+  index = $state(0);
+  /** Тур ждёт подтверждения: у пользователя открыт свой файл, и тур его закроет. */
+  confirmPending = $state(false);
+  /** Идёт подготовка экрана к шагу (загрузка демо и т. п.). */
+  busy = $state(false);
+
+  private demoPath = '';
+  private demoFailed = false;
+  private originalMode: AppMode = 'depersonalize';
+  private sceneSeq = 0;
+
+  get step(): TourStep {
+    return this.steps[this.index] ?? this.steps[0]!;
+  }
+
+  get isFirst(): boolean {
+    return this.index === 0;
+  }
+
+  get isLast(): boolean {
+    return this.index === this.steps.length - 1;
+  }
+
+  /** Автозапуск при первом старте программы. */
+  shouldAutoStart(): boolean {
+    return !readDone();
+  }
+
+  /** Запуск тура. Если открыт пользовательский файл — сначала спрашиваем разрешения его закрыть. */
+  start(): void {
+    if (this.active) return;
+    this.originalMode = appState.currentAppMode;
+    this.index = 0;
+    this.demoFailed = false;
+    this.active = true;
+    const hasUserFile = !!appState.currentFilePath && appState.currentFilePath !== this.demoPath;
+    if (hasUserFile || appState.isFileLoading || appState.isProcessing) {
+      this.confirmPending = true;
+      return;
+    }
+    void this.goTo(0);
+  }
+
+  /** Пользователь согласился закрыть свой файл ради тура. */
+  confirmStart(): void {
+    if (!this.confirmPending) return;
+    this.confirmPending = false;
+    void this.goTo(0);
+  }
+
+  /** Пользователь отказался: ничего не меняем, отметку о прохождении не ставим. */
+  cancelStart(): void {
+    this.confirmPending = false;
+    this.active = false;
+  }
+
+  next(): void {
+    if (this.busy) return;
+    if (this.isLast) {
+      this.finish();
+      return;
+    }
+    void this.goTo(this.nextIndex(this.index, 1));
+  }
+
+  prev(): void {
+    if (this.busy || this.isFirst) return;
+    void this.goTo(this.nextIndex(this.index, -1));
+  }
+
+  /** Завершение или пропуск тура на любом шаге: убираем демо и возвращаем экран как был. */
+  finish(): void {
+    if (!this.active) return;
+    this.sceneSeq++;
+    this.active = false;
+    this.confirmPending = false;
+    this.busy = false;
+    void this.applyScene('done');
+    writeDone();
+  }
+
+  // Если демо не открылось, шаги, которым оно нужно, пропускаем.
+  private nextIndex(from: number, dir: 1 | -1): number {
+    let i = from + dir;
+    while (i > 0 && i < this.steps.length - 1 && this.demoFailed && this.needsDemo(this.steps[i]!.scene)) {
+      i += dir;
+    }
+    return Math.max(0, Math.min(this.steps.length - 1, i));
+  }
+
+  private needsDemo(scene: TourScene): boolean {
+    return scene === 'demo' || scene === 'save';
+  }
+
+  private async goTo(i: number): Promise<void> {
+    const seq = ++this.sceneSeq;
+    this.busy = true;
+    try {
+      await this.applyScene(this.steps[i]!.scene);
+    } finally {
+      if (seq === this.sceneSeq) {
+        this.busy = false;
+      }
+    }
+    if (seq !== this.sceneSeq || !this.active) return;
+    if (this.demoFailed && this.needsDemo(this.steps[i]!.scene)) {
+      // Демо не загрузилось: перескакиваем на ближайший шаг без него.
+      void this.goTo(this.nextIndex(i, 1));
+      return;
+    }
+    this.index = i;
+  }
+
+  private isDemoOpen(): boolean {
+    return !!this.demoPath && appState.currentFilePath === this.demoPath && !!appState.currentFileInfo;
+  }
+
+  private async ensureDemo(): Promise<void> {
+    if (this.isDemoOpen() || this.demoFailed) return;
+    try {
+      this.demoPath = await PrepareDemoFile();
+      const ok = await loadFile(this.demoPath);
+      if (!ok) throw new Error('демо-файл не открылся');
+      appState.hideToast();
+    } catch (err) {
+      console.warn('Онбординг: демо-файл недоступен', err);
+      this.demoFailed = true;
+      appState.showToast('Не удалось открыть демо-файл — покажем остальные шаги без него', 'warning');
+    }
+  }
+
+  private closeDemo(): void {
+    if (this.isDemoOpen() || (this.demoPath && appState.currentFilePath === this.demoPath)) {
+      clearCurrentFile();
+    }
+  }
+
+  private async applyScene(scene: TourScene): Promise<void> {
+    switch (scene) {
+      case 'start':
+        appState.closeSaveModal();
+        this.closeDemo();
+        if (appState.currentFilePath) clearCurrentFile();
+        appState.setMode('depersonalize');
+        break;
+      case 'demo':
+      case 'save':
+        appState.setMode('depersonalize');
+        await this.ensureDemo();
+        if (scene === 'save' && this.isDemoOpen()) {
+          appState.openSaveModal();
+        } else {
+          appState.closeSaveModal();
+        }
+        break;
+      case 'restore':
+        appState.closeSaveModal();
+        appState.setMode('restore');
+        break;
+      case 'done':
+        appState.closeSaveModal();
+        this.closeDemo();
+        appState.setMode(this.originalMode);
+        break;
+    }
+  }
+}
+
+export const tourState = new TourState();

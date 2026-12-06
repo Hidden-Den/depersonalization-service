@@ -2,6 +2,7 @@
   import Icon from '../ui/Icon.svelte';
   import { appState } from '../../stores/appState.svelte';
   import { zoomState } from '../../stores/zoomState.svelte';
+  import { tourState } from '../../stores/tourState.svelte';
 
   const envBadge = $derived.by(() => {
     if (!appState.appInfo) return '...';
@@ -26,7 +27,7 @@
 
   <!-- Controls: Tabs + Audit Log Button + Zoom -->
   <div class="flex items-center gap-2 self-start sm:self-center flex-wrap">
-    <div class="h-7 flex items-center bg-[#F0EFEB] p-0.5 rounded-md text-xs font-medium border border-[#E8E7E3]">
+    <div id="mode-tabs" class="h-7 flex items-center bg-[#F0EFEB] p-0.5 rounded-md text-xs font-medium border border-[#E8E7E3]">
       <button
         id="mode-tab-depersonalize"
         type="button"
@@ -71,6 +72,17 @@
     >
       <Icon name="chat" class="w-3.5 h-3.5 text-stone-500" />
       <span>Поддержка</span>
+    </button>
+
+    <button
+      id="btn-open-tour"
+      type="button"
+      onclick={() => tourState.start()}
+      class="h-7 w-7 bg-white hover:bg-[#FAF9F5] text-stone-500 hover:text-[#1C1917] border border-[#E8E7E3] rounded-md shadow-2xs pressable flex items-center justify-center cursor-pointer"
+      title="Обучение: как пользоваться программой"
+      aria-label="Пройти обучение"
+    >
+      <Icon name="help" class="w-3.5 h-3.5" />
     </button>
 
     <!-- Zoom Controls -->

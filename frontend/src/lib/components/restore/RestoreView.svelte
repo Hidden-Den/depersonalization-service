@@ -301,7 +301,7 @@
     </div>
   {/snippet}
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+  <div id="restore-workspace" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
     {@render fileCard({
       title: 'Файл данных',
       status: dataStatus,

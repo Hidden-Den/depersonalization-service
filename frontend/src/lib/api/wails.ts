@@ -61,6 +61,8 @@ interface DesktopApp {
   GetSupportLink(): Promise<SupportLink>;
   /** Ссылку строит бэкенд: открыть можно только чат поддержки. */
   OpenSupportLink(): Promise<void>;
+  /** Кладёт встроенный демо-файл с вымышленными ПДн во временный каталог и возвращает путь. */
+  PrepareDemoFile(): Promise<string>;
 }
 
 interface WailsRuntime {
@@ -115,6 +117,7 @@ export const GenerateArchivePassword = bind('GenerateArchivePassword');
 export const ValidateArchivePassword = bind('ValidateArchivePassword');
 export const GetSupportLink = bind('GetSupportLink');
 export const OpenSupportLink = bind('OpenSupportLink');
+export const PrepareDemoFile = bind('PrepareDemoFile');
 
 /** Подписка на событие бэкенда. Возвращает функцию отписки. */
 export function EventsOn(eventName: string, callback: (...data: any[]) => void): () => void {

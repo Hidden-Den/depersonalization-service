@@ -6,20 +6,10 @@
   import TableView from './TableView.svelte';
   import TextPreview from './TextPreview.svelte';
   import SaveDialogModal from './SaveDialogModal.svelte';
-
-  let isSaveModalOpen = $state(false);
-
-  function openSaveModal() {
-    isSaveModalOpen = true;
-  }
-
-  function closeSaveModal() {
-    isSaveModalOpen = false;
-  }
 </script>
 
 <div id="depersonalization-view" class="flex-1 flex flex-col gap-6 pb-12">
-  <HeroBanner onOpenSaveModal={openSaveModal} />
+  <HeroBanner onOpenSaveModal={() => appState.openSaveModal()} />
 
   {#if !appState.isFileLoading && appState.currentFileInfo}
     {#if appState.currentFileInfo.sheets && appState.currentFileInfo.sheets.length > 1}
@@ -47,5 +37,5 @@
     {/if}
   {/if}
 
-  <SaveDialogModal isOpen={isSaveModalOpen} onClose={closeSaveModal} />
+  <SaveDialogModal isOpen={appState.showSaveModal} onClose={() => appState.closeSaveModal()} />
 </div>
