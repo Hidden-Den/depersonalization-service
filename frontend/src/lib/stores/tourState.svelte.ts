@@ -2,6 +2,7 @@ import { CleanupDemoFile, PrepareDemoFile } from '../api/wails';
 import { clearCurrentFile, loadFile } from '../services/fileLoader';
 import { TOUR_STEPS, type TourScene, type TourStep } from '../tour/steps';
 import { appState, type AppMode } from './appState.svelte';
+import { tableState } from './tableState.svelte';
 
 const STORAGE_KEY = 'dep_app_tour_done';
 
@@ -122,7 +123,7 @@ class TourState {
     this.active = false;
     this.confirmPending = false;
     this.busy = false;
-    void this.applyScene('done');
+    void this.applyScene('done', this.sceneSeq);
     writeDone();
   }
 
@@ -136,14 +137,14 @@ class TourState {
   }
 
   private needsDemo(scene: TourScene): boolean {
-    return scene === 'demo' || scene === 'save';
+    return scene === 'demo' || scene === 'freetext' || scene === 'save';
   }
 
   private async goTo(i: number): Promise<void> {
     const seq = ++this.sceneSeq;
     this.busy = true;
     try {
-      await this.applyScene(this.steps[i]!.scene);
+      await this.applyScene(this.steps[i]!.scene, seq);
     } finally {
       if (seq === this.sceneSeq) {
         this.busy = false;
@@ -197,7 +198,40 @@ class TourState {
     cleanupDemoFile();
   }
 
-  private async applyScene(scene: TourScene): Promise<void> {
+  private async openFreeTextMenuForTour(seq: number): Promise<void> {
+    const info = appState.currentFileInfo;
+    if (!info) return;
+    const sheetName = info.sheets?.[tableState.activeSheetIndex]?.name || '';
+    const entities = info.sheets?.[tableState.activeSheetIndex]?.entities || info.entities || [];
+    const headers = info.sheets?.[tableState.activeSheetIndex]?.headers || info.headers || [];
+    const ftCol =
+      entities.find((e) => e.type === 'FREE_TEXT')?.columnIndex ||
+      headers.findIndex((h) => h.trim().toLowerCase().includes('коммент')) + 1 ||
+      3;
+
+    const th = document.querySelector<HTMLElement>(`#preview-table th[data-col="${ftCol}"]`);
+    th?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (seq !== this.sceneSeq || !this.active) return;
+
+    tableState.setOpenColumnMenu({ sheet: sheetName, col: ftCol });
+
+    const deadline = performance.now() + 1000;
+    while (performance.now() < deadline) {
+      if (seq !== this.sceneSeq || !this.active) return;
+      const box = document.getElementById('freetext-categories');
+      if (box && box.querySelector('input[type="checkbox"]')) {
+        return;
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+  }
+
+  private async applyScene(scene: TourScene, seq: number): Promise<void> {
+    if (scene !== 'freetext') {
+      tableState.setOpenColumnMenu(null);
+    }
     switch (scene) {
       case 'start':
         appState.closeSaveModal();
@@ -207,13 +241,18 @@ class TourState {
         appState.setMode('depersonalize');
         break;
       case 'demo':
+      case 'freetext':
       case 'save':
         appState.setMode('depersonalize');
         await this.ensureDemo();
+        if (seq !== this.sceneSeq || !this.active) return;
         if (scene === 'save' && this.isDemoOpen()) {
           appState.openSaveModal();
         } else {
           appState.closeSaveModal();
+        }
+        if (scene === 'freetext' && this.isDemoOpen()) {
+          await this.openFreeTextMenuForTour(seq);
         }
         break;
       case 'restore':

@@ -16,6 +16,13 @@ type PreviewRow struct {
 	After  []string `json:"after"`
 }
 
+// CategoryCount holds the number of detected PII fragments of a canonical category
+// inside a free-text column across all data rows.
+type CategoryCount struct {
+	Type  string `json:"type"`
+	Count int    `json:"count"`
+}
+
 // SheetInfo represents metadata, detected entities, and preview rows of an individual sheet in a workbook.
 type SheetInfo struct {
 	Name        string       `json:"name"`

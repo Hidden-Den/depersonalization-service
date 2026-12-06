@@ -124,6 +124,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	}
 	colTypes := ResolveColumnTypesWithSamples(headers, initialRows[headerIdx+1:], options)
 	ApplyColumnModes("", colTypes, options)
+	exclusions := FreeTextExclusions("", options)
 
 	// Build map of disabled columns (1-based index)
 	disabledMap := make(map[int]bool)
@@ -174,7 +175,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				if j < len(colTypes) && !disabledMap[col1Based] {
 					ct = colTypes[j]
 				}
-				newVal, changed := ApplyCell(ts, ct, val, depMap)
+				newVal, changed := ApplyCellExcluding(ts, ct, val, depMap, exclusions[col1Based])
 				outRow[j] = newVal
 
 				if changed && depMap != nil {
@@ -211,7 +212,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				if i < len(colTypes) && !disabledMap[col1Based] {
 					colType = colTypes[i]
 				}
-				newVal, changed := ApplyCell(ts, colType, val, depMap)
+				newVal, changed := ApplyCellExcluding(ts, colType, val, depMap, exclusions[col1Based])
 				outRow[i] = newVal
 
 				if changed && depMap != nil {
@@ -260,7 +261,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				if j < len(colTypes) && !disabledMap[col1Based] {
 					ct = colTypes[j]
 				}
-				newVal, changed := ApplyCell(ts, ct, val, depMap)
+				newVal, changed := ApplyCellExcluding(ts, ct, val, depMap, exclusions[col1Based])
 				outRow[j] = newVal
 
 				if changed && depMap != nil {
@@ -303,7 +304,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				if i < len(colTypes) && !disabledMap[col1Based] {
 					colType = colTypes[i]
 				}
-				newVal, changed := ApplyCell(ts, colType, val, depMap)
+				newVal, changed := ApplyCellExcluding(ts, colType, val, depMap, exclusions[col1Based])
 				outRow[i] = newVal
 
 				if changed && depMap != nil {

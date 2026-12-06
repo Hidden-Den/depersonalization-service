@@ -3,7 +3,7 @@
   import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
   import type { EntityInfo } from '../../types/domain';
-  import { COLUMN_TYPE_NAMES } from '../../utils/tokens';
+  import { COLUMN_TYPE_NAMES, formatCategoryList } from '../../utils/tokens';
 
   const activeSheetName = $derived.by(() => {
     const info = appState.currentFileInfo;
@@ -135,6 +135,8 @@
       >
         {#each displayEntities as ent}
           {@const isDisabled = disabledCols.includes(ent.columnIndex)}
+          {@const excludedCats = !isDisabled && ent.type === 'FREE_TEXT' ? tableState.freeTextExclusions(activeSheetName, ent.columnIndex) : []}
+          {@const excludedLabels = excludedCats.length > 0 ? formatCategoryList(excludedCats) : ''}
           <div
             class="group relative border transition-all cursor-pointer select-none p-3.5 flex flex-col justify-between rounded-lg pressable hover-sheen {isDisabled
               ? 'border-dashed border-stone-300 bg-[#FAF9F5]/70 opacity-60'
@@ -205,6 +207,16 @@
                 {ent.description}
               </span>
             </div>
+
+            {#if excludedLabels}
+              <div
+                class="mt-2 pt-1.5 border-t border-[#F0EFEB] flex items-center gap-1.5 text-[0.6875rem] text-amber-700"
+                title="Не заменяются: {excludedLabels}"
+              >
+                <Icon name="eye-off" class="w-3 h-3 shrink-0" />
+                <span class="truncate">Не заменяются: {excludedLabels}</span>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>

@@ -1,4 +1,4 @@
-import { InspectFile, SelectFile } from '../api/wails';
+import { CancelFreeTextCategories, InspectFile, SelectFile } from '../api/wails';
 import { appState } from '../stores/appState.svelte';
 import { tableState } from '../stores/tableState.svelte';
 
@@ -17,6 +17,8 @@ let loadSequence = 0;
 export async function loadFile(path: string, size?: number): Promise<boolean> {
   if (!path) return false;
   const loadId = ++loadSequence;
+  await CancelFreeTextCategories().catch(() => {});
+  if (loadId !== loadSequence) return false;
 
   const fileName = path.split('/').pop()?.split('\\').pop() || 'файл';
   const sizeStr = size ? formatFileSize(size) : '';
@@ -92,6 +94,7 @@ export async function selectAndLoadFile(): Promise<boolean> {
  */
 export function clearCurrentFile(): void {
   loadSequence++;
+  CancelFreeTextCategories().catch(() => {});
   appState.reset();
   tableState.reset();
 }

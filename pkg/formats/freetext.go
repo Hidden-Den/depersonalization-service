@@ -121,13 +121,18 @@ func isFreeTextByContent(samples []string) bool {
 // from ts, preserving surrounding non-PII text and existing bracketed tokens.
 // Returns the transformed string and unique TokenPair entries in order of appearance.
 func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []TokenPair) {
-	if ts == nil || strings.TrimSpace(val) == "" {
-		return val, nil
-	}
+	return ProcessFreeTextCellExcluding(ts, val, nil)
+}
 
+// FindFreeTextMatches detects PII fragments inside free-text val, filtering overlaps
+// and existing bracketed tokens so counting and replacement operate on the exact same spans.
+func FindFreeTextMatches(val string) []detector.TextMatch {
+	if strings.TrimSpace(val) == "" {
+		return nil
+	}
 	matches := detector.FindTextMatches(val)
 	if len(matches) == 0 {
-		return val, nil
+		return nil
 	}
 
 	existingTokens := reBracketedTokenInText.FindAllStringIndex(val, -1)
@@ -139,17 +144,8 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 		return matches[i].End > matches[j].End
 	})
 
-	type replacement struct {
-		start int
-		end   int
-		token string
-	}
-
-	var reps []replacement
-	var pairs []TokenPair
-	seenTokens := make(map[string]bool)
+	var accepted []detector.TextMatch
 	prevEnd := 0
-
 	for _, m := range matches {
 		if m.Start < 0 || m.End > len(val) || m.Start >= m.End {
 			continue
@@ -167,6 +163,51 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 		if overlapsToken {
 			continue
 		}
+		accepted = append(accepted, m)
+		prevEnd = m.End
+	}
+	return accepted
+}
+
+// ProcessFreeTextCellExcluding replaces detected PII fragments inside val with semantic tokens
+// from ts, except fragments whose normalized category key is present in excluded.
+// Filtering happens after FindTextMatches so weaker rules cannot partially capture excluded spans.
+func ProcessFreeTextCellExcluding(ts *anonymizer.TokenSession, val string, excluded map[string]bool) (string, []TokenPair) {
+	if ts == nil || strings.TrimSpace(val) == "" {
+		return val, nil
+	}
+
+	matches := FindFreeTextMatches(val)
+	if len(matches) == 0 {
+		return val, nil
+	}
+
+	var normExcluded map[string]bool
+	if len(excluded) > 0 {
+		normExcluded = make(map[string]bool, len(excluded))
+		for k, v := range excluded {
+			if v {
+				if nk := NormalizeCategoryKey(k); nk != "" {
+					normExcluded[nk] = true
+				}
+			}
+		}
+	}
+
+	type replacement struct {
+		start int
+		end   int
+		token string
+	}
+
+	var reps []replacement
+	var pairs []TokenPair
+	seenTokens := make(map[string]bool)
+
+	for _, m := range matches {
+		if len(normExcluded) > 0 && normExcluded[NormalizeCategoryKey(string(m.EntityType))] {
+			continue
+		}
 
 		tokenType := EntityTypeToTokenType(string(m.EntityType))
 		token := ts.GenerateToken(tokenType, m.Value)
@@ -182,7 +223,6 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 				Original: m.Value,
 			})
 		}
-		prevEnd = m.End
 	}
 
 	if len(reps) == 0 {
@@ -201,12 +241,18 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 // and records the resulting token mappings into dm (if non-nil).
 // For ColFreeText, only individual PII pairs are written to dm, never the entire cell.
 func ApplyCell(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *depmap.DepMap) (newVal string, changed bool) {
+	return ApplyCellExcluding(ts, colType, val, dm, nil)
+}
+
+// ApplyCellExcluding applies the semantic-token strategy to a single cell value,
+// honoring excluded category keys when colType is ColFreeText (ignored for other column types).
+func ApplyCellExcluding(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *depmap.DepMap, excluded map[string]bool) (newVal string, changed bool) {
 	if strings.TrimSpace(val) == "" || colType == ColUnknown || ts == nil {
 		return val, false
 	}
 
 	if colType == ColFreeText {
-		res, pairs := ProcessFreeTextCell(ts, val)
+		res, pairs := ProcessFreeTextCellExcluding(ts, val, excluded)
 		if len(pairs) == 0 {
 			return val, false
 		}
@@ -227,6 +273,130 @@ func ApplyCell(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *
 		dm.Put(token, val)
 	}
 	return token, true
+}
+
+// NormalizeCategoryKey normalizes a detector entity type string to its canonical uppercase
+// category key, merging synonyms: BIRTHDAY -> DATE, CARD -> BANK_CARD.
+func NormalizeCategoryKey(entityType string) string {
+	s := strings.ToUpper(strings.TrimSpace(entityType))
+	switch s {
+	case string(detector.EntityBirthday):
+		return string(detector.EntityDate)
+	case "CARD":
+		return string(detector.EntityCard)
+	default:
+		return s
+	}
+}
+
+// addCategoryWithSynonyms adds entityType and any synonymous detector entity keys into dst.
+func addCategoryWithSynonyms(dst map[string]bool, entityType string) {
+	canonical := NormalizeCategoryKey(entityType)
+	if canonical == "" {
+		return
+	}
+	dst[canonical] = true
+	switch canonical {
+	case string(detector.EntityDate):
+		dst[string(detector.EntityBirthday)] = true
+	case string(detector.EntityCard):
+		dst["CARD"] = true
+	}
+}
+
+// FreeTextExclusions parses options["free_text_exclusions_by_sheet"] for sheetName
+// into a map of 1-based column index -> normalized excluded category set.
+func FreeTextExclusions(sheetName string, options map[string]interface{}) map[int]map[string]bool {
+	if options == nil {
+		return nil
+	}
+	raw, ok := options["free_text_exclusions_by_sheet"]
+	if !ok || raw == nil {
+		return nil
+	}
+
+	colLists := extractSheetExclusions(sheetName, raw)
+	if len(colLists) == 0 {
+		return nil
+	}
+
+	out := make(map[int]map[string]bool, len(colLists))
+	for colIdx, cats := range colLists {
+		if len(cats) == 0 {
+			continue
+		}
+		set := make(map[string]bool, len(cats))
+		for _, c := range cats {
+			if nk := NormalizeCategoryKey(c); nk != "" {
+				set[nk] = true
+			}
+		}
+		if len(set) > 0 {
+			out[colIdx] = set
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func extractSheetExclusions(sheetName string, raw interface{}) map[int][]string {
+	switch m := raw.(type) {
+	case map[string]map[int][]string:
+		return m[sheetName]
+	case map[string]map[string][]string:
+		sheetMap, ok := m[sheetName]
+		if !ok {
+			return nil
+		}
+		out := make(map[int][]string, len(sheetMap))
+		for k, v := range sheetMap {
+			if idx, err := strconv.Atoi(strings.TrimSpace(k)); err == nil {
+				out[idx] = v
+			}
+		}
+		return out
+	case map[string]interface{}:
+		sheetVal, ok := m[sheetName]
+		if !ok || sheetVal == nil {
+			return nil
+		}
+		switch sm := sheetVal.(type) {
+		case map[int][]string:
+			return sm
+		case map[string][]string:
+			out := make(map[int][]string, len(sm))
+			for k, v := range sm {
+				if idx, err := strconv.Atoi(strings.TrimSpace(k)); err == nil {
+					out[idx] = v
+				}
+			}
+			return out
+		case map[string]interface{}:
+			out := make(map[int][]string, len(sm))
+			for k, v := range sm {
+				idx, err := strconv.Atoi(strings.TrimSpace(k))
+				if err != nil {
+					continue
+				}
+				switch list := v.(type) {
+				case []string:
+					out[idx] = list
+				case []interface{}:
+					strs := make([]string, 0, len(list))
+					for _, itm := range list {
+						if s, ok := itm.(string); ok {
+							strs = append(strs, s)
+						}
+					}
+					out[idx] = strs
+				}
+			}
+			return out
+		}
+	}
+	return nil
 }
 
 // ApplyColumnModes applies per-sheet manual column mode overrides ("free_text", "off", "auto")

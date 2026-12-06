@@ -682,20 +682,9 @@ func getDisabledEntityTypes(options map[string]interface{}) map[string]bool {
 	addVal := func(v interface{}) {
 		switch val := v.(type) {
 		case string:
-			s := strings.ToUpper(strings.TrimSpace(val))
-			disabled[s] = true
-			if s == "CARD" {
-				disabled[string(detector.EntityCard)] = true
-			} else if s == string(detector.EntityCard) {
-				disabled["CARD"] = true
-			}
-			if s == "DATE" {
-				disabled[string(detector.EntityBirthday)] = true
-			} else if s == string(detector.EntityBirthday) {
-				disabled["DATE"] = true
-			}
+			addCategoryWithSynonyms(disabled, val)
 		case detector.EntityType:
-			disabled[strings.ToUpper(string(val))] = true
+			addCategoryWithSynonyms(disabled, string(val))
 		}
 	}
 

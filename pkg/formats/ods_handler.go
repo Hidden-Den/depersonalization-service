@@ -250,6 +250,7 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		headerRowIndex, headers := FindHeaderRow(sampleRows)
 		colTypes := ResolveColumnTypesWithSamples(headers, sampleRows[headerRowIndex+1:], options)
 		ApplyColumnModes(sheet.name, colTypes, options)
+		exclusions := FreeTextExclusions(sheet.name, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := make(map[int]bool)
@@ -328,7 +329,7 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 					continue
 				}
 
-				newVal, changed := ApplyCell(ts, colType, val, dm)
+				newVal, changed := ApplyCellExcluding(ts, colType, val, dm, exclusions[col1Based])
 				if !changed {
 					continue
 				}
@@ -953,6 +954,7 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 		headerRowIndex, headers := FindHeaderRow(sampleRows)
 		colTypes := ResolveColumnTypesWithSamples(headers, sampleRows[headerRowIndex+1:], options)
 		ApplyColumnModes(sheetName, colTypes, options)
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := make(map[int]bool)
@@ -1012,7 +1014,7 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 					continue
 				}
 
-				newVal, changed := ApplyCell(ts, colType, val, dm)
+				newVal, changed := ApplyCellExcluding(ts, colType, val, dm, exclusions[col1Based])
 				if changed {
 					var headerName string
 					if cIdx < len(headers) {
@@ -1051,4 +1053,84 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 	}
 
 	return dm, nil
+}
+
+// ForEachColumnValue streams all data-row cell values in the given 1-based column of sheetName.
+func (h *ODSHandler) ForEachColumnValue(ctx context.Context, r io.ReaderAt, size int64, sheetName string, colIndex int, fn func(string) error) error {
+	if r == nil {
+		return errors.New("reader cannot be nil")
+	}
+	if size <= 0 {
+		return errors.New("invalid file size")
+	}
+	if colIndex < 1 {
+		return fmt.Errorf("invalid column index: %d", colIndex)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return fmt.Errorf("failed to open ods zip: %w", err)
+	}
+	contentBytes, err := readZipEntry(zr, "content.xml")
+	if err != nil {
+		return err
+	}
+	doc, err := parseODSDoc(contentBytes)
+	if err != nil {
+		return fmt.Errorf("failed to parse content.xml: %w", err)
+	}
+	if len(doc.sheets) == 0 {
+		return nil
+	}
+
+	target := doc.sheets[0]
+	if sheetName != "" {
+		found := false
+		for _, s := range doc.sheets {
+			if s.name == sheetName {
+				target = s
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
+	}
+	if len(target.rows) == 0 {
+		return nil
+	}
+
+	sampleLimit := len(target.rows)
+	if sampleLimit > 40 {
+		sampleLimit = 40
+	}
+	sampleRows := make([][]string, sampleLimit)
+	for rIdx := 0; rIdx < sampleLimit; rIdx++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		sampleRows[rIdx] = rowToStrings(target.rows[rIdx])
+	}
+
+	bounds := DetectHeaderBounds(sampleRows, nil)
+	col0 := colIndex - 1
+	for rIdx := bounds.DataStartIdx; rIdx < len(target.rows); rIdx++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		for _, c := range target.rows[rIdx].cells {
+			repeat := extractColumnsRepeated(c.tagBytes)
+			if col0 >= c.colIdx && col0 < c.colIdx+repeat && strings.TrimSpace(c.fullText) != "" {
+				if err := fn(c.fullText); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
 }

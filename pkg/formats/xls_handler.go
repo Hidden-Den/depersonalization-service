@@ -335,6 +335,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		}
 		colTypes := ResolveColumnTypesWithSamples(headers, sample[headerRowIndex+1:], options)
 		ApplyColumnModes(sheetName, colTypes, options)
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
@@ -390,7 +391,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 					if i < len(colTypes) && !disabledMap[col1Based] {
 						colType = colTypes[i]
 					}
-					newVal, changed := ApplyCell(ts, colType, v, dm)
+					newVal, changed := ApplyCellExcluding(ts, colType, v, dm, exclusions[col1Based])
 					dataCells[i] = newVal
 
 					if changed && dm != nil {
@@ -459,4 +460,86 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 	}
 
 	return dm, nil
+}
+
+// ForEachColumnValue streams all data-row cell values in the given 1-based column of sheetName.
+func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName string, colIndex int, fn func(string) error) error {
+	if colIndex < 1 {
+		return fmt.Errorf("invalid column index: %d", colIndex)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open xls file: %w", err)
+	}
+	defer f.Close()
+
+	wb, err := xls.OpenReader(f, "utf-8")
+	if err != nil {
+		return fmt.Errorf("failed to parse xls: %w", err)
+	}
+	if wb == nil {
+		return fmt.Errorf("failed to parse xls workbook: %s", path)
+	}
+
+	numSheets := wb.NumSheets()
+	if numSheets == 0 {
+		return nil
+	}
+
+	var target *xls.WorkSheet
+	for i := 0; i < numSheets; i++ {
+		s := wb.GetSheet(i)
+		if s == nil {
+			continue
+		}
+		if sheetName == "" {
+			target = s
+			break
+		}
+		if s.Name == sheetName {
+			target = s
+			break
+		}
+	}
+	if target == nil {
+		if sheetName != "" {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
+		return nil
+	}
+
+	sheetRows := 0
+	if int(target.MaxRow) > 0 || safeGetXLSRow(target, 0) != nil {
+		sheetRows = int(target.MaxRow) + 1
+	}
+
+	var sample [][]string
+	for r := 0; r < sheetRows && len(sample) < 40; r++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		sample = append(sample, getXLSRowValues(safeGetXLSRow(target, r)))
+	}
+	if len(sample) == 0 {
+		return nil
+	}
+
+	bounds := DetectHeaderBounds(sample, nil)
+	col0 := colIndex - 1
+	for r := bounds.DataStartIdx; r < sheetRows; r++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cols := getXLSRowValues(safeGetXLSRow(target, r))
+		if col0 < len(cols) && strings.TrimSpace(cols[col0]) != "" {
+			if err := fn(cols[col0]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

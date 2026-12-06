@@ -1,3 +1,5 @@
+import type { CategoryCount } from '../types/domain';
+
 export const COLUMN_TYPE_NAMES: Record<string, string> = {
   FIO: 'ФИО',
   LAST_NAME: 'Фамилия',
@@ -17,6 +19,24 @@ export const COLUMN_TYPE_NAMES: Record<string, string> = {
   EMPLOYEE_ID: 'Табель',
   FREE_TEXT: 'Свободный текст'
 };
+
+export const CATEGORY_ORDER: readonly string[] = Object.keys(COLUMN_TYPE_NAMES);
+
+export function sortCategoryCounts(items: CategoryCount[]): CategoryCount[] {
+  return [...items].sort((a, b) => {
+    if (a.count !== b.count) return b.count - a.count;
+    const ia = CATEGORY_ORDER.indexOf(a.type);
+    const ib = CATEGORY_ORDER.indexOf(b.type);
+    if (ia !== -1 && ib !== -1 && ia !== ib) return ia - ib;
+    if (ia !== -1 && ib === -1) return -1;
+    if (ia === -1 && ib !== -1) return 1;
+    return a.type.localeCompare(b.type);
+  });
+}
+
+export function formatCategoryList(types: string[]): string {
+  return types.map((t) => COLUMN_TYPE_NAMES[t] || t).join(', ');
+}
 
 export interface TokenSegment {
   text: string;

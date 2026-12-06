@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
+  import { CancelFreeTextCategories, GetFreeTextCategories } from '../../api/wails';
+  import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
-  import type { ColumnMode } from '../../types/domain';
-  import { COLUMN_TYPE_NAMES } from '../../utils/tokens';
+  import { tourState } from '../../stores/tourState.svelte';
+  import type { CategoryCount, ColumnMode } from '../../types/domain';
+  import { COLUMN_TYPE_NAMES, formatCategoryList, sortCategoryCounts } from '../../utils/tokens';
   import Icon from '../ui/Icon.svelte';
 
   interface Props {
@@ -12,11 +16,19 @@
 
   const { sheetName, col, detectedType }: Props = $props();
 
-  let open = $state(false);
+  let triggerWrapEl: HTMLDivElement | undefined = $state();
   let buttonEl: HTMLButtonElement | undefined = $state();
   let menuEl: HTMLDivElement | undefined = $state();
   let menuTop = $state(0);
   let menuLeft = $state(0);
+  let categories = $state<CategoryCount[]>([]);
+  let loadingCategories = $state(false);
+  let categoriesError = $state(false);
+  let categoriesLoadedForKey = $state('');
+
+  const open = $derived(
+    tableState.openColumnMenu?.sheet === sheetName && tableState.openColumnMenu?.col === col
+  );
 
   const mode = $derived(tableState.getColumnMode(sheetName, col));
   const isFreeTextActive = $derived(
@@ -27,6 +39,11 @@
   );
   const isOff = $derived(mode === 'off');
   const hasManualFreeText = $derived(tableState.freeTextCols(sheetName).includes(col));
+  const excludedList = $derived(tableState.freeTextExclusions(sheetName, col));
+  const excludedLabels = $derived(formatCategoryList(excludedList));
+  const allUnchecked = $derived(
+    categories.length > 0 && categories.every((c) => excludedList.includes(c.type))
+  );
 
   const badgeLabel = $derived.by(() => {
     if (isOff) {
@@ -72,8 +89,14 @@
     menuLeft = left;
   }
 
-  function menuItems(): HTMLButtonElement[] {
-    return menuEl ? Array.from(menuEl.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')) : [];
+  function menuItems(): HTMLElement[] {
+    return menuEl
+      ? Array.from(
+          menuEl.querySelectorAll<HTMLElement>(
+            '[role="menuitemradio"], #freetext-categories input[type="checkbox"]'
+          )
+        )
+      : [];
   }
 
   function focusItem(index: number) {
@@ -84,7 +107,7 @@
 
   function onMenuKeyDown(e: KeyboardEvent) {
     const items = menuItems();
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const current = items.indexOf(document.activeElement as HTMLElement);
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
@@ -103,55 +126,125 @@
         focusItem(items.length - 1);
         break;
       case 'Tab':
-        open = false;
+        closeMenu();
         break;
+    }
+  }
+
+  function closeMenu() {
+    if (open) {
+      tableState.setOpenColumnMenu(null);
     }
   }
 
   function toggleMenu(e: MouseEvent) {
     e.stopPropagation();
     if (open) {
-      open = false;
+      tableState.setOpenColumnMenu(null);
     } else {
       updatePosition();
-      open = true;
+      tableState.setOpenColumnMenu({ sheet: sheetName, col });
     }
   }
 
   function selectMode(next: ColumnMode) {
+    const nextIsFreeText = next === 'free_text' || (next === 'auto' && detectedType === 'FREE_TEXT');
     tableState.setColumnMode(sheetName, col, next);
-    open = false;
+    if (!nextIsFreeText) {
+      tableState.clearFreeTextExclusions(sheetName, col);
+    }
+    tableState.setOpenColumnMenu(null);
     buttonEl?.focus();
   }
 
+  let wasOpen = false;
   $effect(() => {
-    if (!open || !menuEl) return;
-    // Measure the rendered menu for placement, then move focus to the checked item.
+    if (!open || !menuEl) {
+      wasOpen = false;
+      return;
+    }
     updatePosition();
-    const items = menuItems();
-    const checked = items.findIndex((el) => el.getAttribute('aria-checked') === 'true');
-    focusItem(checked >= 0 ? checked : 0);
+    if (!wasOpen) {
+      wasOpen = true;
+      if (!menuEl.contains(document.activeElement)) {
+        const items = menuItems();
+        const checked = items.findIndex((el) => el.getAttribute('aria-checked') === 'true');
+        focusItem(checked >= 0 ? checked : 0);
+      }
+    }
+  });
+
+  $effect(() => {
+    if (!open || !isFreeTextActive) return;
+    const filePath = appState.currentFilePath;
+    if (!filePath) return;
+    const cacheKey = `${filePath}\0${sheetName}\0${col}`;
+    const cached = tableState.getCachedFreeTextCategories(filePath, sheetName, col);
+    if (cached) {
+      categories = cached;
+      categoriesLoadedForKey = cacheKey;
+      loadingCategories = false;
+      categoriesError = false;
+      tick().then(() => updatePosition());
+      return;
+    }
+    if (categoriesLoadedForKey === cacheKey && !categoriesError) return;
+
+    let cancelled = false;
+    loadingCategories = true;
+    categoriesError = false;
+    categories = [];
+    GetFreeTextCategories(filePath, sheetName, col)
+      .then((res) => {
+        if (cancelled || appState.currentFilePath !== filePath) return;
+        const sorted = sortCategoryCounts(res || []);
+        tableState.setCachedFreeTextCategories(filePath, sheetName, col, sorted);
+        categories = sorted;
+        categoriesLoadedForKey = cacheKey;
+        loadingCategories = false;
+        tick().then(() => updatePosition());
+      })
+      .catch((err) => {
+        if (cancelled || appState.currentFilePath !== filePath) return;
+        console.error('Failed to get free-text categories:', err);
+        loadingCategories = false;
+        categoriesError = true;
+        tick().then(() => updatePosition());
+      });
+
+    return () => {
+      cancelled = true;
+      if (loadingCategories) {
+        CancelFreeTextCategories().catch(() => {});
+      }
+    };
   });
 
   $effect(() => {
     if (!open) return;
 
     function onDocMouseDown(e: MouseEvent) {
-      const target = e.target as Node | null;
-      if (buttonEl?.contains(target) || menuEl?.contains(target)) return;
-      open = false;
+      const target = e.target as HTMLElement | null;
+      if (triggerWrapEl?.contains(target) || menuEl?.contains(target)) return;
+      if (target?.closest('#onboarding-tour')) return;
+      closeMenu();
     }
 
     function onDocKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (untrack(() => tourState.active)) return;
         e.stopPropagation();
-        open = false;
+        closeMenu();
         buttonEl?.focus();
       }
     }
 
     function onScrollOrResize() {
-      open = false;
+      if (untrack(() => tourState.active)) {
+        updatePosition();
+        return;
+      }
+      closeMenu();
     }
 
     document.addEventListener('mousedown', onDocMouseDown, true);
@@ -168,18 +261,35 @@
   });
 </script>
 
-<button
-  bind:this={buttonEl}
-  type="button"
-  onclick={toggleMenu}
-  title={badgeTitle}
-  aria-label={badgeTitle}
-  aria-haspopup="menu"
-  aria-expanded={open}
-  class="shrink-0 cursor-pointer text-[0.625rem] px-1.5 py-0.5 rounded font-mono border transition-colors {badgeClass}"
->
-  {badgeLabel}
-</button>
+<div bind:this={triggerWrapEl} class="flex items-center gap-1 shrink-0">
+  <button
+    bind:this={buttonEl}
+    type="button"
+    onclick={toggleMenu}
+    title={badgeTitle}
+    aria-label={badgeTitle}
+    aria-haspopup="menu"
+    aria-expanded={open}
+    class="shrink-0 cursor-pointer text-[0.625rem] px-1.5 py-0.5 rounded font-mono border transition-colors {badgeClass}"
+  >
+    {badgeLabel}
+  </button>
+
+  {#if isFreeTextActive && excludedList.length > 0}
+    <button
+      type="button"
+      onclick={toggleMenu}
+      title="Не заменяются: {excludedLabels}"
+      aria-label="Не заменяются: {excludedLabels}"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      class="shrink-0 cursor-pointer inline-flex items-center gap-0.5 text-[0.625rem] px-1 py-0.5 rounded font-mono border text-amber-700 bg-amber-50 border-amber-200 hover:border-amber-300 transition-colors"
+    >
+      <Icon name="eye-off" class="w-3 h-3 shrink-0" />
+      <span>{excludedList.length}</span>
+    </button>
+  {/if}
+</div>
 
 {#if open}
   <div
@@ -231,5 +341,54 @@
         <Icon name="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={2.5} />
       {/if}
     </button>
+
+    {#if isFreeTextActive}
+      <div id="freetext-categories" class="mt-1 pt-1.5 pb-1 border-t border-[#F0EFEB]">
+        <div class="px-3 pb-1 text-[0.6875rem] font-semibold text-[#78716C] tracking-tight">
+          Что заменять в тексте
+        </div>
+
+        {#if loadingCategories}
+          <div class="px-3 py-1.5 text-[0.6875rem] text-[#78716C] italic">
+            Считаем найденные данные…
+          </div>
+        {:else if categoriesError}
+          <div class="px-3 py-1.5 text-[0.6875rem] text-[#DC2626]">
+            Не удалось определить категории
+          </div>
+        {:else if categories.length === 0}
+          <div class="px-3 py-1.5 text-[0.6875rem] text-[#78716C]">
+            В этом столбце персональные данные не найдены
+          </div>
+        {:else}
+          <div class="max-h-48 overflow-y-auto custom-scrollbar">
+            {#each categories as cat (cat.type)}
+              {@const checked = !excludedList.includes(cat.type)}
+              {@const catLabel = COLUMN_TYPE_NAMES[cat.type] || cat.type}
+              <label class="w-full px-3 py-1 text-left flex items-center justify-between gap-2 hover:bg-[#FAF9F5] cursor-pointer select-none">
+                <span class="flex items-center gap-2 min-w-0">
+                  <input
+                    type="checkbox"
+                    {checked}
+                    onchange={() => tableState.toggleFreeTextCategory(sheetName, col, cat.type)}
+                    class="w-3.5 h-3.5 rounded border-stone-300 accent-[#1C1917] cursor-pointer shrink-0"
+                  />
+                  <span class="truncate text-xs text-[#1C1917]">{catLabel}</span>
+                </span>
+                <span class="text-[0.6875rem] font-mono tabular-nums text-[#78716C] shrink-0">
+                  {cat.count}
+                </span>
+              </label>
+            {/each}
+          </div>
+
+          {#if allUnchecked}
+            <div class="mx-2.5 mt-1.5 px-2 py-1.5 rounded bg-amber-50 border border-amber-200 text-[0.6875rem] text-amber-800 leading-snug">
+              Ни одна категория не заменяется: столбец останется без изменений
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   </div>
 {/if}

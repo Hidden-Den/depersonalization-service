@@ -19,22 +19,23 @@ type PDFRedactionBox struct {
 
 // ProcessOptions specifies options for processing and anonymizing a file.
 type ProcessOptions struct {
-	InputPath          string                    `json:"inputPath"`
-	OutputPath         string                    `json:"outputPath"`
-	Salt               string                    `json:"salt"`
-	Columns            map[string]string         `json:"columns,omitempty"`
-	DisabledCols       []int                     `json:"disabledCols"`
-	DisabledBySheet    map[string][]int          `json:"disabledBySheet"`
-	ColumnModesBySheet map[string]map[int]string `json:"columnModesBySheet,omitempty"`
-	CreateKey          bool                      `json:"createKey"`
-	KeyPassword        string                    `json:"keyPassword"`
-	KeyPath            string                    `json:"keyPath"`
-	ShuffleRows        bool                      `json:"shuffleRows"`
-	CreateArchive      bool                      `json:"createArchive"`
-	ArchivePassword    string                    `json:"archivePassword"`
-	ArchivePath        string                    `json:"archivePath,omitempty"`
-	PDFRedactionBoxes  []PDFRedactionBox         `json:"pdfRedactionBoxes,omitempty"`
-	PDFRedactTerms     []string                  `json:"pdfRedactTerms,omitempty"`
+	InputPath                 string                      `json:"inputPath"`
+	OutputPath                string                      `json:"outputPath"`
+	Salt                      string                      `json:"salt"`
+	Columns                   map[string]string           `json:"columns,omitempty"`
+	DisabledCols              []int                       `json:"disabledCols"`
+	DisabledBySheet           map[string][]int            `json:"disabledBySheet"`
+	ColumnModesBySheet        map[string]map[int]string   `json:"columnModesBySheet,omitempty"`
+	FreeTextExclusionsBySheet map[string]map[int][]string `json:"freeTextExclusionsBySheet,omitempty"`
+	CreateKey                 bool                        `json:"createKey"`
+	KeyPassword               string                      `json:"keyPassword"`
+	KeyPath                   string                      `json:"keyPath"`
+	ShuffleRows               bool                        `json:"shuffleRows"`
+	CreateArchive             bool                        `json:"createArchive"`
+	ArchivePassword           string                      `json:"archivePassword"`
+	ArchivePath               string                      `json:"archivePath,omitempty"`
+	PDFRedactionBoxes         []PDFRedactionBox           `json:"pdfRedactionBoxes,omitempty"`
+	PDFRedactTerms            []string                    `json:"pdfRedactTerms,omitempty"`
 	// PDFKeepBoxes are occurrences the user switched off in the preview: their
 	// text stays even when the same value is redacted elsewhere.
 	PDFKeepBoxes []PDFRedactionBox `json:"pdfKeepBoxes,omitempty"`
@@ -46,4 +47,11 @@ type RestoreOptions struct {
 	KeyPath    string `json:"keyPath"`
 	Password   string `json:"password"`
 	OutputPath string `json:"outputPath"`
+}
+
+// PreviewOptions specifies column controls applied when generating table preview rows.
+type PreviewOptions struct {
+	DisabledCols       []int            `json:"disabledCols"`
+	FreeTextCols       []int            `json:"freeTextCols"`
+	FreeTextExclusions map[int][]string `json:"freeTextExclusions,omitempty"`
 }
