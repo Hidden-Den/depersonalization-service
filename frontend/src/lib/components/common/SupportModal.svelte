@@ -48,7 +48,7 @@
 </script>
 
 {#if appState.showSupportModal}
-  <Modal id="support-modal" labelledby="support-modal-title" onClose={close} class="max-w-sm p-6 gap-4">
+  <Modal id="support-modal" labelledby="support-modal-title" describedby="support-modal-desc" onClose={close} class="max-w-sm p-6 gap-4">
     <div class="flex flex-col gap-1">
       <ModalHeader titleId="support-modal-title" title="Поддержка" onClose={close} divider={false} />
       <p id="support-modal-desc" class="text-xs leading-relaxed text-[#78716C]">
@@ -70,7 +70,7 @@
           <span class="text-xs font-mono text-[#78716C]">Загрузка...</span>
         {/if}
       </div>
-      <span class="text-[0.6875rem] text-[#78716C]">Отсканируйте камерой телефона</span>
+      <span class="text-[0.6875rem] text-[#57534E]">Отсканируйте камерой телефона</span>
     </div>
 
     <div class="flex flex-col gap-2">

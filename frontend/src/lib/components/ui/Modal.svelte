@@ -9,6 +9,8 @@
   interface Props {
     id?: string;
     labelledby?: string;
+    /** id элемента с описанием окна для скринридеров. */
+    describedby?: string;
     label?: string;
     /** Без обработчика окно не закрывается ни Escape, ни кликом по подложке. */
     onClose?: () => void;
@@ -20,6 +22,7 @@
   const {
     id,
     labelledby,
+    describedby,
     label,
     onClose,
     overlayClass = 'bg-black/40 p-4',
@@ -98,6 +101,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby={labelledby}
+    aria-describedby={describedby}
     aria-label={label}
     tabindex="-1"
     class="bg-white border border-[#E8E7E3] rounded-lg shadow-2xl w-full flex flex-col outline-none animate-surface-enter {panelClass}"
