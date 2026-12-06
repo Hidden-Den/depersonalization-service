@@ -187,6 +187,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	hitCount := 0
 	allSingleCovered80 := true
 	categories := make(map[detector.EntityType]int)
+	categoryCells := make(map[detector.EntityType]int)
 
 	for _, s := range samples {
 		v := strings.TrimSpace(s)
@@ -200,15 +201,33 @@ func detectFallbackColumnType(samples []string) ColumnType {
 			continue
 		}
 		hitCount++
+		seenInCell := make(map[detector.EntityType]bool)
 		for _, m := range matches {
-			categories[normalizeEntityCategory(m.EntityType)]++
+			cat := normalizeEntityCategory(m.EntityType)
+			categories[cat]++
+			if !seenInCell[cat] {
+				seenInCell[cat] = true
+				categoryCells[cat]++
+			}
 		}
 		if len(matches) != 1 || nonSpaceRuneCount(matches[0].Value)*5 < nonSpaceRuneCount(v)*4 {
 			allSingleCovered80 = false
 		}
 	}
 
-	if nonEmpty == 0 || hitCount == 0 || (hitCount*2 < nonEmpty && hitCount < 3) {
+	if nonEmpty == 0 || hitCount == 0 {
+		return ColUnknown
+	}
+	significantCategories := 0
+	for _, cellCount := range categoryCells {
+		if cellCount*5 >= nonEmpty {
+			significantCategories++
+		}
+	}
+	if significantCategories >= 2 {
+		return ColFreeText
+	}
+	if hitCount*2 < nonEmpty && hitCount < 3 {
 		return ColUnknown
 	}
 	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {

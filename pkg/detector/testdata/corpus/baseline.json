@@ -386,9 +386,9 @@
     "vehicle-vin-idts"
   ],
   "columns": {
-    "accuracy": 0.9696969696969697,
-    "correct": 96,
-    "total": 99,
+    "accuracy": 1,
+    "correct": 104,
+    "total": 104,
     "passing_ids": [
       "col-account-login-handle",
       "col-account-samples",
@@ -434,7 +434,15 @@
       "col-iddoc-zagran",
       "col-innovator-scores",
       "col-long-nonpii",
+      "col-m9-birthplace",
+      "col-m9-contact-phone",
+      "col-m9-digits10-invalid",
+      "col-m9-inn10-org",
+      "col-m9-mixed-20pct",
       "col-m9-mixed-data",
+      "col-m9-passport-bare-10",
+      "col-m9-snils-invalid-11",
+      "col-m9-snils-valid-11",
       "col-netid-ip",
       "col-netid-mac",
       "col-netid-samples",
