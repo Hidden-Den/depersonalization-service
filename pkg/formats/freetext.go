@@ -117,6 +117,96 @@ func isFreeTextByContent(samples []string) bool {
 	return float64(longCount)/float64(nonEmpty) >= freeTextMinShare
 }
 
+func nonSpaceRuneCount(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
+}
+
+func normalizeEntityCategory(et detector.EntityType) detector.EntityType {
+	return detector.EntityType(NormalizeCategoryKey(string(et)))
+}
+
+func entityTypeToColumnType(et detector.EntityType) ColumnType {
+	switch normalizeEntityCategory(et) {
+	case detector.EntityFIO:
+		return ColFIO
+	case detector.EntityPhone:
+		return ColPhone
+	case detector.EntityEmail:
+		return ColEmail
+	case detector.EntitySNILS:
+		return ColSNILS
+	case detector.EntityINN:
+		return ColINN
+	case detector.EntityPassport:
+		return ColPassport
+	case detector.EntityCard:
+		return ColCard
+	case detector.EntityAddress:
+		return ColAddress
+	case detector.EntityDate:
+		return ColDate
+	case detector.EntityEmployeeID, "TABEL":
+		return ColEmployeeID
+	case detector.EntityGrade:
+		return ColGrade
+	default:
+		return ColUnknown
+	}
+}
+
+// detectFallbackColumnType runs as a safety pass for columns still classified as
+// ColUnknown after structured sample checks and header rules. Using detector.FindTextMatches
+// on sample cells, it upgrades columns with >=50% (or >=3) PII-bearing cells either to a
+// single structured ColumnType (when one category covers >=80% of non-whitespace runes in
+// each matched cell) or to ColFreeText.
+func detectFallbackColumnType(samples []string) ColumnType {
+	if len(samples) == 0 {
+		return ColUnknown
+	}
+	nonEmpty := 0
+	hitCount := 0
+	allSingleCovered80 := true
+	categories := make(map[detector.EntityType]int)
+
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		nonEmpty++
+
+		matches := detector.FindTextMatches(v)
+		if len(matches) == 0 {
+			continue
+		}
+		hitCount++
+		for _, m := range matches {
+			categories[normalizeEntityCategory(m.EntityType)]++
+		}
+		if len(matches) != 1 || nonSpaceRuneCount(matches[0].Value)*5 < nonSpaceRuneCount(v)*4 {
+			allSingleCovered80 = false
+		}
+	}
+
+	if nonEmpty == 0 || hitCount == 0 || (hitCount*2 < nonEmpty && hitCount < 3) {
+		return ColUnknown
+	}
+	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {
+		for cat := range categories {
+			if ct := entityTypeToColumnType(cat); ct != ColUnknown {
+				return ct
+			}
+		}
+	}
+	return ColFreeText
+}
+
 // ProcessFreeTextCell replaces only detected PII fragments inside val with semantic tokens
 // from ts, preserving surrounding non-PII text and existing bracketed tokens.
 // Returns the transformed string and unique TokenPair entries in order of appearance.

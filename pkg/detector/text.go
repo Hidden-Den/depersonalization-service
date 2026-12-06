@@ -35,34 +35,28 @@ var (
 	ReINNPrefixed = regexp.MustCompile(`(?i)(?:ИНН|INN)[:\s№]*\b(\d{10,12})\b`)
 	ReINN10       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{10})`)
 
-	// +7 with any grouping; 7 or 8 grouped 3-3-2-2 or 3-7; or strictly dotted 8.916.123.45.67.
-	// Without "+" the separators stay narrow: the PDF handler also scans raw content
-	// streams, where sequences like "8 595.276 842.0 re" are drawing operands.
-	RePhone         = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\+\s*7[\s\-.]*\(?\s*\d{3}\s*\)?(?:[\s\-.]*\d){7}|[78][\s\-\(]*\d{3}[\s\-\)]*(?:\d{3}[\s\-]*\d{2}[\s\-]*\d{2}|\d{7})|[78]\.\d{3}\.\d{3}\.\d{2}\.\d{2})`)
-	RePhonePrefixed = regexp.MustCompile(`(?i)(?:тел(?:ефон)?|моб\.?|сот\.?|доп\.?\s*тел\.?)[:\s]*((?:\+7|8)?[0-9\s\-\(\)]{10,18})`)
+	// Without "+" the separators stay narrow: pdf_redact_glyphs.go (detectGlyphTerms)
+	// inspects PDF text tokens, where drawing operands like "8 595.276 842.0 re" can appear.
+	RePhone         = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:\+[ \t]*7[ \t\-.]*\(?(?:[ \t]*\d{3}[ \t]*)\)?(?:[ \t\-.]*\d){7}|[78][ \t\-\(]*\d{3}[ \t\-\)]*(?:\d{3}[ \t\-]*\d{2}[ \t\-]*\d{2}|\d{7})|[78]\.\d{3}\.\d{3}\.\d{2}\.\d{2})` + phoneExtPattern + `?)`)
+	RePhonePrefixed = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])` + phoneLabelPattern + `[: \t]*((?:(?:\+\d{1,3}|8)[ \t\-]*)?\(?\d{3,5}\)?(?:[ \t\-]*\d){6,11}` + phoneExtPattern + `?)`)
 
 	ReCard16            = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:\d{4}[\s\-]?){4})`)
 	ReCardGrouped       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}(?:[ \-]\d{4}){3})`)
 	ReBankAccount       = regexp.MustCompile(`(?i)(?:р/с|р/сч|расчетный\s+счет|расчётный\s+счёт|номер\s+счета|лицевой\s+счет|л/с|к/с|к/сч|корр(?:еспондентский)?\.?\s+счет|счет|счёт)[:\s№]*([0-9]{20})`)
 	ReAccountStandalone = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:40[5-8]|30[1-2]|42[3-6])\d{17})`)
 
-	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`)
+	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(` + emailLocalClass + `@(?:` + emailDomainLabel + `\.)+` + emailTLDPattern + `)`)
 
-	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|инична))`)
-	ReFIOPrefixed   = regexp.MustCompile(`(?i:(?:сотрудник(?:а|у|ом|е)?|клиент(?:а|у|ом|е)?|пациент(?:а|у|ом|е)?|фио|работник(?:а|у|ом|е)?|физлиц(?:о|а|у|ом|е)|подписал|сдал|принял|ип|арендодател(?:ь|я|ю|ем|е)|арендатор(?:а|у|ом|е)?|(?:гражданин(?:а|у|ом|е)?|гражданк(?:а|и|е|у|ой))(?:\s+(?:российской\s+федерации|рф))?|предпринимател(?:ь|я|ю|ем|е)|директор(?:а|у|ом|е)?|гендиректор(?:а|у|ом|е)?|руководител(?:ь|я|ю|ем|е)|представител(?:ь|я|ю|ем|е))[:\s]+)([А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){1,2})`)
-	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
-	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s*[А-ЯЁ]\.)\s+[А-ЯЁ][а-яё]+)`)
+	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|улы|гызы|инична))`)
+	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
+	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|[А-ЯЁ]\.)\s*[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)`)
 
-	ReDateDMY       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}\.\d{2}\.\d{4})`)
+	ReDateDMY       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_\.])(\d{1,2}\.\d{1,2}\.\d{4})`)
 	ReDateYMD       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}-\d{2}-\d{2})`)
 	ReDateSlash     = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}/\d{2}/\d{4})`)
 	ReDateMonthName = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`)
 
 	ReAddressPrefixed = regexp.MustCompile(`(?i:(?:зарегистрирован(?:ный|ная|о|ы)?(?:\s+по\s+месту\s+(?:жительства|пребывания|регистрации))?(?:\s+по\s+адресу)?|проживающ(?:ий|ая|ее|ие)?(?:\s+по\s+адресу)?|по\s+месту\s+(?:жительства|пребывания|регистрации)(?:\s+по\s+адресу)?|адрес\s+(?:регистрации|проживания|прописки|местонахождения|объекта|помещения|рег\.?|прож\.?)|фактический\s+адрес|юридический\s+адрес|место\s+(?:жительства|нахождения|регистрации)|по\s+адресу|адрес)[:\s]+)([^\n\r\t;]{12,180})`)
-	// Address without a leading "адрес" word: a city or street followed by
-	// comma-separated street, house, building or flat parts.
-	ReAddressStreet = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?i:г\.|гор\.|город|ул\.|улица|пр-т|пр-кт|проспект|пер\.|переулок|ш\.|шоссе|наб\.|б-р|бульвар)\s*[^,;\n]{2,40}(?:,\s*(?:(?i:ул\.|улица|пр-т|пр-кт|проспект|пер\.|переулок|ш\.|шоссе|наб\.|набережная|б-р|бульвар|мкр\.|пл\.|площадь)\s*[^,;\n]{2,40}|(?i:д\.|дом|корп\.|корпус|стр\.|строение|кв\.|квартира|оф\.|офис|пом\.|помещение)\s*\d+\p{L}?(?:/\d+\p{L}?)?|(?i:лит\.|литера)\s*\p{Lu}))+)`)
-	ReAddressPostal = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{6},\s*(?:г\.|гор\.|город|обл\.|область|край|респ\.|республика)[^\n\r\t;]{10,180})`)
 )
 
 // IsBoundaryAfter checks whether the character immediately following end is a non-word boundary.
@@ -166,12 +160,15 @@ func findAddressIndexes(re *regexp.Regexp, text string) [][]int {
 
 // addressPartPrefixes are lowercase words that may open a comma-separated address part.
 var addressPartPrefixes = []string{
-	"г.", "гор.", "город", "ул.", "улица", "д.", "дом", "кв.", "квартира", "корп.", "корпус", "к.",
-	"стр.", "строение", "лит.", "литер", "оф.", "офис", "пом.", "помещение", "обл.", "область",
-	"р-н", "район", "пос.", "посёлок", "поселок", "п.", "пгт", "с.", "село", "дер.", "деревня", "мкр",
-	"микрорайон", "пр-т", "пр-кт", "проспект", "пр.", "пер.", "переулок", "ш.", "шоссе", "наб.",
-	"набережная", "б-р", "бульвар", "пл.", "площадь", "тупик", "аллея", "проезд", "край", "респ.",
-	"республика", "эт.", "этаж", "каб.", "кабинет", "вл.", "владение", "ком.", "комн.", "комната",
+	"г.", "г", "гор.", "город", "ул.", "ул", "улица", "д.", "д", "дом", "кв.", "кв", "квартира",
+	"корп.", "корп", "корпус", "к.", "стр.", "стр", "строение", "лит.", "лит", "литер", "оф.", "оф", "офис",
+	"пом.", "пом", "помещение", "обл.", "обл", "область", "р-н", "район", "пос.", "пос", "посёлок", "поселок",
+	"п.", "пгт", "рп", "с.", "село", "дер.", "дер", "деревня", "х.", "ст-ца", "снт",
+	"мкр.", "мкр", "микрорайон", "пр-т", "пр-кт", "проспект", "пр-д", "пр.", "пр",
+	"пер.", "пер", "переулок", "ш.", "ш", "шоссе", "наб.", "наб", "набережная",
+	"б-р", "бульвар", "пл.", "пл", "площадь", "тупик", "туп.", "туп", "аллея", "линия",
+	"кв-л", "квартал", "проезд", "край", "респ.", "респ", "республика",
+	"эт.", "эт", "этаж", "каб.", "кабинет", "вл.", "вл", "владение", "ком.", "комн.", "комната",
 }
 
 // cutAtNonAddressPart drops everything from the first comma-separated part that
@@ -225,27 +222,13 @@ func lastWordBefore(s string, end int) string {
 	return s[start:end]
 }
 
-// IsAddressValid verifies whether a candidate address contains typical street or housing keywords.
-func IsAddressValid(s string) bool {
-	s = TrimAddress(s)
-	if len(s) < 10 {
-		return false
-	}
-	lower := strings.ToLower(s)
-	markers := []string{"ул.", "улица", "пр-кт", "проспект", "пер.", "переулок", "д.", "дом", "кв.", "квартира", "корп.", "стр.", "шоссе", "б-р", "офис", "наб.", "набережная", "помещение"}
-	for _, m := range markers {
-		if strings.Contains(lower, m) {
-			return true
-		}
-	}
-	return false
-}
-
 var addressAbbreviations = map[string]bool{
 	"Г": true, "С": true, "Д": true, "П": true, "Р": true, "В": true, "Т": true, "Н": true,
-	"Б": true, "М": true, "УЛ": true, "КВ": true, "СТ": true, "ИМ": true, "ОБЛ": true,
+	"Б": true, "М": true, "Х": true, "О": true, "УЛ": true, "КВ": true, "СТ": true, "ИМ": true, "ОБЛ": true,
 	"ПЕР": true, "ПР": true, "ПЛ": true, "НАБ": true, "Ш": true, "СТР": true, "ЭТ": true,
-	"ОФ": true, "РИС": true, "ТАБЛ": true, "СМ": true, "СР": true, "РУБ": true, "КОП": true,
+	"ОФ": true, "РЕСП": true, "ПГТ": true, "РП": true, "СНТ": true, "ТУП": true, "ПОС": true,
+	"ДЕР": true, "КОРП": true, "ЛИТ": true, "ПОМ": true, "МКР": true, "ВЛ": true,
+	"РИС": true, "ТАБЛ": true, "СМ": true, "СР": true, "РУБ": true, "КОП": true,
 	"ТЫС": true, "МЛН": true, "МЛРД": true, "ТЕЛ": true, "ФАКС": true, "ЭКЗ": true, "ПРИЛ": true,
 }
 
@@ -339,57 +322,68 @@ func IsFIOValid(s string) bool {
 	return true
 }
 
-// IsFIOInitialsValid verifies surname and initials formatting while filtering abbreviations and city names.
-func IsFIOInitialsValid(match string) bool {
+func splitInitialsMatch(match string) (surnamePart, initLetters string, dotCount int, initialsFirst, ok bool) {
 	clean := strings.TrimSpace(match)
-	parts := strings.Fields(clean)
-	if len(parts) < 2 {
-		return false
+	if clean == "" {
+		return "", "", 0, false, false
 	}
-
-	var surnamePart string
 	var initialPart string
-
-	if strings.Contains(parts[0], ".") {
-		initialPart = parts[0]
-		if len(parts) > 2 && strings.Contains(parts[1], ".") {
-			initialPart += parts[1]
-			surnamePart = parts[2]
-		} else {
-			surnamePart = parts[1]
+	if r, size := utf8.DecodeRuneInString(clean); unicode.IsUpper(r) && strings.HasPrefix(clean[size:], ".") {
+		initialsFirst = true
+		pos := 0
+		for count := 0; count < 2 && pos < len(clean); count++ {
+			rest := clean[pos:]
+			trimmed := strings.TrimLeft(rest, " \t")
+			pos += len(rest) - len(trimmed)
+			r0, s0 := utf8.DecodeRuneInString(clean[pos:])
+			if !unicode.IsUpper(r0) || !strings.HasPrefix(clean[pos+s0:], ".") {
+				break
+			}
+			initialPart += string(r0) + "."
+			pos += s0 + 1
 		}
+		surnamePart = strings.TrimSpace(clean[pos:])
 	} else {
+		parts := strings.Fields(clean)
+		if len(parts) < 2 {
+			return "", "", 0, false, false
+		}
 		surnamePart = parts[0]
 		initialPart = strings.Join(parts[1:], "")
 	}
+	if surnamePart == "" || initialPart == "" {
+		return "", "", 0, false, false
+	}
+	dotCount = strings.Count(initialPart, ".")
+	initLetters = strings.ToUpper(strings.Trim(initialPart, ".,:;!?\"'()[]{} \t"))
+	return surnamePart, initLetters, dotCount, initialsFirst, true
+}
 
+// IsFIOInitialsValid verifies surname and initials formatting while filtering abbreviations and city names.
+func IsFIOInitialsValid(match string) bool {
+	surnamePart, initialLetters, dotCount, initialsFirst, ok := splitInitialsMatch(match)
+	if !ok || dotCount == 0 || dotCount > 2 {
+		return false
+	}
+	for _, sp := range strings.Split(surnamePart, "-") {
+		if !isCapitalizedPart(sp) || fioStopWords[strings.ToLower(sp)] {
+			return false
+		}
+	}
 	surnameUpper := strings.ToUpper(strings.Trim(surnamePart, ".,:;!?\"'()[]{} \t"))
 	if nonFIOKeywords[surnameUpper] || addressAbbreviations[surnameUpper] {
 		return false
 	}
-
-	dotCount := strings.Count(initialPart, ".")
 	if dotCount == 1 {
-		initialLetters := strings.ToUpper(strings.Trim(initialPart, ".,:;!?\"'()[]{} \t"))
-		if addressAbbreviations[initialLetters] {
+		// Address prefixes ("Г. Москва", "Д. Берёзовка", "С. Ивановка") put the letter before the noun;
+		// trailing single initials ("Соколова Д.", "Петров С.") are given-name initials after a valid surname.
+		if initialsFirst && addressAbbreviations[initialLetters] {
 			return false
 		}
-		runes := []rune(surnameUpper)
-		if len(runes) < 3 {
-			return false
-		}
-		hasSurnameSuffix := false
-		for _, suffix := range []string{"ОВ", "ОВА", "ЕВ", "ЕВА", "ИН", "ИНА", "ЫН", "ЫНА", "СКИЙ", "СКАЯ", "ЦКИЙ", "ЦКАЯ", "НЫХ", "НИХ", "ИХ", "ИЧ", "ЮК", "УК", "АК", "ЯК", "КО"} {
-			if strings.HasSuffix(surnameUpper, suffix) {
-				hasSurnameSuffix = true
-				break
-			}
-		}
-		if !hasSurnameSuffix {
+		if !IsSurnameForm(surnamePart) {
 			return false
 		}
 	}
-
 	return true
 }
 
@@ -452,6 +446,12 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			if !IsBoundaryAfter(text, end) {
 				continue
 			}
+			if entityType == EntityAddress && !isAddressContextValid(text, start, end, val) {
+				continue
+			}
+			if entityType == EntityDate && !isDateContextValid(text, start, end, val) {
+				continue
+			}
 			if weak && overlapsExisting(start, end) {
 				continue
 			}
@@ -512,18 +512,16 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return len(CleanDigits(s)) == 11
 	})
 
-	// 3. Email
+	// 3. Email (Cyrillic/Latin and obfuscated variants)
 	addRegexMatches(ReEmail, 1, EntityEmail, nil)
+	addRegexMatches(ReEmailObfuscated, 1, EntityEmail, nil)
 
-	// 4. Phone
-	addRegexMatches(RePhone, 1, EntityPhone, func(s string) bool {
-		d := CleanDigits(s)
-		return len(d) >= 10 && len(d) <= 11
-	})
-	addRegexMatches(RePhonePrefixed, 1, EntityPhone, func(s string) bool {
-		d := CleanDigits(s)
-		return len(d) >= 10 && len(d) <= 11
-	})
+	// 4. Phone (RU, international E.164, city landlines, prefixed/short local)
+	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid)
+	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
+	addRegexMatches(RePhoneCity, 1, EntityPhone, isCityPhoneValid)
+	addRegexMatches(RePhonePrefixed, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
+	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid)
 
 	// 5. INN
 	addRegexMatches(ReINN12, 1, EntityINN, func(s string) bool {
@@ -556,24 +554,26 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid)
 	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid)
 
-	// 8. FIO (Full names, prefixes, initials)
-	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFIOValid)
-	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, func(s string) bool {
-		parts := strings.Fields(s)
-		return len(parts) >= 2 && IsFIOValid(s)
-	})
+	// 8. FIO (Full names, Turkic patronymics, role prefixes, initials, Name+Surname / Name+Patronymic, ALL CAPS)
+	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid)
+	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid)
+	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid)
+	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid)
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid)
 	weak = true
+	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil)
+	addRegexMatches(ReFIOInitialsCaps1, 1, EntityFIO, IsCapsFIOInitialsValid)
+	addRegexMatches(ReFIOInitialsCaps2, 1, EntityFIO, IsCapsFIOInitialsValid)
 	addIndexMatches(findNameSurnameWindows(text, 3), EntityFIO, IsNameSurnameValid)
-	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, IsNameSurnameValid)
+	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, func(s string) bool {
+		return IsNameSurnameValid(s) || IsNamePatronymicValid(s)
+	})
 	weak = false
 
-	// 9. Dates
-	addRegexMatches(ReDateDMY, 1, EntityDate, func(s string) bool {
-		_, err := time.Parse("02.01.2006", s)
-		return err == nil
-	})
+	// 9. Dates (short D.M.YYYY, DD.MM.YY, YMD, slash, month names, birth years)
+	addRegexMatches(ReDateDMY, 1, EntityDate, isDateDMYValid)
+	addRegexMatches(ReDateDMY2, 1, EntityDate, isDateDMY2Valid)
 	addRegexMatches(ReDateYMD, 1, EntityDate, func(s string) bool {
 		_, err := time.Parse("2006-01-02", s)
 		return err == nil
@@ -583,6 +583,8 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 		return err == nil
 	})
 	addRegexMatches(ReDateMonthName, 1, EntityDate, IsMonthNameDateValid)
+	addRegexMatches(ReDateBirthYearSuffix, 1, EntityDate, nil)
+	addRegexMatches(ReDateBirthYearPrefix, 1, EntityDate, nil)
 
 	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
 	// and no stronger rule (phone, account, passport) already claimed it.

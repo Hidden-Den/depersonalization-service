@@ -140,3 +140,236 @@ func TestFindTextMatches_AddressDoesNotSwallowSpaceSeparatedPhone(t *testing.T) 
 		t.Fatalf("expected phone after 'Номер телефона:', got %q", gotPhone2)
 	}
 }
+
+func TestWRK160_AddressesAndOffsets(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"nodots_full", "г Москва, ул Ленина, д 5, кв 12", "г Москва, ул Ленина, д 5, кв 12"},
+		{"nodots_region", "обл Московская, г Химки, ул Мира, д 4, стр 1", "обл Московская, г Химки, ул Мира, д 4, стр 1"},
+		{"selo", "с. Ивановка, ул. Центральная, д. 1", "с. Ивановка, ул. Центральная, д. 1"},
+		{"derevnya_full", "деревня Луговая, ул. Новая, д. 4", "деревня Луговая, ул. Новая, д. 4"},
+		{"pos_short", "п. Октябрьский, ул. Школьная, д. 9", "п. Октябрьский, ул. Школьная, д. 9"},
+		{"rp", "рп Свердловский, ул. Советская, д. 2", "рп Свердловский, ул. Советская, д. 2"},
+		{"snt", "снт Берёзка, д. 24", "снт Берёзка, д. 24"},
+		{"region_obl", "Московская обл., г. Химки, ул. Ленина 5-12", "Московская обл., г. Химки, ул. Ленина 5-12"},
+		{"region_resp", "Респ. Татарстан, г. Казань, ул. Баумана, 17", "Респ. Татарстан, г. Казань, ул. Баумана, 17"},
+		{"pr_street", "пр. Мира, д. 12, кв. 5", "пр. Мира, д. 12, кв. 5"},
+		{"proezd_multiword", "г. Москва, пр-д Соломенной Сторожки, д. 4", "г. Москва, пр-д Соломенной Сторожки, д. 4"},
+		{"tupik", "г. Москва, тупик Сиреневый, д. 2", "г. Москва, тупик Сиреневый, д. 2"},
+		{"kv_l", "г. Ангарск, кв-л Северный, д. 3", "г. Ангарск, кв-л Северный, д. 3"},
+		{"linia", "г. Санкт-Петербург, 6-я линия В.О., д. 21", "г. Санкт-Петербург, 6-я линия В.О., д. 21"},
+		{"street_after_russia", "Россия, Москва, Тверская улица, 7", "Россия, Москва, Тверская улица, 7"},
+		{"street_after_prosp", "Ленинский проспект, д. 5", "Ленинский проспект, д. 5"},
+		{"no_house_prefix_pair", "ул. Ленина, 5, 12", "ул. Ленина, 5, 12"},
+		{"postal_with_obl_no_label", "141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72", "141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72"},
+		{"prefixed_with_phone", "Адрес: г. Казань, ул. Баумана, 17 Контактный телефон: +7 (900) 000-00-01", "г. Казань, ул. Баумана, 17"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var got string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityAddress {
+					if tc.text[m.Start:m.End] != m.Value {
+						t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+					}
+					got = m.Value
+					break
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%q: got ADDRESS %q, want %q (all=%+v)", tc.text, got, tc.want, matches)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"city_nodots", "Встреча в г Москва завтра"},
+		{"nodots_no_house", "г Москва, ул Ленина"},
+		{"pr_number", "пр. 3 к договору"},
+		{"punkt_dom", "пункт д. 5 договора"},
+		{"region_alone", "отчёт по Московская обл."},
+		{"city_alone", "проживает в г. Казань постоянно"},
+		{"date_not_house_dot", "г. Москва, ул. Ленина, 12.05.2024"},
+		{"date_not_house_month", "г. Москва, ул. Ленина, 12 марта 2024"},
+	}
+
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			for _, m := range detector.FindTextMatches(tc.text) {
+				if m.EntityType == detector.EntityAddress {
+					t.Errorf("%q: unexpected ADDRESS %q", tc.text, m.Value)
+				}
+			}
+		})
+	}
+}
+
+func TestWRK161_DatesPhonesEmails(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"date_short_single", "дата рождения 3.5.1985", detector.EntityDate, "3.5.1985"},
+		{"date_short_padded_month", "оформлен 3.05.1985 по акту", detector.EntityDate, "3.05.1985"},
+		{"date_short_padded_day", "принят 03.5.1985 на работу", detector.EntityDate, "03.5.1985"},
+		{"date_2digit_1", "родился 03.05.85", detector.EntityDate, "03.05.85"},
+		{"date_2digit_2", "подписано 15.11.98 сторонами", detector.EntityDate, "15.11.98"},
+		{"date_birthyear_compact", "Иванов, 1985 г.р., прибыл", detector.EntityDate, "1985 г.р."},
+		{"date_birthyear_spaced", "Петрова, 1990 г. р., зачислена", detector.EntityDate, "1990 г. р."},
+		{"date_birthyear_full", "Сидоров 1978 года рождения", detector.EntityDate, "1978 года рождения"},
+		{"date_birthyear_prefixed", "Смирнов, г.р. 1982, пропуск", detector.EntityDate, "г.р. 1982"},
+		{"date_birthyear_rod", "Козлов, род. 1975, отметка", detector.EntityDate, "род. 1975"},
+		{"phone_intl_by", "тел. +375 29 123-45-67 (Минск)", detector.EntityPhone, "+375 29 123-45-67"},
+		{"phone_intl_uz", "контакт +998 90 123 45 67", detector.EntityPhone, "+998 90 123 45 67"},
+		{"phone_intl_us", "офис +1 202 555 0100", detector.EntityPhone, "+1 202 555 0100"},
+		{"phone_intl_de", "номер +49 (30) 1234567", detector.EntityPhone, "+49 (30) 1234567"},
+		{"phone_city_msk", "городской (495) 123-45-67", detector.EntityPhone, "(495) 123-45-67"},
+		{"phone_city_5digit", "справка (8352) 12-34-56", detector.EntityPhone, "(8352) 12-34-56"},
+		{"phone_short_1", "тел. 12-34-56", detector.EntityPhone, "12-34-56"},
+		{"phone_short_2", "телефон 123-45-67 добавлен", detector.EntityPhone, "123-45-67"},
+		{"phone_short_3", "т. 45-67-89 дежурный", detector.EntityPhone, "45-67-89"},
+		{"phone_ext_1", "+7 495 123-45-67 доб. 123", detector.EntityPhone, "+7 495 123-45-67 доб. 123"},
+		{"phone_ext_2", "+7 (495) 123-45-67 доб.123", detector.EntityPhone, "+7 (495) 123-45-67 доб.123"},
+		{"phone_ext_3", "+7 812 123-45-67 ext. 12", detector.EntityPhone, "+7 812 123-45-67 ext. 12"},
+		{"email_cyr_rf", "почта иван@почта.рф", detector.EntityEmail, "иван@почта.рф"},
+		{"email_cyr_rf_upper", "почта ИВАН@ПОЧТА.РФ", detector.EntityEmail, "ИВАН@ПОЧТА.РФ"},
+		{"email_cyr_rus", "связь анна.петрова@пример.рус", detector.EntityEmail, "анна.петрова@пример.рус"},
+		{"email_cyr_moscow", "контакт info@город.москва", detector.EntityEmail, "info@город.москва"},
+		{"email_cyr_deti", "школа mail@дети.дети", detector.EntityEmail, "mail@дети.дети"},
+		{"email_cyr_online", "портал user@сайт.онлайн", detector.EntityEmail, "user@сайт.онлайн"},
+		{"email_cyr_site", "клуб admin@тест.сайт", detector.EntityEmail, "admin@тест.сайт"},
+		{"email_cyr_org", "фонд help@добро.орг", detector.EntityEmail, "help@добро.орг"},
+		{"email_obf_bracket", "ivan [at] mail.ru", detector.EntityEmail, "ivan [at] mail.ru"},
+		{"email_obf_paren", "ivan(at)mail.ru", detector.EntityEmail, "ivan(at)mail.ru"},
+		{"email_obf_sobaka", "ivan собака mail.ru", detector.EntityEmail, "ivan собака mail.ru"},
+		{"email_obf_spaces", "ivan @ mail . ru", detector.EntityEmail, "ivan @ mail . ru"},
+		{"email_obf_dot", "ivan.petrov [at] sub [dot] mail.ru", detector.EntityEmail, "ivan.petrov [at] sub [dot] mail.ru"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var got string
+			for _, m := range matches {
+				if m.EntityType == tc.typ {
+					if tc.text[m.Start:m.End] != m.Value {
+						t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+					}
+					got = m.Value
+					break
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%q: got %s %q, want %q (all=%+v)", tc.text, tc.typ, got, tc.want, matches)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+	}{
+		{"date_version_4seg", "версия 1.12.10.20", detector.EntityDate},
+		{"date_version_v", "обновление v2.10.20.1 установлено", detector.EntityDate},
+		{"date_section_4seg", "пункт 12.05.24.1 регламента", detector.EntityDate},
+		{"date_invalid_cal", "ошибка 31.02.85 в таблице", detector.EntityDate},
+		{"date_ordinary_year", "отчёт за 2025 год", detector.EntityDate},
+		{"phone_neg_sum", "сумма 12-34-56 руб.", detector.EntityPhone},
+		{"phone_neg_sku", "артикул 123-45-67 на складе", detector.EntityPhone},
+		{"phone_neg_art_t", "арт. 12-34-56 на складе", detector.EntityPhone},
+		{"phone_neg_short_plus7", "значение +7 12 3456", detector.EntityPhone},
+		{"email_neg_sobaka", "наша собака лает во дворе", detector.EntityEmail},
+		{"email_neg_mention", "пиши @ivan. Хорошо", detector.EntityEmail},
+		{"email_neg_unknown_cyr_tld", "тест@пример.слово", detector.EntityEmail},
+	}
+
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			for _, m := range detector.FindTextMatches(tc.text) {
+				if m.EntityType == tc.typ {
+					t.Errorf("%q: unexpected %s %q", tc.text, tc.typ, m.Value)
+				}
+			}
+		})
+	}
+}
+
+func TestCubicReviewFixes_TextAndRoles(t *testing.T) {
+	// 1. Address must stop before ", с согласия" (bare "с" is a preposition, not "село").
+	const addrConsent = "г. Москва, ул. Ленина, д. 5, с согласия субъекта"
+	var gotAddr string
+	for _, m := range detector.FindTextMatches(addrConsent) {
+		if m.EntityType == detector.EntityAddress {
+			gotAddr = m.Value
+		}
+	}
+	if gotAddr != "г. Москва, ул. Ленина, д. 5" {
+		t.Errorf("got ADDRESS %q, want %q", gotAddr, "г. Москва, ул. Ленина, д. 5")
+	}
+
+	// 2. Dotted and slash dates / money after explicit or bare house numbers must not become addresses.
+	addrDateCases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"explicit_dom_dotted_date", "ул. Ленина, д. 12.05.2024", "12.05.2024"},
+		{"bare_slash_date", "ул. Ленина, 12/05/2024", "12/05/2024"},
+		{"explicit_dom_slash_date", "ул. Ленина, д. 12/05/2024", "12/05/2024"},
+		{"explicit_dom_money", "ул. Ленина, д. 15 руб.", ""},
+	}
+	for _, tc := range addrDateCases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var gotDate string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityAddress {
+					t.Errorf("%q: unexpected ADDRESS %q", tc.text, m.Value)
+				}
+				if m.EntityType == detector.EntityDate {
+					gotDate = m.Value
+				}
+			}
+			if gotDate != tc.want {
+				t.Errorf("%q: got DATE %q, want %q", tc.text, gotDate, tc.want)
+			}
+		})
+	}
+
+	// 3. Surnames sharing prefixes with role stems must not be treated as roles and stripped.
+	roleSurnameCases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"vrachev", "Врачёв Пётр Иванович", "Врачёв Пётр Иванович"},
+		{"avtorkhanov", "Авторханов Руслан Алиевич", "Авторханов Руслан Алиевич"},
+		{"studentov", "Студентов Иван Петрович", "Студентов Иван Петрович"},
+		{"role_plus_vrachev", "врач Врачёв П. И.", "Врачёв П. И."},
+	}
+	for _, tc := range roleSurnameCases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var gotFIO string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityFIO {
+					gotFIO = m.Value
+				}
+			}
+			if gotFIO != tc.want {
+				t.Errorf("%q: got FIO %q, want %q (all=%+v)", tc.text, gotFIO, tc.want, matches)
+			}
+		})
+	}
+}

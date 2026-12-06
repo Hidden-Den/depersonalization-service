@@ -1,0 +1,67 @@
+{"id":"col-sep-lastname","header":"Фамилия","samples":[],"expect":"LAST_NAME"}
+{"id":"col-sep-lastname-emp","header":"фамилия сотрудника","samples":[],"expect":"LAST_NAME"}
+{"id":"col-sep-firstname","header":"Имя","samples":[],"expect":"FIRST_NAME"}
+{"id":"col-sep-firstname-client","header":"имя_клиента","samples":[],"expect":"FIRST_NAME"}
+{"id":"col-sep-patronymic","header":"Отчество","samples":[],"expect":"PATRONYMIC"}
+{"id":"col-fio-header","header":"ФИО","samples":[],"expect":"FIO"}
+{"id":"col-fio-fullname","header":"Полное имя","samples":[],"expect":"FIO"}
+{"id":"col-email-login","header":"Логин","samples":[],"expect":"EMAIL"}
+{"id":"col-email-header","header":"Почта","samples":[],"expect":"EMAIL"}
+{"id":"col-phone-header","header":"Телефон","samples":[],"expect":"PHONE"}
+{"id":"col-email-login-samples","header":"Логин(вторичныйключ)","samples":["petr_sergeev_01@example.ru","lion777@example.com","olga.berezkina97@example.org"],"expect":"EMAIL"}
+{"id":"col-nonperson-staff-name","header":"Имя штатной единицы","samples":[],"expect":"UNKNOWN"}
+{"id":"col-nonperson-dept-sysname","header":"Структурное подразделение - системное имя","samples":[],"expect":"UNKNOWN"}
+{"id":"col-nonperson-job-title","header":"Наименование должности","samples":[],"expect":"UNKNOWN"}
+{"id":"col-emp-id","header":"Таб. №","samples":[],"expect":"EMPLOYEE_ID"}
+{"id":"col-grade","header":"Грейд","samples":[],"expect":"GRADE"}
+{"id":"col-addr-header","header":"Адрес регистрации","samples":[],"expect":"ADDRESS"}
+{"id":"col-addr-samples","header":"Местонахождение","samples":["610000, Кировская обл., г. Киров, ул. Садовая, д. 5, корп. 1, кв. 12","610001, Кировская обл., г. Киров, ул. Маршала И.И.Петрова, д. 7, кв. 40"],"expect":"ADDRESS"}
+{"id":"col-disqual-name-hierarchy","header":"Имя","samples":["Руководитель направления.100001.1","Руководитель группы.100002.1"],"expect":"UNKNOWN"}
+{"id":"col-author-emails","header":"Автор записи","samples":["21","IVANOVA.ANNA@CORP.EXAMPLE.RU","PETROVA.MARIA@CORP.EXAMPLE.RU","IVANOVA.ANNA@CORP.EXAMPLE.RU","OLGA.SIDOROVA","SMIRNOVA.ELENA@CORP.EXAMPLE.RU"],"expect":"EMAIL"}
+{"id":"col-dwh-email","header":"usr_account_alias_v1","samples":["admin@corp.example.ru","user.dev@example.org","support@example.ru"],"expect":"EMAIL"}
+{"id":"col-dwh-phone","header":"fld_val_99","samples":["+7 900 000-00-01","8 (900) 000-00-02","+79000000003"],"expect":"PHONE"}
+{"id":"col-dwh-snils","header":"col_doc_num","samples":["112-233-445 95","123-456-789 64","234-567-891 00"],"expect":"SNILS"}
+{"id":"col-curator-fio","header":"Инициатор (куратор) ГПХ","samples":["Зайцева Анастасия Ивановна","Волков Роман Михайлович","Соловьева Мария Романовна"],"expect":"FIO"}
+{"id":"col-participant","header":"Участник","samples":["ФИО1","ФИО2","ФИО3"],"expect":"FIO"}
+{"id":"col-innovator-scores","header":"Создаёт инновационные решения","samples":["8","4","3","9"],"expect":"UNKNOWN"}
+{"id":"col-competency-ratings","header":"Планирует действия, определяет приоритеты и учитывает сроки","samples":["2.5","1","3.5","2"],"expect":"UNKNOWN"}
+{"id":"col-datetime-samples","header":"Окончание заполнения","samples":["24.03.2026 05:31:55","24.03.2026 06:43:23"],"expect":"DATE"}
+{"id":"col-personal-nonfio","header":"Персонал","samples":["Отдел кадров","Бухгалтерия"],"expect":"UNKNOWN"}
+{"id":"col-personal-data-nonfio","header":"Персональные данные","samples":["Согласовано","Нет"],"expect":"UNKNOWN"}
+{"id":"col-date-serials","header":"Дата рождения","samples":["45292","45293"],"expect":"DATE"}
+{"id":"col-freetext-comment","header":"Комментарий","samples":["Иванов Иван Иванович","Петров Пётр Петрович просил перезвонить"],"expect":"FREE_TEXT"}
+{"id":"col-freetext-content","header":"Поле 7","samples":["Клиент просил перезвонить по номеру 8-900-000-00-01 завтра","Заявка принята в работу без замечаний","Повторное обращение по вопросу доставки заказа","Уточнить детали у менеджера отдела продаж"],"expect":"FREE_TEXT"}
+{"id":"col-long-nonpii","header":"Должность","samples":["Ведущий специалист отдела сопровождения корпоративных клиентов","Руководитель направления развития региональной розничной сети","Старший инженер по эксплуатации автоматизированных систем"],"expect":"UNKNOWN"}
+{"id":"col-role-responsible","header":"Ответственный","samples":["Петров И.С.","Сидорова А.А."],"expect":"FIO"}
+{"id":"col-role-executor","header":"Исполнитель","samples":["Петров Иван","Сидорова Анна"],"expect":"FIO"}
+{"id":"col-role-manager","header":"Менеджер","samples":["Волков Дмитрий","Орлова Мария"],"expect":"FIO"}
+{"id":"col-role-applicant","header":"Заявитель","samples":["Иванов Иван","Петрова Анна"],"expect":"FIO"}
+{"id":"col-role-recipient","header":"Получатель","samples":["Ковалёв А.С.","Белова М.А."],"expect":"FIO"}
+{"id":"col-role-sender","header":"Отправитель","samples":["Соколов Д.М.","Морозова Е.С."],"expect":"FIO"}
+{"id":"col-role-customer","header":"Заказчик","samples":["Иванов Пётр"],"expect":"FIO"}
+{"id":"col-role-buyer","header":"Покупатель","samples":["Смирнова Ольга"],"expect":"FIO"}
+{"id":"col-role-subscriber","header":"Абонент","samples":["Кузнецов Андрей"],"expect":"FIO"}
+{"id":"col-role-driver","header":"Водитель","samples":["Сидоров Сергей"],"expect":"FIO"}
+{"id":"col-role-signer","header":"Подписант","samples":["Орлова Анна"],"expect":"FIO"}
+{"id":"col-role-contact-person","header":"Контактное лицо","samples":["Волков Дмитрий"],"expect":"FIO"}
+{"id":"col-role-doctor","header":"Врач","samples":["Морозова Елена"],"expect":"FIO"}
+{"id":"col-role-representative","header":"Представитель","samples":["Белова Мария"],"expect":"FIO"}
+{"id":"col-en-name-persons","header":"Name","samples":["Ivan Petrov","Anna Smirnova"],"expect":"FIO"}
+{"id":"col-en-product-name","header":"Product name","samples":["Чайник Bosch","Утюг Philips"],"expect":"UNKNOWN"}
+{"id":"col-en-full-name","header":"Full name","samples":["Ivan Petrov","Anna Smirnova"],"expect":"FIO"}
+{"id":"col-en-contact-name","header":"Contact name","samples":["Dmitry Sokolov","Elena Morozova"],"expect":"FIO"}
+{"id":"col-en-assignee","header":"Assignee","samples":["Petr Sidorov","Olga Orlova"],"expect":"FIO"}
+{"id":"col-generic-caps-fio","header":"col1","samples":["ИВАНОВ ИВАН ИВАНОВИЧ","ПЕТРОВА АННА СЕРГЕЕВНА"],"expect":"FIO"}
+{"id":"col-generic-twoword-fio","header":"col2","samples":["Иванов Иван","Петрова Анна"],"expect":"FIO"}
+{"id":"col-generic-initials-fio","header":"col3","samples":["Петров И.С.","Иванова Е.А."],"expect":"FIO"}
+{"id":"col-generic-name-patr","header":"col4","samples":["Анна Сергеевна","Иван Петрович"],"expect":"FIO"}
+{"id":"col-fallback-contacts","header":"Контакты","samples":["тел. +7 (900) 000-00-01","ivan@example.ru"],"expect":"FREE_TEXT"}
+{"id":"col-passport-issued-by","header":"Кем выдан","samples":["ОУФМС России по г. Москве"],"expect":"PASSPORT"}
+{"id":"col-passport-issuing-org","header":"Орган, выдавший документ","samples":["ГУ МВД России по Московской области"],"expect":"PASSPORT"}
+{"id":"col-passport-dept-code","header":"Код подразделения","samples":["770-001","500-112"],"expect":"PASSPORT"}
+{"id":"col-org-dept-code","header":"Код подразделения","samples":["D-12","ОТД-5"],"expect":"UNKNOWN"}
+{"id":"col-status","header":"Статус","samples":["Активен","Закрыт"],"expect":"UNKNOWN"}
+{"id":"col-m9-birthplace","header":"Место рождения","samples":["г. Москва","г. Казань"],"expect":"ADDRESS"}
+{"id":"col-m9-contact-phone","header":"Контакт","samples":["79000000001","79000000002"],"expect":"PHONE"}
+{"id":"col-m9-mixed-data","header":"Данные","samples":["ИНН 500100732259","тел 89000000001"],"expect":"FREE_TEXT"}
+{"id":"col-m9-inn10-org","header":"ИНН организаций","samples":["7707083893","7700000016"],"expect":"INN"}
