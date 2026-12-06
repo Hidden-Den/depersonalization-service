@@ -14,6 +14,9 @@ var dictFS embed.FS
 var (
 	namesOnce             sync.Once
 	firstNameForms        map[string]struct{}
+	givenFormToBase       map[string]string
+	maleGivenSet          map[string]struct{}
+	femaleGivenSet        map[string]struct{}
 	dictSurnameForms      map[string]struct{}
 	ambiguousSurnameForms map[string]struct{}
 	maleGivenNames        []string
@@ -23,18 +26,67 @@ var (
 func ensureNamesLoaded() {
 	namesOnce.Do(func() {
 		firstNameForms = make(map[string]struct{}, 2800)
+		givenFormToBase = make(map[string]string, 2800)
+		maleGivenSet = make(map[string]struct{}, 640)
+		femaleGivenSet = make(map[string]struct{}, 512)
+
 		maleGivenNames = loadDictLines("dict/given_names_male.txt", 640)
 		for _, n := range maleGivenNames {
-			addMaleNameDeclensions(n)
+			maleGivenSet[n] = struct{}{}
+			appendMaleNameDeclensions(n, func(f string) {
+				firstNameForms[f] = struct{}{}
+				if _, ok := givenFormToBase[f]; !ok {
+					givenFormToBase[f] = n
+				}
+			})
 		}
 		femaleGivenNames = loadDictLines("dict/given_names_female.txt", 512)
 		for _, n := range femaleGivenNames {
-			addFemaleNameDeclensions(n)
+			femaleGivenSet[n] = struct{}{}
+			appendFemaleNameDeclensions(n, func(f string) {
+				firstNameForms[f] = struct{}{}
+				if _, ok := givenFormToBase[f]; !ok {
+					givenFormToBase[f] = n
+				}
+			})
 		}
 
 		dictSurnameForms = loadSurnameDict("dict/surnames.txt", 48000)
 		ambiguousSurnameForms = loadSurnameDict("dict/surnames_ambiguous.txt", 2800)
 	})
+}
+
+func buildGivenNameForms(word string) []string {
+	ensureNamesLoaded()
+	norm := normalizeYo(strings.TrimSpace(word))
+	if norm == "" {
+		return nil
+	}
+	base := norm
+	if b, ok := givenFormToBase[norm]; ok {
+		base = b
+	}
+	seen := make(map[string]struct{}, 8)
+	emit := func(f string) {
+		seen[f] = struct{}{}
+	}
+	emit(norm)
+	if _, isMale := maleGivenSet[base]; isMale {
+		appendMaleNameDeclensions(base, emit)
+	}
+	if _, isFem := femaleGivenSet[base]; isFem {
+		appendFemaleNameDeclensions(base, emit)
+	}
+	if len(seen) == 1 {
+		// Unlisted given name fallback
+		appendMaleNameDeclensions(base, emit)
+		appendFemaleNameDeclensions(base, emit)
+	}
+	out := make([]string, 0, len(seen))
+	for f := range seen {
+		out = append(out, f)
+	}
+	return out
 }
 
 func loadDictLines(path string, capHint int) []string {
@@ -144,15 +196,9 @@ func BuildSurnameForms(base string) []string {
 		if len(parts) == 2 && hasMinRunes(parts[0], 2) && hasMinRunes(parts[1], 2) {
 			f1 := BuildSurnameForms(parts[0])
 			f2 := BuildSurnameForms(parts[1])
-			for _, x := range f2 {
-				out = appendUniqueForms(out, parts[0]+"-"+x)
-			}
 			for _, y := range f1 {
-				out = appendUniqueForms(out, y+"-"+parts[1])
-			}
-			if len(f1) == len(f2) {
-				for i := range f1 {
-					out = appendUniqueForms(out, f1[i]+"-"+f2[i])
+				for _, x := range f2 {
+					out = appendUniqueForms(out, y+"-"+x)
 				}
 			}
 		}

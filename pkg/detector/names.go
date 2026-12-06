@@ -18,6 +18,14 @@ func addNameForm(form string) {
 	firstNameForms[normalizeYo(form)] = struct{}{}
 }
 
+func emitNameFormsTo(emit func(string), forms ...string) {
+	for _, f := range forms {
+		if f != "" {
+			emit(normalizeYo(f))
+		}
+	}
+}
+
 func isSibilantOrVelar(r rune) bool {
 	switch r {
 	case 'г', 'к', 'х', 'ж', 'ш', 'ч', 'щ':
@@ -35,51 +43,43 @@ func isSibilant(r rune) bool {
 }
 
 func addMaleNameDeclensions(name string) {
+	appendMaleNameDeclensions(name, addNameForm)
+}
+
+func appendMaleNameDeclensions(name string, emit func(string)) {
 	norm := normalizeYo(name)
-	addNameForm(norm)
+	emitNameFormsTo(emit, norm)
 
 	// Irregular fleeting-vowel names
 	switch norm {
 	case "петр":
-		for _, f := range []string{"петра", "петру", "петром", "петре"} {
-			addNameForm(f)
-		}
+		emitNameFormsTo(emit, "петра", "петру", "петром", "петре")
 		return
 	case "павел":
-		for _, f := range []string{"павла", "павлу", "павлом", "павле"} {
-			addNameForm(f)
-		}
+		emitNameFormsTo(emit, "павла", "павлу", "павлом", "павле")
 		return
 	case "лев":
-		for _, f := range []string{"льва", "льву", "львом", "льве"} {
-			addNameForm(f)
-		}
+		emitNameFormsTo(emit, "льва", "льву", "львом", "льве")
 		return
 	}
 
 	if strings.HasSuffix(norm, "ий") {
 		stem := strings.TrimSuffix(norm, "ий")
-		for _, suf := range []string{"ия", "ию", "ием", "ии"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"ия", stem+"ию", stem+"ием", stem+"ии")
 		return
 	}
 	if strings.HasSuffix(norm, "й") {
 		stem := strings.TrimSuffix(norm, "й")
-		for _, suf := range []string{"я", "ю", "ем", "е"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"я", stem+"ю", stem+"ем", stem+"е")
 		return
 	}
 	if strings.HasSuffix(norm, "ь") {
 		stem := strings.TrimSuffix(norm, "ь")
-		for _, suf := range []string{"я", "ю", "ем", "е"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"я", stem+"ю", stem+"ем", stem+"е")
 		return
 	}
 	if strings.HasSuffix(norm, "а") || strings.HasSuffix(norm, "я") {
-		addAYaDeclensions(norm)
+		appendAYaDeclensions(norm, emit)
 		return
 	}
 
@@ -89,13 +89,11 @@ func addMaleNameDeclensions(name string) {
 	case 'и', 'у', 'о', 'е', 'э', 'ю', 'ы':
 		return
 	}
-	addNameForm(norm + "а")
-	addNameForm(norm + "у")
-	addNameForm(norm + "ом")
+	emitNameFormsTo(emit, norm+"а", norm+"у", norm+"ом")
 	if isSibilant(lastRune) {
-		addNameForm(norm + "ем")
+		emitNameFormsTo(emit, norm+"ем")
 	}
-	addNameForm(norm + "е")
+	emitNameFormsTo(emit, norm+"е")
 }
 
 // addFemaleNameDeclensions adds Russian case forms for female given names.
@@ -104,64 +102,55 @@ func addMaleNameDeclensions(name string) {
 // Гузель) take the third-declension "Любовь" pattern (-и, -ью) alongside the
 // indeclinable base form.
 func addFemaleNameDeclensions(name string) {
+	appendFemaleNameDeclensions(name, addNameForm)
+}
+
+func appendFemaleNameDeclensions(name string, emit func(string)) {
 	norm := normalizeYo(name)
-	addNameForm(norm)
+	emitNameFormsTo(emit, norm)
 
 	if strings.HasSuffix(norm, "ия") {
 		stem := strings.TrimSuffix(norm, "ия")
-		for _, suf := range []string{"ии", "ию", "ией", "иею"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"ии", stem+"ию", stem+"ией", stem+"иею")
 		return
 	}
 	if strings.HasSuffix(norm, "ья") {
 		stem := strings.TrimSuffix(norm, "ья")
-		for _, suf := range []string{"ьи", "ье", "ью", "ьей", "ьею"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"ьи", stem+"ье", stem+"ью", stem+"ьей", stem+"ьею")
 		return
 	}
 	if strings.HasSuffix(norm, "ь") {
 		stem := strings.TrimSuffix(norm, "ь")
-		addNameForm(stem + "и")
-		addNameForm(stem + "ью")
+		emitNameFormsTo(emit, stem+"и", stem+"ью")
 		return
 	}
 	if strings.HasSuffix(norm, "а") || strings.HasSuffix(norm, "я") {
-		addAYaDeclensions(norm)
+		appendAYaDeclensions(norm, emit)
 	}
 }
 
-func addAYaDeclensions(norm string) {
+func appendAYaDeclensions(norm string, emit func(string)) {
 	if strings.HasSuffix(norm, "ья") {
 		stem := strings.TrimSuffix(norm, "ья")
-		for _, suf := range []string{"ьи", "ье", "ью", "ьей", "ьею"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"ьи", stem+"ье", stem+"ью", stem+"ьей", stem+"ьею")
 		return
 	}
 	if strings.HasSuffix(norm, "я") {
 		stem := strings.TrimSuffix(norm, "я")
-		for _, suf := range []string{"и", "е", "ю", "ей", "ею"} {
-			addNameForm(stem + suf)
-		}
+		emitNameFormsTo(emit, stem+"и", stem+"е", stem+"ю", stem+"ей", stem+"ею")
 		return
 	}
 	if strings.HasSuffix(norm, "а") {
 		stem := strings.TrimSuffix(norm, "а")
 		lastRune, _ := utf8.DecodeLastRuneInString(stem)
 		if isSibilantOrVelar(lastRune) {
-			addNameForm(stem + "и")
+			emitNameFormsTo(emit, stem+"и")
 		} else {
-			addNameForm(stem + "ы")
+			emitNameFormsTo(emit, stem+"ы")
 		}
-		addNameForm(stem + "е")
-		addNameForm(stem + "у")
-		addNameForm(stem + "ой")
-		addNameForm(stem + "ою")
+		emitNameFormsTo(emit, stem+"е", stem+"у", stem+"ой", stem+"ою")
 		if isSibilant(lastRune) {
-			addNameForm(stem + "ей")
-			addNameForm(stem + "ею")
+			emitNameFormsTo(emit, stem+"ей", stem+"ею")
 		}
 	}
 }

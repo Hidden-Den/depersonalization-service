@@ -324,6 +324,8 @@ var fioStopWords = map[string]bool{
 	"экземпляра": true, "генеральный": true, "директор": true, "руководитель": true,
 	"ведущего": true, "разработчика": true, "программного": true, "обеспечения": true,
 	"условия": true, "рабочего": true, "времени": true, "отдыха": true, "гарантии": true,
+	"примечание": true, "передано": true, "выдано": true, "подписано": true, "проверено": true,
+	"проверили": true, "утверждено": true, "согласовано": true, "направлено": true, "ознакомлен": true,
 }
 
 // IsFIOValid verifies whether full FIO words are valid capitalized Cyrillic names without common document stop words.
@@ -790,7 +792,17 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 		},
 	})
 	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:fio_prefixed_initials", isFIO: true})
-	fioInitSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:fio_initials", isFIO: true}
+	fioInitSpec := ruleScoreSpec{
+		ruleSig: "rule:fio_initials",
+		isFIO:   true,
+		scoreFn: func(val string) float64 {
+			surnamePart, _, _, _, ok := splitInitialsMatch(val)
+			if ok && IsSurnameOrAmbiguousForm(surnamePart) {
+				return 0.90
+			}
+			return 0.80
+		},
+	}
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil, ruleScoreSpec{

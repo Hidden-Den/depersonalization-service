@@ -1,0 +1,683 @@
+package detector
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type personRecord struct {
+	surnameForms    map[string]struct{}
+	givenForms      map[string]struct{}
+	patronymicForms map[string]struct{}
+	init1           rune
+	init2           rune
+}
+
+// PersonIndex stores high-confidence FIO identities found within a single file
+// so subsequent short mentions (case-inflected surname, Name+Patronymic, initials+surname)
+// can be detected on a second pass via FindTextMatchesInContext.
+type PersonIndex struct {
+	records      []*personRecord
+	bySurname    map[string][]*personRecord
+	byGiven      map[string][]*personRecord
+	byPatronymic map[string][]*personRecord
+}
+
+// NewPersonIndex creates an empty single-document person index.
+func NewPersonIndex() *PersonIndex {
+	return &PersonIndex{
+		bySurname:    make(map[string][]*personRecord),
+		byGiven:      make(map[string][]*personRecord),
+		byPatronymic: make(map[string][]*personRecord),
+	}
+}
+
+// Len returns the number of indexed person records. Safe on nil receiver.
+func (idx *PersonIndex) Len() int {
+	if idx == nil {
+		return 0
+	}
+	return len(idx.records)
+}
+
+// AddText runs the first pass on text and indexes FIO matches with confidence Score >= 0.8.
+// Safe on nil receiver.
+func (idx *PersonIndex) AddText(text string) {
+	if idx == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	cands := findScoredCandidates(text, nil, false)
+	if len(cands) == 0 {
+		return
+	}
+	var anchors []scoredCandidate
+	for _, c := range cands {
+		if c.Type == EntityFIO && c.Score >= 0.8 {
+			anchors = append(anchors, c)
+		}
+	}
+	if len(anchors) == 0 {
+		return
+	}
+	anchors = resolveCandidateOverlaps(anchors)
+	for _, a := range anchors {
+		idx.addFIOString(a.Value)
+	}
+}
+
+// AddColumnValue indexes a value from a FIO or LAST_NAME column cell.
+// Safe on nil receiver.
+func (idx *PersonIndex) AddColumnValue(entityType EntityType, value string) {
+	if idx == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return
+	}
+	switch entityType {
+	case EntityLastName:
+		for _, tok := range strings.Fields(trimmed) {
+			clean := strings.Trim(tok, ".,:;!?\"'()[]{}")
+			if hasMinRunes(clean, 2) {
+				idx.addRecord(clean, "", "", 0, 0)
+			}
+		}
+	case EntityFIO:
+		fields := strings.Fields(trimmed)
+		if len(fields) == 1 && hasMinRunes(fields[0], 2) {
+			clean := strings.Trim(fields[0], ".,:;!?\"'()[]{}")
+			if clean != "" {
+				idx.addRecord(clean, "", "", 0, 0)
+			}
+			return
+		}
+		idx.addFIOString(trimmed)
+	}
+}
+
+func (idx *PersonIndex) addFIOString(raw string) {
+	surname, given, pat, i1, i2 := parseFIOToPerson(raw)
+	if surname == "" && (given == "" || pat == "") {
+		return
+	}
+	idx.addRecord(surname, given, pat, i1, i2)
+}
+
+func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
+	ensureNamesLoaded()
+	rec := &personRecord{
+		init1: i1,
+		init2: i2,
+	}
+
+	if surname != "" {
+		forms := expandIndexedSurnameForms(surname)
+		if len(forms) > 0 {
+			rec.surnameForms = make(map[string]struct{}, len(forms))
+			for _, f := range forms {
+				rec.surnameForms[f] = struct{}{}
+				idx.bySurname[f] = appendUniqueRecord(idx.bySurname[f], rec)
+			}
+		}
+	}
+	if given != "" {
+		gForms := buildGivenNameForms(given)
+		if len(gForms) > 0 {
+			rec.givenForms = make(map[string]struct{}, len(gForms))
+			for _, f := range gForms {
+				rec.givenForms[f] = struct{}{}
+				idx.byGiven[f] = appendUniqueRecord(idx.byGiven[f], rec)
+			}
+			if rec.init1 == 0 {
+				r, _ := utf8.DecodeRuneInString(normalizeYo(given))
+				rec.init1 = r
+			}
+		}
+	}
+	if pat != "" {
+		pForms := buildPatronymicForms(pat)
+		if len(pForms) > 0 {
+			rec.patronymicForms = make(map[string]struct{}, len(pForms))
+			for _, f := range pForms {
+				rec.patronymicForms[f] = struct{}{}
+				idx.byPatronymic[f] = appendUniqueRecord(idx.byPatronymic[f], rec)
+			}
+			if rec.init2 == 0 {
+				r, _ := utf8.DecodeRuneInString(normalizeYo(pat))
+				rec.init2 = r
+			}
+		}
+	}
+
+	if len(rec.surnameForms) == 0 && len(rec.patronymicForms) == 0 {
+		return
+	}
+	idx.records = append(idx.records, rec)
+}
+
+func appendUniqueRecord(list []*personRecord, rec *personRecord) []*personRecord {
+	for _, cur := range list {
+		if cur == rec {
+			return list
+		}
+	}
+	return append(list, rec)
+}
+
+func normalizeFIOAnchorWord(w string) string {
+	clean := strings.Trim(w, ".,:;!?\"'()[]{}")
+	if clean == "" {
+		return ""
+	}
+	if hasAllCapsCyrillicWord(clean) {
+		clean = titleCaseCyrillicText(clean)
+	}
+	return clean
+}
+
+func parseFIOToPerson(raw string) (surname, given, pat string, i1, i2 rune) {
+	trimmed, _ := stripLeadingSalutations(strings.TrimSpace(raw))
+	if trimmed == "" {
+		trimmed = strings.TrimSpace(raw)
+	}
+
+	// 1. Check initials patterns (Петров И.С., И.С. Петров, Волк И.)
+	if sPart, initLetters, dotCount, _, ok := splitInitialsMatch(trimmed); ok && dotCount > 0 {
+		sNorm := normalizeFIOAnchorWord(sPart)
+		inits := []rune(normalizeYo(initLetters))
+		var r1, r2 rune
+		if len(inits) >= 1 {
+			r1 = inits[0]
+		}
+		if len(inits) >= 2 {
+			r2 = inits[1]
+		}
+		return sNorm, "", "", r1, r2
+	}
+
+	fields := strings.Fields(trimmed)
+	if len(fields) >= 2 {
+		lastNorm := normalizeYo(strings.Trim(fields[len(fields)-1], ".,:;!?\"'()[]{}"))
+		switch lastNorm {
+		case "оглы", "кызы", "уулу", "улы", "гызы":
+			switch len(fields) {
+			case 3:
+				return "", normalizeFIOAnchorWord(fields[0]), normalizeFIOAnchorWord(fields[1]) + " " + lastNorm, 0, 0
+			case 4:
+				return normalizeFIOAnchorWord(fields[0]), normalizeFIOAnchorWord(fields[1]), normalizeFIOAnchorWord(fields[2]) + " " + lastNorm, 0, 0
+			}
+		}
+	}
+
+	parts := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if nf := normalizeFIOAnchorWord(f); nf != "" {
+			parts = append(parts, nf)
+		}
+	}
+
+	switch len(parts) {
+	case 3:
+		if IsPatronymicForm(parts[2]) {
+			return parts[0], parts[1], parts[2], 0, 0
+		}
+		if IsPatronymicForm(parts[1]) {
+			return parts[2], parts[0], parts[1], 0, 0
+		}
+		if IsFirstNameForm(parts[0]) {
+			return parts[2], parts[0], parts[1], 0, 0
+		}
+		return parts[0], parts[1], parts[2], 0, 0
+	case 2:
+		if IsPatronymicForm(parts[1]) {
+			return "", parts[0], parts[1], 0, 0
+		}
+		fn0 := IsFirstNameForm(parts[0])
+		fn1 := IsFirstNameForm(parts[1])
+		ds0 := IsDictSurnameForm(parts[0])
+		ds1 := IsDictSurnameForm(parts[1])
+		switch {
+		case fn0 && !fn1:
+			return parts[1], parts[0], "", 0, 0
+		case fn1 && !fn0:
+			return parts[0], parts[1], "", 0, 0
+		case ds0 && !ds1:
+			return parts[0], parts[1], "", 0, 0
+		case ds1 && !ds0:
+			return parts[1], parts[0], "", 0, 0
+		default:
+			return parts[0], parts[1], "", 0, 0
+		}
+	}
+	return "", "", "", 0, 0
+}
+
+func recoverCanonicalSurnameBase(w string) (string, bool) {
+	if indeclinableSurnames[w] || strings.HasSuffix(w, "ых") || strings.HasSuffix(w, "их") {
+		return w, false
+	}
+
+	// Adjectival -ский/-цкий/-ской/-цкой case endings
+	for _, end := range []string{"ского", "скому", "ским", "ском", "ская", "ской", "скую", "скою", "ские", "ских", "скими"} {
+		if strings.HasSuffix(w, end) {
+			stem := strings.TrimSuffix(w, strings.TrimPrefix(end, "ск"))
+			if hasMinRunes(strings.TrimSuffix(stem, "ск"), 2) {
+				if strings.HasSuffix(w, "ской") {
+					if _, ok := dictSurnameForms[w]; ok {
+						return w, false
+					}
+				}
+				return stem + "ий", true
+			}
+		}
+	}
+	for _, end := range []string{"цкого", "цкому", "цким", "цком", "цкая", "цкой", "цкую", "цкою", "цкие", "цких", "цкими"} {
+		if strings.HasSuffix(w, end) {
+			stem := strings.TrimSuffix(w, strings.TrimPrefix(end, "цк"))
+			if hasMinRunes(strings.TrimSuffix(stem, "цк"), 2) {
+				return stem + "ий", true
+			}
+		}
+	}
+
+	// Possessive -ов/-ев/-ин/-ын case endings
+	for _, end := range []string{"ова", "ову", "овым", "ове", "овой", "овою", "овы", "овых", "овыми",
+		"ева", "еву", "евым", "еве", "евой", "евою", "евы", "евых", "евыми",
+		"ина", "ину", "иным", "ине", "иной", "иною", "ины", "иных", "иными",
+		"ына", "ыну", "ыным", "ыне", "ыной", "ыною", "ыны", "ыных", "ыными"} {
+		if strings.HasSuffix(w, end) {
+			sufLen := len(end) - len("ов")
+			// end starts with 4-byte two-Cyrillic-letter stem suffix ("ов", "ев", "ин", "ын")
+			base := w[:len(w)-sufLen]
+			stemBefore := w[:len(w)-len(end)]
+			if hasMinRunes(stemBefore, 2) && hasCyrillicVowel(stemBefore) {
+				return base, true
+			}
+		}
+	}
+
+	// General adjectival -ого/-ому/-ым/-ая/-ой/... on known/lengthy stems
+	for _, end := range []string{"ого", "ому", "ою", "ую", "ая", "ым", "ом", "ой", "ые", "ых", "ыми"} {
+		if strings.HasSuffix(w, end) {
+			stem := strings.TrimSuffix(w, end)
+			if hasMinRunes(stem, 3) && hasCyrillicVowel(stem) {
+				if _, ok := dictSurnameForms[stem+"ый"]; ok {
+					return stem + "ый", true
+				}
+				if _, ok := dictSurnameForms[stem+"ой"]; ok {
+					return stem + "ой", true
+				}
+				if _, ok := ambiguousSurnameForms[stem+"ый"]; ok {
+					return stem + "ый", true
+				}
+			}
+		}
+	}
+
+	// Soft-sign masculine cases (Бондарю -> Бондарь)
+	for _, end := range []string{"я", "ю", "ем", "е"} {
+		if strings.HasSuffix(w, end) {
+			cand := strings.TrimSuffix(w, end) + "ь"
+			if _, ok := dictSurnameForms[cand]; ok {
+				return cand, true
+			}
+			if _, ok := ambiguousSurnameForms[cand]; ok {
+				return cand, true
+			}
+		}
+	}
+
+	// Hard consonant masculine cases (Грефу -> Греф, Шмидта -> Шмидт, Абрамовича -> Абрамович)
+	for _, end := range []string{"а", "у", "ом", "ем", "е"} {
+		if strings.HasSuffix(w, end) {
+			cand := strings.TrimSuffix(w, end)
+			if _, ok := dictSurnameForms[cand]; ok {
+				return cand, true
+			}
+			if _, ok := ambiguousSurnameForms[cand]; ok {
+				return cand, true
+			}
+		}
+	}
+
+	return w, false
+}
+
+func expandIndexedSurnameForms(raw string) []string {
+	norm := normalizeYo(strings.TrimSpace(raw))
+	if !hasMinRunes(norm, 2) {
+		return nil
+	}
+	if strings.Contains(norm, "-") {
+		parts := strings.Split(norm, "-")
+		if len(parts) == 2 {
+			b0, _ := recoverCanonicalSurnameBase(parts[0])
+			b1, _ := recoverCanonicalSurnameBase(parts[1])
+			forms := BuildSurnameForms(b0 + "-" + b1)
+			return appendUniqueForms(forms, norm)
+		}
+		return BuildSurnameForms(norm)
+	}
+	base, recovered := recoverCanonicalSurnameBase(norm)
+	if recovered {
+		forms := BuildSurnameForms(base)
+		return appendUniqueForms(forms, norm)
+	}
+	return BuildSurnameForms(norm)
+}
+
+func buildPatronymicForms(raw string) []string {
+	norm := normalizeYo(strings.TrimSpace(raw))
+	if !hasMinRunes(norm, 4) {
+		return nil
+	}
+	if strings.Contains(norm, " ") {
+		return []string{norm}
+	}
+	// Female patronymic endings
+	for _, end := range []string{
+		"овна", "овны", "овне", "овну", "овной", "овною",
+		"евна", "евны", "евне", "евну", "евной", "евною",
+		"ична", "ичны", "ичне", "ичну", "ичной", "ичною",
+	} {
+		if strings.HasSuffix(norm, end) {
+			stem := strings.TrimSuffix(norm, end)
+			if !hasMinRunes(stem, 2) {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(end, "ов"):
+				stem += "овн"
+			case strings.HasPrefix(end, "ев"):
+				stem += "евн"
+			default:
+				stem += "ичн"
+			}
+			return []string{stem + "а", stem + "ы", stem + "е", stem + "у", stem + "ой", stem + "ою"}
+		}
+	}
+	// Male patronymic endings
+	for _, suf := range []string{"овича", "овичу", "овичем", "овиче", "ович",
+		"евича", "евичу", "евичем", "евиче", "евич",
+		"ича", "ичу", "ичем", "иче", "ич"} {
+		if strings.HasSuffix(norm, suf) {
+			stem := strings.TrimSuffix(norm, suf)
+			if hasMinRunes(stem, 2) {
+				var base string
+				switch {
+				case strings.HasPrefix(suf, "ов"):
+					base = stem + "ович"
+				case strings.HasPrefix(suf, "ев"):
+					base = stem + "евич"
+				default:
+					base = stem + "ич"
+				}
+				return []string{base, base + "а", base + "у", base + "ем", base + "е"}
+			}
+		}
+	}
+	return []string{norm}
+}
+
+var (
+	rePersonWord = regexp.MustCompile(`(?:[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?|[А-ЯЁ]{2,}(?:-[А-ЯЁ]{2,})?)`)
+	postGeoNouns = map[string]bool{
+		"улица": true, "улицы": true, "улице": true, "улицу": true, "улицей": true, "ул": true,
+		"проспект": true, "проспекта": true, "проспекту": true, "пр": true,
+		"переулок": true, "переулка": true, "переулку": true, "пер": true,
+		"площадь": true, "площади": true, "площадью": true, "пл": true,
+		"бульвар": true, "бульвара": true, "бульвару": true,
+		"шоссе": true, "набережная": true, "набережной": true, "набережную": true,
+		"проезд": true, "тупик": true, "аллея": true, "аллеи": true,
+		"область": true, "области": true, "край": true, "края": true,
+		"район": true, "района": true, "округ": true, "станция": true, "станции": true,
+	}
+	preAddressPrefixes = []string{"ул.", "пр.", "пер.", "пл.", "д.", "с.", "обл.", "р-н", "бул.", "наб.", "ш."}
+)
+
+func isFollowedByGeographicNoun(text string, end int) bool {
+	pos := end
+	for pos < len(text) {
+		r, sz := utf8.DecodeRuneInString(text[pos:])
+		if r == ' ' || r == '\t' || r == '\u00a0' {
+			pos += sz
+			continue
+		}
+		break
+	}
+	wordStart := pos
+	for pos < len(text) {
+		r, sz := utf8.DecodeRuneInString(text[pos:])
+		if unicode.Is(unicode.Cyrillic, r) {
+			pos += sz
+			continue
+		}
+		break
+	}
+	if pos == wordStart {
+		return false
+	}
+	return postGeoNouns[normalizeYo(text[wordStart:pos])]
+}
+
+func isPrecededByAddressPrefix(text string, start int) bool {
+	win := strings.TrimSpace(sameLineWindowBefore(text, start, 14))
+	if win == "" {
+		return false
+	}
+	for _, pref := range preAddressPrefixes {
+		if strings.HasSuffix(win, pref) {
+			beforeIdx := len(win) - len(pref)
+			if beforeIdx == 0 {
+				return true
+			}
+			r, _ := utf8.DecodeLastRuneInString(win[:beforeIdx])
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return true
+			}
+		}
+	}
+	if strings.HasSuffix(win, "г.") {
+		before := strings.TrimSpace(strings.TrimSuffix(win, "г."))
+		if before == "" {
+			return true
+		}
+		r, _ := utf8.DecodeLastRuneInString(before)
+		// "2025 г. Петров" has a trailing year digit before "г.", whereas "г. Петров" / "в г. Петров" is a city prefix.
+		if !unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *PersonIndex) isBlockedStandaloneSurname(word string) bool {
+	if utf8.RuneCountInString(word) <= 3 {
+		return true
+	}
+	for _, part := range strings.Split(word, "-") {
+		norm := normalizeYo(part)
+		if _, blocked := surnameStoplist[norm]; blocked {
+			return true
+		}
+		if fioStopWords[norm] || nonFIOKeywords[strings.ToUpper(part)] {
+			return true
+		}
+		if isPersonRoleWord(part) || isSalutationWord(part) {
+			return true
+		}
+		if _, isName := firstNameForms[norm]; isName {
+			return true
+		}
+		if _, isDict := dictSurnameForms[norm]; !isDict {
+			if _, isAmb := ambiguousSurnameForms[norm]; isAmb {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (idx *PersonIndex) sharesGivenAndPatronymic(n1, n2 string) bool {
+	givenRecs := idx.byGiven[n1]
+	patRecs := idx.byPatronymic[n2]
+	if len(givenRecs) == 0 || len(patRecs) == 0 {
+		return false
+	}
+	for _, gr := range givenRecs {
+		for _, pr := range patRecs {
+			if gr == pr {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (idx *PersonIndex) matchesInitials(val string) bool {
+	surnamePart, initLetters, dotCount, initialsFirst, ok := splitInitialsMatch(val)
+	if !ok || dotCount == 0 || dotCount > 2 {
+		return false
+	}
+	sNorm := normalizeYo(surnamePart)
+	if _, blocked := surnameStoplist[sNorm]; blocked {
+		return false
+	}
+	if nonFIOKeywords[strings.ToUpper(surnamePart)] || addressAbbreviations[strings.ToUpper(surnamePart)] {
+		return false
+	}
+	if dotCount == 1 && initialsFirst && addressAbbreviations[initLetters] {
+		return false
+	}
+	records := idx.bySurname[sNorm]
+	if len(records) == 0 {
+		return false
+	}
+	inits := []rune(normalizeYo(initLetters))
+	if len(inits) == 0 {
+		return false
+	}
+	for _, rec := range records {
+		if rec.init1 != 0 && rec.init1 != inits[0] {
+			continue
+		}
+		if dotCount >= 2 && len(inits) >= 2 && rec.init2 != 0 && rec.init2 != inits[1] {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
+	if idx == nil || len(idx.records) == 0 || text == "" {
+		return nil
+	}
+	ensureNamesLoaded()
+
+	var cands []scoredCandidate
+	words := rePersonWord.FindAllStringIndex(text, -1)
+	for i, sp := range words {
+		ws, we := sp[0], sp[1]
+		if !isBoundaryBefore(text, ws) || !IsBoundaryAfter(text, we) {
+			continue
+		}
+		word := text[ws:we]
+		norm := normalizeYo(word)
+
+		// 1. Standalone surname mention (length > 3, non-ambiguous, non-stoplist, not geo/street)
+		if !idx.isBlockedStandaloneSurname(word) && len(idx.bySurname[norm]) > 0 {
+			if !isFollowedByGeographicNoun(text, we) && !isPrecededByAddressPrefix(text, ws) {
+				cands = append(cands, scoredCandidate{
+					Start:   ws,
+					End:     we,
+					Value:   word,
+					Type:    EntityFIO,
+					Score:   0.78,
+					ruleSig: "ctx:person_surname",
+				})
+			}
+		}
+
+		// 2. Adjacent "FirstName Patronymic" pair matching same indexed person
+		if i+1 < len(words) {
+			nws, nwe := words[i+1][0], words[i+1][1]
+			if isHorizontalSpace(text[we:nws]) && IsBoundaryAfter(text, nwe) {
+				n2 := normalizeYo(text[nws:nwe])
+				if idx.sharesGivenAndPatronymic(norm, n2) {
+					cands = append(cands, scoredCandidate{
+						Start:   ws,
+						End:     nwe,
+						Value:   text[ws:nwe],
+						Type:    EntityFIO,
+						Score:   0.82,
+						ruleSig: "ctx:person_name_pat",
+					})
+				}
+			}
+		}
+	}
+
+	// 3. Initials + Surname mentions matching indexed person
+	for _, re := range []*regexp.Regexp{ReFIOInitials1, ReFIOInitials2, ReFIOInitialsCaps1, ReFIOInitialsCaps2} {
+		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
+			s, e := loc[2], loc[3]
+			if s < 0 || !IsBoundaryAfter(text, e) {
+				continue
+			}
+			sub := strings.TrimSpace(text[s:e])
+			if idx.matchesInitials(sub) {
+				cands = append(cands, scoredCandidate{
+					Start:   s,
+					End:     e,
+					Value:   sub,
+					Type:    EntityFIO,
+					Score:   0.94,
+					ruleSig: "ctx:person_initials",
+				})
+			}
+		}
+	}
+
+	return cands
+}
+
+// FindTextMatchesInContext detects PII entities in text using both standard rules and
+// second-pass coreference mentions for people indexed in idx.
+// Passing nil for idx behaves identically to FindTextMatchesWithOptions.
+func FindTextMatchesInContext(text string, disabled map[string]bool, idx *PersonIndex) []TextMatch {
+	if idx == nil || len(idx.records) == 0 || isEntityTypeDisabled(disabled, EntityFIO) {
+		return FindTextMatchesWithOptions(text, disabled)
+	}
+	raw := findScoredCandidates(text, disabled, false)
+	variants := idx.findVariantCandidates(text)
+	if len(variants) > 0 {
+		raw = append(raw, variants...)
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	above := raw[:0]
+	for _, c := range raw {
+		if c.Score >= DefaultThreshold {
+			above = append(above, c)
+		}
+	}
+	if len(above) == 0 {
+		return nil
+	}
+	resolved := resolveCandidateOverlaps(above)
+	out := make([]TextMatch, len(resolved))
+	for i, c := range resolved {
+		out[i] = TextMatch{
+			Start:      c.Start,
+			End:        c.End,
+			Value:      c.Value,
+			EntityType: c.Type,
+		}
+	}
+	return out
+}
