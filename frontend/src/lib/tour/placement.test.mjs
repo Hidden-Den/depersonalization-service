@@ -47,6 +47,14 @@ describe('placeCard', () => {
     assert.equal(p.side, 'center');
     assert.equal(p.top, 800 - 180 - 16);
   });
+
+  it('places the card to the right of an open column menu without overlapping it', () => {
+    const menuBox = { x: 420, y: 470, w: 240, h: 140 };
+    const p = placeCard(menuBox, card, viewport, 'right');
+    assert.equal(p.side, 'right');
+    assert.ok(p.left >= menuBox.x + menuBox.w + 14);
+    assert.ok(p.left + card.w <= viewport.w - 16);
+  });
 });
 
 describe('unionBox', () => {
