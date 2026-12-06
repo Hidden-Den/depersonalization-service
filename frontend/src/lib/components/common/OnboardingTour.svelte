@@ -39,7 +39,8 @@
   }
 
   const maskPath = $derived(
-    `M0 0H${viewport.w}V${viewport.h}H0Z ` + (shown.w > 0.5 && shown.h > 0.5 ? roundedRect(shown, 10) : '')
+    `M0 0H${viewport.w}V${viewport.h}H0Z ` +
+      (showSpot && shown.w > 0.5 && shown.h > 0.5 ? roundedRect(shown, 10) : '')
   );
 
   const pos = $derived(
@@ -144,6 +145,9 @@
     };
   });
 
+  const ZOOM_KEYS = new Set(['=', '+', '-', '_', '0']);
+  const ZOOM_CODES = new Set(['Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0']);
+
   function onKeydown(e: KeyboardEvent) {
     if (!tourState.active) return;
     const handled = () => {
@@ -174,9 +178,11 @@
     } else if (e.key === 'ArrowLeft') {
       handled();
       tourState.prev();
-    } else if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      // Масштаб (Ctrl +/−/0) оставляем приложению, остальные сочетания во время тура глушим.
-      return;
+    } else if (e.ctrlKey || e.metaKey) {
+      // Масштаб (Ctrl/Cmd + / − / 0) оставляем приложению, остальные сочетания во время тура глушим.
+      if (!e.altKey && ZOOM_KEYS.has(e.key)) return;
+      if (!e.altKey && ZOOM_CODES.has(e.code)) return;
+      handled();
     } else if (e.key !== 'Enter' && e.key !== ' ') {
       e.stopImmediatePropagation();
     }
@@ -186,6 +192,17 @@
     if (!tourState.active) return;
     window.addEventListener('keydown', onKeydown, true);
     return () => window.removeEventListener('keydown', onKeydown, true);
+  });
+
+  // После закрытия тура возвращаем фокус туда, где он был до открытия (например, на кнопку «?»).
+  $effect(() => {
+    if (!tourState.active) return;
+    const previous = untrack(() => document.activeElement);
+    return () => {
+      if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected) {
+        previous.focus({ preventScroll: true });
+      }
+    };
   });
 
   const confirmFileName = $derived(appState.currentFileInfo?.name || appState.loadingFileName || 'текущий файл');
@@ -296,10 +313,12 @@
                   type="button"
                   onclick={() => tourState.next()}
                   disabled={tourState.busy}
+                  aria-busy={tourState.busy}
                   class="h-7 px-3.5 bg-[#1C1917] hover:bg-[#292524] text-white rounded-md text-xs font-semibold shadow-xs pressable cursor-pointer disabled:bg-stone-400 disabled:cursor-default min-w-[4.5rem]"
                 >
                   {#if tourState.busy}
-                    <span class="inline-block w-3 h-3 border-[1.5px] border-white/40 border-t-white rounded-full animate-spin align-[-2px]"></span>
+                    <span class="inline-block w-3 h-3 border-[1.5px] border-white/40 border-t-white rounded-full animate-spin align-[-2px]" aria-hidden="true"></span>
+                    <span class="sr-only">Загрузка</span>
                   {:else if tourState.isFirst}
                     Начать
                   {:else if tourState.isLast}

@@ -88,8 +88,10 @@ export async function selectAndLoadFile(): Promise<boolean> {
 
 /**
  * Resets current file state and table state, returning to empty dropzone.
+ * Also abandons a load still in progress, so its result never appears.
  */
 export function clearCurrentFile(): void {
+  loadSequence++;
   appState.reset();
   tableState.reset();
 }

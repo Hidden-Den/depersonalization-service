@@ -35,6 +35,18 @@ describe('placeCard', () => {
     assert.equal(p.side, 'center');
     assert.ok(p.top >= 16 && p.top + 180 <= 800 - 16);
   });
+
+  it('puts the card at the top edge when a tall target sits below center', () => {
+    const p = placeCard({ x: 0, y: 50, w: 1200, h: 760 }, card, viewport, 'top');
+    assert.equal(p.side, 'center');
+    assert.equal(p.top, 16);
+  });
+
+  it('puts the card at the bottom edge when a tall target sits above center', () => {
+    const p = placeCard({ x: 0, y: 0, w: 1200, h: 760 }, card, viewport, 'bottom');
+    assert.equal(p.side, 'center');
+    assert.equal(p.top, 800 - 180 - 16);
+  });
 });
 
 describe('unionBox', () => {

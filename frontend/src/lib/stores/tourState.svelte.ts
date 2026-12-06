@@ -1,4 +1,4 @@
-import { PrepareDemoFile } from '../api/wails';
+import { CleanupDemoFile, PrepareDemoFile } from '../api/wails';
 import { clearCurrentFile, loadFile } from '../services/fileLoader';
 import { TOUR_STEPS, type TourScene, type TourStep } from '../tour/steps';
 import { appState, type AppMode } from './appState.svelte';
@@ -21,6 +21,10 @@ function writeDone(): void {
   }
 }
 
+function cleanupDemoFile(): void {
+  CleanupDemoFile().catch((err) => console.warn('Онбординг: не удалось удалить демо-файл', err));
+}
+
 class TourState {
   readonly steps: readonly TourStep[] = TOUR_STEPS;
   active = $state(false);
@@ -34,6 +38,8 @@ class TourState {
   private demoFailed = false;
   private originalMode: AppMode = 'depersonalize';
   private sceneSeq = 0;
+  /** Номер текущего прохождения: асинхронные шаги прошлого прохождения сверяют его и ничего не меняют. */
+  private run = 0;
 
   get step(): TourStep {
     return this.steps[this.index] ?? this.steps[0]!;
@@ -49,18 +55,26 @@ class TourState {
 
   /** Автозапуск при первом старте программы. */
   shouldAutoStart(): boolean {
-    return !readDone();
+    return !this.active && !readDone();
   }
 
-  /** Запуск тура. Если открыт пользовательский файл — сначала спрашиваем разрешения его закрыть. */
+  /**
+   * Запуск тура. Во время обезличивания или восстановления тур не начинается: эту операцию
+   * нельзя молча прервать. Если открыт пользовательский файл — сначала спрашиваем разрешения его закрыть.
+   */
   start(): void {
     if (this.active) return;
+    if (appState.isProcessing) {
+      appState.showToast('Дождитесь окончания текущей операции, затем откройте обучение', 'warning');
+      return;
+    }
+    this.run++;
     this.originalMode = appState.currentAppMode;
     this.index = 0;
     this.demoFailed = false;
     this.active = true;
     const hasUserFile = !!appState.currentFilePath && appState.currentFilePath !== this.demoPath;
-    if (hasUserFile || appState.isFileLoading || appState.isProcessing) {
+    if (hasUserFile || appState.isFileLoading) {
       this.confirmPending = true;
       return;
     }
@@ -70,12 +84,18 @@ class TourState {
   /** Пользователь согласился закрыть свой файл ради тура. */
   confirmStart(): void {
     if (!this.confirmPending) return;
+    if (appState.isProcessing) {
+      appState.showToast('Дождитесь окончания текущей операции, затем откройте обучение', 'warning');
+      this.cancelStart();
+      return;
+    }
     this.confirmPending = false;
     void this.goTo(0);
   }
 
   /** Пользователь отказался: ничего не меняем, отметку о прохождении не ставим. */
   cancelStart(): void {
+    this.run++;
     this.confirmPending = false;
     this.active = false;
   }
@@ -97,6 +117,7 @@ class TourState {
   /** Завершение или пропуск тура на любом шаге: убираем демо и возвращаем экран как был. */
   finish(): void {
     if (!this.active) return;
+    this.run++;
     this.sceneSeq++;
     this.active = false;
     this.confirmPending = false;
@@ -143,22 +164,37 @@ class TourState {
 
   private async ensureDemo(): Promise<void> {
     if (this.isDemoOpen() || this.demoFailed) return;
+    const run = this.run;
+    // Тур закрыли, пока готовился демо-файл: убираем то, что успело появиться.
+    const abandoned = () => {
+      if (run === this.run) return false;
+      this.closeDemo();
+      return true;
+    };
     try {
       this.demoPath = await PrepareDemoFile();
+      if (abandoned()) return;
       const ok = await loadFile(this.demoPath);
+      if (abandoned()) return;
       if (!ok) throw new Error('демо-файл не открылся');
       appState.hideToast();
     } catch (err) {
+      if (abandoned()) return;
       console.warn('Онбординг: демо-файл недоступен', err);
       this.demoFailed = true;
       appState.showToast('Не удалось открыть демо-файл — покажем остальные шаги без него', 'warning');
     }
   }
 
+  /** Закрывает демо (и его незавершённую загрузку) и удаляет временный файл. */
   private closeDemo(): void {
-    if (this.isDemoOpen() || (this.demoPath && appState.currentFilePath === this.demoPath)) {
+    if (!this.demoPath) return;
+    const loadingDemo = appState.isFileLoading && appState.loadingFileName === this.demoPath.split(/[\\/]/).pop();
+    if (appState.currentFilePath === this.demoPath || loadingDemo) {
       clearCurrentFile();
     }
+    this.demoPath = '';
+    cleanupDemoFile();
   }
 
   private async applyScene(scene: TourScene): Promise<void> {
@@ -166,7 +202,8 @@ class TourState {
       case 'start':
         appState.closeSaveModal();
         this.closeDemo();
-        if (appState.currentFilePath) clearCurrentFile();
+        // clearCurrentFile отменяет и загрузку, которая ещё не закончилась.
+        if (appState.currentFilePath || appState.isFileLoading) clearCurrentFile();
         appState.setMode('depersonalize');
         break;
       case 'demo':
@@ -180,7 +217,6 @@ class TourState {
         }
         break;
       case 'restore':
-        appState.closeSaveModal();
         appState.setMode('restore');
         break;
       case 'done':

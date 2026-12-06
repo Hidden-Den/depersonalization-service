@@ -63,6 +63,8 @@ class AppState {
   setMode(mode: AppMode): void {
     if (this.currentAppMode !== mode) {
       this.currentAppMode = mode;
+      // Окно сохранения принадлежит экрану деперсонализации и не переживает смену режима.
+      this.showSaveModal = false;
       this.successResult = null;
       this.showSuccessModal = false;
     }

@@ -63,6 +63,8 @@ interface DesktopApp {
   OpenSupportLink(): Promise<void>;
   /** Кладёт встроенный демо-файл с вымышленными ПДн во временный каталог и возвращает путь. */
   PrepareDemoFile(): Promise<string>;
+  /** Удаляет временный каталог демо-файла, созданный PrepareDemoFile. */
+  CleanupDemoFile(): Promise<void>;
 }
 
 interface WailsRuntime {
@@ -118,6 +120,7 @@ export const ValidateArchivePassword = bind('ValidateArchivePassword');
 export const GetSupportLink = bind('GetSupportLink');
 export const OpenSupportLink = bind('OpenSupportLink');
 export const PrepareDemoFile = bind('PrepareDemoFile');
+export const CleanupDemoFile = bind('CleanupDemoFile');
 
 /** Подписка на событие бэкенда. Возвращает функцию отписки. */
 export function EventsOn(eventName: string, callback: (...data: any[]) => void): () => void {

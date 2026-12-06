@@ -18,7 +18,7 @@
 
 {#if appState.toast}
   <div
-    class="fixed bottom-6 right-6 z-50 max-w-md w-full shadow-xl transition-all"
+    class="fixed bottom-6 right-6 z-[110] max-w-md w-full shadow-xl transition-all"
     role="alert"
   >
     <div class="flex items-center gap-3 p-3.5 border rounded-lg text-xs font-mono animate-surface-enter {currentStyle.bg}">

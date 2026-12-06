@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // demoFileName — имя демо-файла, которое пользователь видит во время онбординг-тура.
@@ -16,10 +17,23 @@ const demoFileName = "Демо_база_клиентов.csv"
 //go:embed demo/demo_clients.csv
 var demoClientsCSV []byte
 
+// demoState хранит временный каталог последнего демо-файла. Удаляется только он:
+// путь приходит из самого Go, поэтому фронтенд не может попросить удалить чужой файл.
+type demoState struct {
+	mu  sync.Mutex
+	dir string
+}
+
+var demo demoState
+
 // PrepareDemoFile записывает встроенный демо-файл в новый временный каталог
-// и возвращает абсолютный путь к нему. Каждый вызов создаёт свежую копию,
-// поэтому изменения прошлого прохождения тура не влияют на следующее.
+// и возвращает абсолютный путь к нему. Каталог предыдущего вызова удаляется,
+// поэтому на диске одновременно лежит не больше одной копии.
 func (a *DesktopApp) PrepareDemoFile() (string, error) {
+	demo.mu.Lock()
+	defer demo.mu.Unlock()
+	removeDemoDirLocked()
+
 	dir, err := os.MkdirTemp("", "dep-demo-*")
 	if err != nil {
 		return "", fmt.Errorf("не удалось создать временный каталог для демо-файла: %w", err)
@@ -29,5 +43,26 @@ func (a *DesktopApp) PrepareDemoFile() (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("не удалось записать демо-файл: %w", err)
 	}
+	demo.dir = dir
 	return path, nil
+}
+
+// CleanupDemoFile удаляет временный каталог демо-файла, созданный PrepareDemoFile.
+// Вызывается фронтендом при завершении или пропуске тура; повторный вызов безопасен.
+func (a *DesktopApp) CleanupDemoFile() error {
+	demo.mu.Lock()
+	defer demo.mu.Unlock()
+	return removeDemoDirLocked()
+}
+
+func removeDemoDirLocked() error {
+	if demo.dir == "" {
+		return nil
+	}
+	err := os.RemoveAll(demo.dir)
+	demo.dir = ""
+	if err != nil {
+		return fmt.Errorf("не удалось удалить временный демо-файл: %w", err)
+	}
+	return nil
 }
