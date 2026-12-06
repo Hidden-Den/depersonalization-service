@@ -67,3 +67,6 @@
 
 # Embedded onboarding demo (go:embed in internal/desktop/demo.go): fictional data, needed at build time.
 !internal/desktop/demo/demo_clients.csv
+
+# Embedded PII detector dictionaries (go:embed in pkg/detector/dict.go): open lexical lists, needed at build time.
+!pkg/detector/dict/*.txt
