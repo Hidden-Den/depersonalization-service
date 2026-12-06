@@ -2,7 +2,6 @@ package detector
 
 import (
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -95,36 +94,6 @@ var reNonPIINumberExclusion = regexp.MustCompile(
 		`)(?:$|[^\p{L}\p{N}_])` +
 		`)`,
 )
-
-var reINNLabelCue = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(?:инн|inn)(?:$|[^\p{L}\p{N}_])`)
-
-func hasINNCueInWindow(text string, start int) bool {
-	win, _ := lastRunesBefore(text, start, 60)
-	if idx := strings.LastIndexAny(win, "\n\r"); idx >= 0 {
-		win = win[idx+1:]
-	}
-	norm := normalizeYo(win)
-	for _, loc := range reINNLabelCue.FindAllStringIndex(norm, -1) {
-		if utf8.RuneCountInString(norm[loc[0]:]) <= 40 {
-			return true
-		}
-	}
-	return false
-}
-
-func hasNonPIINumberExclusionBefore(text string, start int) bool {
-	win, _ := lastRunesBefore(text, start, 60)
-	if idx := strings.LastIndexAny(win, "\n\r"); idx >= 0 {
-		win = win[idx+1:]
-	}
-	norm := normalizeYo(win)
-	for _, loc := range reNonPIINumberExclusion.FindAllStringSubmatchIndex(norm, -1) {
-		if utf8.RuneCountInString(norm[loc[2]:]) <= 40 {
-			return true
-		}
-	}
-	return false
-}
 
 // IsBoundaryAfter checks whether the character immediately following end is a non-word boundary.
 func IsBoundaryAfter(text string, end int) bool {
@@ -460,45 +429,64 @@ func FindTextMatches(text string) []TextMatch {
 	return FindTextMatchesWithOptions(text, nil)
 }
 
-// FindTextMatchesWithOptions searches text with support for disabling specific EntityType categories.
+// FindTextMatchesWithOptions searches text with support for disabling specific EntityType categories,
+// scoring all candidates against DefaultThreshold and resolving overlaps by highest confidence.
 func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMatch {
-	type candidateMatch struct {
-		TextMatch
-		hasCue bool
+	raw := findScoredCandidates(text, disabled, false)
+	if len(raw) == 0 {
+		return nil
 	}
-	var matches []candidateMatch
-
-	// weak rules only add a match where no other rule has matched yet.
-	weak := false
-	hasCue := false
-	overlapsExisting := func(start, end int, entityType EntityType, val string) bool {
-		preferFIO := entityType == EntityFIO && fioHasInitialsOrPatronymic(val)
-		for _, m := range matches {
-			if start < m.End && m.Start < end {
-				if preferFIO && m.EntityType == EntityFIO && !fioHasInitialsOrPatronymic(m.Value) {
-					continue
-				}
-				return true
-			}
+	above := raw[:0]
+	for _, c := range raw {
+		if c.Score >= DefaultThreshold {
+			above = append(above, c)
 		}
+	}
+	if len(above) == 0 {
+		return nil
+	}
+	resolved := resolveCandidateOverlaps(above)
+	out := make([]TextMatch, len(resolved))
+	for i, c := range resolved {
+		out[i] = TextMatch{
+			Start:      c.Start,
+			End:        c.End,
+			Value:      c.Value,
+			EntityType: c.Type,
+		}
+	}
+	return out
+}
+
+type ruleScoreSpec struct {
+	base       float64
+	ruleSig    string
+	checkFn    func(string) bool
+	checkBonus float64
+	scoreFn    func(string) float64
+	useCtx     bool
+	posBonus   float64
+	negPenalty float64
+}
+
+func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
+	if disabled == nil {
 		return false
 	}
-
-	isEntityDisabled := func(entityType EntityType) bool {
-		if disabled == nil {
-			return false
-		}
-		if disabled[string(entityType)] {
-			return true
-		}
-		if entityType == EntityCard && disabled["CARD"] {
-			return true
-		}
-		return false
+	if disabled[string(entityType)] {
+		return true
 	}
+	if entityType == EntityCard && disabled["CARD"] {
+		return true
+	}
+	return false
+}
 
-	addIndexMatchesCtx := func(indexes [][2]int, entityType EntityType, validateFunc func(string, int, int, string) bool) {
-		if isEntityDisabled(entityType) {
+func findScoredCandidates(text string, disabled map[string]bool, collectSignals bool) []scoredCandidate {
+	var cands []scoredCandidate
+
+	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFn func(string) bool, spec ruleScoreSpec) {
+		if isEntityTypeDisabled(disabled, entityType) {
 			return
 		}
 		for _, span := range indexes {
@@ -527,7 +515,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 					}
 					start += offset
 					val = stripped
-					if validateFunc == nil && len(strings.Fields(val)) < 2 {
+					if validateFn == nil && len(strings.Fields(val)) < 2 {
 						continue
 					}
 				}
@@ -542,35 +530,49 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			if entityType == EntityDate && !isDateContextValid(text, start, end, val) {
 				continue
 			}
-			if weak && overlapsExisting(start, end, entityType, val) {
+			if validateFn != nil && !validateFn(val) {
 				continue
 			}
-			if validateFunc == nil || validateFunc(text, start, end, val) {
-				matches = append(matches, candidateMatch{
-					TextMatch: TextMatch{
-						Start:      start,
-						End:        end,
-						Value:      val,
-						EntityType: entityType,
-					},
-					hasCue: hasCue,
-				})
+
+			score := spec.base
+			if spec.scoreFn != nil {
+				score = spec.scoreFn(val)
 			}
+			hasCheck := false
+			if spec.checkBonus > 0 && (spec.checkFn == nil || spec.checkFn(val)) {
+				hasCheck = true
+				score += spec.checkBonus
+			}
+
+			var posCtx, negCtx string
+			if spec.useCtx || collectSignals {
+				posCtx, negCtx = evaluateContextForEntity(entityType, text, start)
+				if spec.useCtx {
+					if posCtx != "" {
+						score += spec.posBonus
+					}
+					if negCtx != "" {
+						score -= spec.negPenalty
+					}
+				}
+			}
+
+			cands = append(cands, scoredCandidate{
+				Start:       start,
+				End:         end,
+				Value:       val,
+				Type:        entityType,
+				Score:       clampScore(score),
+				ruleSig:     spec.ruleSig,
+				posCtx:      posCtx,
+				negCtx:      negCtx,
+				hasChecksum: hasCheck,
+			})
 		}
 	}
 
-	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFunc func(string) bool) {
-		if validateFunc == nil {
-			addIndexMatchesCtx(indexes, entityType, nil)
-			return
-		}
-		addIndexMatchesCtx(indexes, entityType, func(_ string, _, _ int, val string) bool {
-			return validateFunc(val)
-		})
-	}
-
-	addRegexMatchesCtx := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFunc func(string, int, int, string) bool) {
-		if isEntityDisabled(entityType) {
+	addRegexMatches := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFn func(string) bool, spec ruleScoreSpec) {
+		if isEntityTypeDisabled(disabled, entityType) {
 			return
 		}
 		rawIndexes := re.FindAllStringSubmatchIndex(text, -1)
@@ -585,251 +587,199 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 				spans = append(spans, [2]int{loc[0], loc[1]})
 			}
 		}
-		addIndexMatchesCtx(spans, entityType, validateFunc)
-	}
-
-	addRegexMatches := func(re *regexp.Regexp, submatchIdx int, entityType EntityType, validateFunc func(string) bool) {
-		if validateFunc == nil {
-			addRegexMatchesCtx(re, submatchIdx, entityType, nil)
-			return
-		}
-		addRegexMatchesCtx(re, submatchIdx, entityType, func(_ string, _, _ int, val string) bool {
-			return validateFunc(val)
-		})
+		addIndexMatches(spans, entityType, validateFn, spec)
 	}
 
 	// 1. Bank card & 20-digit Account
-	addRegexMatches(ReCard16, 1, EntityCard, func(s string) bool {
-		return ValidateCardNumber(s)
+	addRegexMatches(ReCard16, 1, EntityCard, ValidateCardNumber, ruleScoreSpec{
+		base: 0.55, ruleSig: "rule:card_16", checkBonus: 0.30,
 	})
-	// A 4x4 grouped number with a payment-system prefix is a card even when a test
-	// number fails Luhn.
+	// A 4x4 grouped number with a payment-system prefix is a card even when a test number fails Luhn.
 	addRegexMatches(ReCardGrouped, 1, EntityCard, func(s string) bool {
 		return HasCardPrefix(CleanDigits(s)) && !looksLikeYearList(s)
+	}, ruleScoreSpec{
+		base: 0.80, ruleSig: "rule:card_grouped", checkFn: ValidateCardNumber, checkBonus: 0.05,
 	})
-	hasCue = true
 	addRegexMatches(ReBankAccount, 1, EntityCard, func(s string) bool {
 		return len(CleanDigits(s)) == 20
-	})
-	hasCue = false
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:account_prefixed"})
 	addRegexMatches(ReAccountStandalone, 1, EntityCard, func(s string) bool {
 		return len(CleanDigits(s)) == 20
-	})
+	}, ruleScoreSpec{base: 0.80, ruleSig: "rule:account_standalone"})
 
 	// 2. SNILS
 	addRegexMatches(ReSNILSFormatted, 1, EntitySNILS, func(s string) bool {
 		return len(CleanDigits(s)) == 11
+	}, ruleScoreSpec{base: 0.80, ruleSig: "rule:snils_formatted", checkFn: ValidateSNILS, checkBonus: 0.15})
+	addRegexMatches(ReSNILS11Digits, 1, EntitySNILS, ValidateSNILS, ruleScoreSpec{
+		base: 0.58, ruleSig: "rule:snils_digits", checkBonus: 0.30,
 	})
-	addRegexMatches(ReSNILS11Digits, 1, EntitySNILS, func(s string) bool {
-		return ValidateSNILS(s)
-	})
-	hasCue = true
 	addRegexMatches(ReSNILSPrefixed, 1, EntitySNILS, func(s string) bool {
 		return len(CleanDigits(s)) == 11
-	})
-	hasCue = false
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:snils_prefixed", checkFn: ValidateSNILS, checkBonus: 0.05})
 
 	// 3. Email (Cyrillic/Latin and obfuscated variants)
-	addRegexMatches(ReEmail, 1, EntityEmail, nil)
-	addRegexMatches(ReEmailObfuscated, 1, EntityEmail, nil)
+	addRegexMatches(ReEmail, 1, EntityEmail, nil, ruleScoreSpec{base: 0.85, ruleSig: "rule:email"})
+	addRegexMatches(ReEmailObfuscated, 1, EntityEmail, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:email_obfuscated"})
 
 	// 4. Phone (RU, international E.164, city landlines, prefixed/short local)
-	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid)
-	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
-	addRegexMatches(RePhoneCity, 1, EntityPhone, isCityPhoneValid)
-	hasCue = true
-	addRegexMatches(RePhonePrefixed, 1, EntityPhone, isIntlOrPrefixedPhoneValid)
-	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid)
-	hasCue = false
+	phoneFmtSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:phone_format"}
+	phonePreSpec := ruleScoreSpec{base: 0.92, ruleSig: "rule:phone_prefixed"}
+	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid, phoneFmtSpec)
+	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid, phoneFmtSpec)
+	addRegexMatches(RePhoneCity, 1, EntityPhone, isCityPhoneValid, phoneFmtSpec)
+	addRegexMatches(RePhonePrefixed, 1, EntityPhone, isIntlOrPrefixedPhoneValid, phonePreSpec)
+	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid, phonePreSpec)
 
 	// 5. INN & OGRNIP
-	addRegexMatches(ReINN12, 1, EntityINN, func(s string) bool {
-		return ValidateINN12(s)
+	addRegexMatches(ReINN12, 1, EntityINN, ValidateINN12, ruleScoreSpec{
+		base: 0.55, ruleSig: "rule:inn_12", checkBonus: 0.30,
 	})
-	hasCue = true
 	addRegexMatches(ReINNPrefixed, 1, EntityINN, func(s string) bool {
 		d := CleanDigits(s)
 		return len(d) == 10 || len(d) == 12
+	}, ruleScoreSpec{
+		base:    0.90,
+		ruleSig: "rule:inn_prefixed",
+		checkFn: func(s string) bool {
+			d := CleanDigits(s)
+			return ValidateINN10(d) || ValidateINN12(d)
+		},
+		checkBonus: 0.05,
 	})
-	hasCue = false
-	addRegexMatches(ReOGRNIP15, 1, EntityOGRNIP, func(s string) bool {
-		return ValidateOGRNIP(s)
+	addRegexMatches(ReINN10, 1, EntityINN, ValidateINN10, ruleScoreSpec{
+		base: 0.30, ruleSig: "rule:inn_10", checkBonus: 0.30,
+		useCtx: true, posBonus: 0.40, negPenalty: 0.50,
 	})
-	hasCue = true
+	addRegexMatches(ReOGRNIP15, 1, EntityOGRNIP, ValidateOGRNIP, ruleScoreSpec{
+		base: 0.55, ruleSig: "rule:ogrnip_15", checkBonus: 0.30,
+	})
 	addRegexMatches(ReOGRNIPPrefixed, 1, EntityOGRNIP, func(s string) bool {
 		return len(CleanDigits(s)) == 15
-	})
-	hasCue = false
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:ogrnip_prefixed", checkFn: ValidateOGRNIP, checkBonus: 0.05})
 
 	// 6. Passport, Dept Code, OMS, and other identity documents (ID_DOC)
-	passportBareValid := func(text string, start, _ int, s string) bool {
-		d := CleanDigits(s)
-		return len(d) == 10 && ValidatePassportSeries(d[:4]) && !hasNonPIINumberExclusionBefore(text, start)
+	passportBareSpec := ruleScoreSpec{
+		base:    0.40,
+		ruleSig: "rule:passport_bare",
+		checkFn: func(s string) bool {
+			d := CleanDigits(s)
+			return len(d) == 10 && ValidatePassportSeries(d[:4])
+		},
+		checkBonus: 0.30,
+		useCtx:     true,
+		posBonus:   0.50,
+		negPenalty: 0.50,
 	}
-	addRegexMatchesCtx(RePassport4_6, 1, EntityPassport, passportBareValid)
-	addRegexMatchesCtx(RePassport2_2_6, 1, EntityPassport, passportBareValid)
-	hasCue = true
-	addRegexMatches(RePassportPrefixed, 1, EntityPassport, func(s string) bool {
-		return len(CleanDigits(s)) == 10
-	})
-	addRegexMatches(RePassportSeriesNumber, 1, EntityPassport, func(s string) bool {
-		return len(CleanDigits(s)) == 10
-	})
+	tenDigits := func(s string) bool { return len(CleanDigits(s)) == 10 }
+	addRegexMatches(RePassport4_6, 1, EntityPassport, tenDigits, passportBareSpec)
+	addRegexMatches(RePassport2_2_6, 1, EntityPassport, tenDigits, passportBareSpec)
+	addRegexMatches(RePassportPrefixed, 1, EntityPassport, tenDigits, ruleScoreSpec{base: 0.90, ruleSig: "rule:passport_prefixed"})
+	addRegexMatches(RePassportSeriesNumber, 1, EntityPassport, tenDigits, ruleScoreSpec{base: 0.90, ruleSig: "rule:passport_series"})
 	addRegexMatches(RePassportDeptCode, 1, EntityPassport, func(s string) bool {
 		return len(CleanDigits(s)) == 6
-	})
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:passport_dept"})
 	addRegexMatches(ReOMSPrefixed, 1, EntityOMS, func(s string) bool {
 		return len(CleanDigits(s)) == 16
-	})
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:oms_prefixed"})
 	addRegexMatches(ReIDDocForeignPassport, 1, EntityIDDoc, func(s string) bool {
 		return len(CleanDigits(s)) == 9
-	})
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:iddoc_prefixed"})
 	addRegexMatches(ReIDDocDriverLicense, 1, EntityIDDoc, func(s string) bool {
 		d := len(CleanDigits(s))
 		return d == 8 || d == 10
-	})
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:iddoc_prefixed"})
 	addRegexMatches(ReIDDocMilitaryID, 1, EntityIDDoc, func(s string) bool {
 		return len(CleanDigits(s)) == 7
-	})
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:iddoc_prefixed"})
 	addRegexMatches(ReIDDocResidence, 1, EntityIDDoc, func(s string) bool {
 		return len(CleanDigits(s)) == 9
-	})
-	hasCue = false
-	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, IsBirthCertSeriesValid)
+	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:iddoc_prefixed"})
+	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, IsBirthCertSeriesValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:iddoc_birthcert"})
 
-	// 6.5. Vehicle identifiers (Russian license plates and explicitly cued VIN)
-	addRegexMatches(ReVehiclePlate, 1, EntityVehicle, nil)
-	hasCue = true
-	addRegexMatches(ReVehicleVINPrefixed, 1, EntityVehicle, IsVehicleVINValid)
-	hasCue = false
+	// 6.5. Vehicle identifiers
+	addRegexMatches(ReVehiclePlate, 1, EntityVehicle, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:vehicle_plate"})
+	addRegexMatches(ReVehicleVINPrefixed, 1, EntityVehicle, IsVehicleVINValid, ruleScoreSpec{base: 0.90, ruleSig: "rule:vehicle_vin"})
 
 	// 6.6. Network identifiers (IPv4, IPv6, MAC)
-	addIndexMatches(findIPv4Indexes(text), EntityNetID, nil)
-	addIndexMatches(findIPv6Indexes(text), EntityNetID, nil)
-	addIndexMatches(findMACIndexes(text), EntityNetID, nil)
+	netSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:net_id"}
+	addIndexMatches(findIPv4Indexes(text), EntityNetID, nil, netSpec)
+	addIndexMatches(findIPv6Indexes(text), EntityNetID, nil, netSpec)
+	addIndexMatches(findMACIndexes(text), EntityNetID, nil, netSpec)
 
-	// 6.7. Messenger & social network accounts (profile URLs and cued @mentions; email has higher priority)
-	addRegexMatches(ReAccountURL, 1, EntityAccount, nil)
-	hasCue = true
-	addIndexMatches(findAccountAtIndexes(text), EntityAccount, nil)
-	hasCue = false
+	// 6.7. Messenger & social network accounts
+	addRegexMatches(ReAccountURL, 1, EntityAccount, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:account_url"})
+	addIndexMatches(findAccountAtIndexes(text), EntityAccount, nil, ruleScoreSpec{base: 0.90, ruleSig: "rule:account_at"})
 
 	// 7. Address
-	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid)
-	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid)
-	hasCue = true
-	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid)
-	hasCue = false
+	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid, ruleScoreSpec{base: 0.87, ruleSig: "rule:address_format"})
+	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid, ruleScoreSpec{base: 0.87, ruleSig: "rule:address_format"})
+	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:address_prefixed"})
 
-	// 7.5. Special categories (Art. 10 152-FZ health: ICD-10 codes and delimited diagnoses)
-	hasCue = true
-	addIndexMatches(findDiagnosisIndexes(text), EntitySpecial, nil)
-	addIndexMatches(findICD10Indexes(text), EntitySpecial, nil)
-	hasCue = false
+	// 7.5. Special categories
+	specialSpec := ruleScoreSpec{base: 0.90, ruleSig: "rule:special_med"}
+	addIndexMatches(findDiagnosisIndexes(text), EntitySpecial, nil, specialSpec)
+	addIndexMatches(findICD10Indexes(text), EntitySpecial, nil, specialSpec)
 
-	// 8. FIO (Full names, Turkic patronymics, role prefixes, initials, Name+Surname / Name+Patronymic, ALL CAPS)
-	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid)
-	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid)
-	hasCue = true
-	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid)
-	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid)
-	hasCue = false
-	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid)
-	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid)
-	weak = true
-	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil)
-	addRegexMatches(ReFIOInitialsCaps1, 1, EntityFIO, IsCapsFIOInitialsValid)
-	addRegexMatches(ReFIOInitialsCaps2, 1, EntityFIO, IsCapsFIOInitialsValid)
-	addIndexMatches(findNameSurnameWindows(text, 3), EntityFIO, IsNameSurnameValid)
+	// 8. FIO
+	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_turkic"})
+	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_patronymic"})
+	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid, ruleScoreSpec{
+		ruleSig: "rule:fio_prefixed",
+		scoreFn: func(val string) float64 {
+			if fioHasInitialsOrPatronymic(val) {
+				return 0.92
+			}
+			return 0.80
+		},
+	})
+	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:fio_prefixed_initials"})
+	fioInitSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:fio_initials"}
+	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
+	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
+	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil, ruleScoreSpec{
+		ruleSig: "rule:fio_caps",
+		scoreFn: func(val string) float64 {
+			if fioHasInitialsOrPatronymic(val) {
+				return 0.85
+			}
+			return 0.65
+		},
+	})
+	fioCapsInitSpec := ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_caps_initials"}
+	addRegexMatches(ReFIOInitialsCaps1, 1, EntityFIO, IsCapsFIOInitialsValid, fioCapsInitSpec)
+	addRegexMatches(ReFIOInitialsCaps2, 1, EntityFIO, IsCapsFIOInitialsValid, fioCapsInitSpec)
+	addIndexMatches(findNameSurnameWindows(text, 3), EntityFIO, IsNameSurnameValid, ruleScoreSpec{
+		ruleSig: "rule:fio_window3",
+		scoreFn: func(val string) float64 {
+			if fioHasInitialsOrPatronymic(val) {
+				return 0.85
+			}
+			return 0.65
+		},
+	})
 	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, func(s string) bool {
 		return IsNameSurnameValid(s) || IsNamePatronymicValid(s)
-	})
-	weak = false
+	}, ruleScoreSpec{base: 0.65, ruleSig: "rule:fio_window2"})
 
-	// 9. Dates (short D.M.YYYY, DD.MM.YY, YMD, slash, month names, birth years)
-	addRegexMatches(ReDateDMY, 1, EntityDate, isDateDMYValid)
-	addRegexMatches(ReDateDMY2, 1, EntityDate, isDateDMY2Valid)
+	// 9. Dates
+	dateFmtSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:date_format"}
+	datePreSpec := ruleScoreSpec{base: 0.90, ruleSig: "rule:date_prefixed"}
+	addRegexMatches(ReDateDMY, 1, EntityDate, isDateDMYValid, dateFmtSpec)
+	addRegexMatches(ReDateDMY2, 1, EntityDate, isDateDMY2Valid, dateFmtSpec)
 	addRegexMatches(ReDateYMD, 1, EntityDate, func(s string) bool {
 		_, err := time.Parse("2006-01-02", s)
 		return err == nil
-	})
+	}, dateFmtSpec)
 	addRegexMatches(ReDateSlash, 1, EntityDate, func(s string) bool {
 		_, err := time.Parse("02/01/2006", s)
 		return err == nil
-	})
-	addRegexMatches(ReDateMonthName, 1, EntityDate, IsMonthNameDateValid)
-	hasCue = true
-	addRegexMatches(ReDateBirthYearSuffix, 1, EntityDate, nil)
-	addRegexMatches(ReDateBirthYearPrefix, 1, EntityDate, nil)
-	hasCue = false
+	}, dateFmtSpec)
+	addRegexMatches(ReDateMonthName, 1, EntityDate, IsMonthNameDateValid, dateFmtSpec)
+	addRegexMatches(ReDateBirthYearSuffix, 1, EntityDate, nil, datePreSpec)
+	addRegexMatches(ReDateBirthYearPrefix, 1, EntityDate, nil, datePreSpec)
 
-	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
-	// and no stronger rule (phone, account, passport) already claimed it.
-	// An explicit INN cue (e.g. "ИНН/КПП 7707083893/...") overrides exclusion words like "КПП".
-	weak = true
-	addRegexMatchesCtx(ReINN10, 1, EntityINN, func(text string, start, _ int, s string) bool {
-		if !ValidateINN10(s) {
-			return false
-		}
-		return hasINNCueInWindow(text, start) || !hasNonPIINumberExclusionBefore(text, start)
-	})
-	weak = false
-
-	if len(matches) == 0 {
-		return nil
-	}
-	if len(matches) == 1 {
-		return []TextMatch{matches[0].TextMatch}
-	}
-
-	// Among overlapping FIO candidates, prefer one with initials or a patronymic
-	// even if a plain-word FIO candidate starts earlier.
-	filtered := make([]candidateMatch, 0, len(matches))
-	for i, m := range matches {
-		if m.EntityType == EntityFIO && !fioHasInitialsOrPatronymic(m.Value) {
-			beaten := false
-			for j, other := range matches {
-				if i == j || other.EntityType != EntityFIO {
-					continue
-				}
-				if m.Start < other.End && other.Start < m.End && fioHasInitialsOrPatronymic(other.Value) {
-					beaten = true
-					break
-				}
-			}
-			if beaten {
-				continue
-			}
-		}
-		filtered = append(filtered, m)
-	}
-	matches = filtered
-
-	// Filter overlapping matches: prefer earlier start, then longer match,
-	// then explicit cue-based rule over bare format rule, then entity priority.
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Start != matches[j].Start {
-			return matches[i].Start < matches[j].Start
-		}
-		if matches[i].End != matches[j].End {
-			return matches[i].End > matches[j].End
-		}
-		if matches[i].hasCue != matches[j].hasCue {
-			return matches[i].hasCue
-		}
-		return entityPriority(matches[i].EntityType) < entityPriority(matches[j].EntityType)
-	})
-
-	var deduped []TextMatch
-	lastEnd := -1
-	for _, m := range matches {
-		if m.Start >= lastEnd {
-			deduped = append(deduped, m.TextMatch)
-			lastEnd = m.End
-		}
-	}
-
-	return deduped
+	return cands
 }
 
 var monthNames = map[string]time.Month{

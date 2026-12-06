@@ -1,0 +1,290 @@
+package detector
+
+import (
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// DefaultThreshold is the minimum confidence score required for a candidate
+// to be returned by FindTextMatches and FindTextMatchesWithOptions.
+const DefaultThreshold = 0.5
+
+// Candidate represents a raw PII match before thresholding and overlap resolution.
+type Candidate struct {
+	Start   int
+	End     int
+	Value   string
+	Type    EntityType
+	Score   float64
+	Signals []string
+}
+
+// ContextWordSet lists positive and negative context clues for an EntityType,
+// checked within a 40-rune window preceding a candidate on the same line.
+type ContextWordSet struct {
+	Positive []string
+	Negative []string
+}
+
+var contextWords = map[EntityType]ContextWordSet{
+	EntityPassport: {
+		Positive: []string{"паспорт", "паспортн", "удостовер", "серия"},
+		Negative: NonPIINumberExclusionWords,
+	},
+	EntityINN: {
+		Positive: []string{"инн", "inn"},
+		Negative: NonPIINumberExclusionWords,
+	},
+	EntitySNILS: {
+		Positive: []string{"снилс", "snils"},
+	},
+	EntityOGRNIP: {
+		Positive: []string{"огрнип", "ogrnip"},
+	},
+	EntityOMS: {
+		Positive: []string{"омс", "полис", "oms"},
+	},
+	EntityIDDoc: {
+		Positive: []string{"загранпаспорт", "водительск", "военный билет", "вид на жительство", "внж", "свидетельство о рождении"},
+	},
+	EntityVehicle: {
+		Positive: []string{"vin", "вин", "госномер", "грз", "тс"},
+	},
+	EntityAccount: {
+		Positive: []string{"telegram", "телеграм", "tg", "whatsapp", "ватсап", "vk", "вк", "skype", "instagram"},
+	},
+	EntitySpecial: {
+		Positive: []string{"диагноз", "мкб", "заболевание", "болезнь", "заключение", "жалобы", "анамнез", "патология", "лечение", "осмотре"},
+	},
+	EntityPhone: {
+		Positive: []string{"тел", "телефон", "моб", "факс", "сот", "phone", "tel"},
+	},
+	EntityDate: {
+		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р."},
+	},
+	EntityCard: {
+		Positive: []string{"карта", "р/с", "расчетный счет", "лицевой счет", "корр. счет"},
+	},
+}
+
+var (
+	reINNPosCue      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(инн|inn)(?:$|[^\p{L}\p{N}_])`)
+	rePassportPosCue = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(паспорт[а-я]*|удостовер[а-я]*|сери[яию]|выдан[а-я]*)(?:$|[^\p{L}\p{N}_])`)
+)
+
+type scoredCandidate struct {
+	Start       int
+	End         int
+	Value       string
+	Type        EntityType
+	Score       float64
+	ruleSig     string
+	posCtx      string
+	negCtx      string
+	hasChecksum bool
+	dictName    bool
+	dictSur     bool
+	ambigSur    bool
+}
+
+func clampScore(s float64) float64 {
+	if s < 0 {
+		return 0
+	}
+	if s > 1 {
+		return 1
+	}
+	return math.Round(s*1000) / 1000
+}
+
+func (c scoredCandidate) toPublicCandidate() Candidate {
+	sigs := make([]string, 0, 5)
+	if c.ruleSig != "" {
+		sigs = append(sigs, c.ruleSig)
+	}
+	if c.hasChecksum {
+		sigs = append(sigs, "checksum:ok")
+	}
+	if c.posCtx != "" {
+		sigs = append(sigs, "ctx+:"+c.posCtx)
+	}
+	if c.negCtx != "" {
+		sigs = append(sigs, "ctx-:"+c.negCtx)
+	}
+	if c.dictName {
+		sigs = append(sigs, "dict:name")
+	}
+	if c.dictSur {
+		sigs = append(sigs, "dict:surname")
+	}
+	if c.ambigSur {
+		sigs = append(sigs, "ambiguous")
+	}
+	return Candidate{
+		Start:   c.Start,
+		End:     c.End,
+		Value:   c.Value,
+		Type:    c.Type,
+		Score:   c.Score,
+		Signals: sigs,
+	}
+}
+
+// sameLineWindowBefore returns up to maxRunes immediately preceding start on the same line, normalized.
+func sameLineWindowBefore(text string, start, maxRunes int) string {
+	pos := start
+	runes := 0
+	for pos > 0 && runes < maxRunes {
+		r, size := utf8.DecodeLastRuneInString(text[:pos])
+		if r == '\n' || r == '\r' {
+			break
+		}
+		pos -= size
+		runes++
+	}
+	if pos == start {
+		return ""
+	}
+	return normalizeYo(text[pos:start])
+}
+
+func matchContextWordBefore(win string, re *regexp.Regexp, group, maxRunesAfter int) string {
+	if win == "" {
+		return ""
+	}
+	locs := re.FindAllStringSubmatchIndex(win, -1)
+	for i := len(locs) - 1; i >= 0; i-- {
+		loc := locs[i]
+		s, e := loc[0], loc[1]
+		if group*2+1 < len(loc) && loc[group*2] >= 0 {
+			s, e = loc[group*2], loc[group*2+1]
+		}
+		if utf8.RuneCountInString(win[s:]) <= maxRunesAfter {
+			return win[s:e]
+		}
+	}
+	return ""
+}
+
+func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, negCtx string) {
+	win := sameLineWindowBefore(text, start, 60)
+	if win == "" {
+		return "", ""
+	}
+	switch t {
+	case EntityPassport:
+		posCtx = matchContextWordBefore(win, rePassportPosCue, 1, 40)
+		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+	case EntityINN:
+		posCtx = matchContextWordBefore(win, reINNPosCue, 1, 40)
+		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+	default:
+		if cw, ok := contextWords[t]; ok {
+			for _, w := range cw.Positive {
+				normW := normalizeYo(w)
+				if idx := strings.LastIndex(win, normW); idx >= 0 && utf8.RuneCountInString(win[idx:]) <= 40 {
+					posCtx = normW
+					break
+				}
+			}
+			for _, w := range cw.Negative {
+				normW := normalizeYo(w)
+				if idx := strings.LastIndex(win, normW); idx >= 0 && utf8.RuneCountInString(win[idx:]) <= 40 {
+					negCtx = normW
+					break
+				}
+			}
+		}
+	}
+	return posCtx, negCtx
+}
+
+func resolveCandidateOverlaps(cands []scoredCandidate) []scoredCandidate {
+	if len(cands) <= 1 {
+		return cands
+	}
+	// Sweep sorted by Start asc to partition into disjoint overlap clusters in O(N log N).
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].Start != cands[j].Start {
+			return cands[i].Start < cands[j].Start
+		}
+		return cands[i].End > cands[j].End
+	})
+
+	out := make([]scoredCandidate, 0, len(cands))
+	clusterStart := 0
+	clusterMaxEnd := cands[0].End
+
+	flushCluster := func(endIdx int) {
+		n := endIdx - clusterStart
+		if n == 1 {
+			out = append(out, cands[clusterStart])
+			return
+		}
+		cluster := cands[clusterStart:endIdx]
+		sort.SliceStable(cluster, func(i, j int) bool {
+			if cluster[i].Score != cluster[j].Score {
+				return cluster[i].Score > cluster[j].Score
+			}
+			li := cluster[i].End - cluster[i].Start
+			lj := cluster[j].End - cluster[j].Start
+			if li != lj {
+				return li > lj
+			}
+			pi := entityPriority(cluster[i].Type)
+			pj := entityPriority(cluster[j].Type)
+			if pi != pj {
+				return pi < pj
+			}
+			return cluster[i].Start < cluster[j].Start
+		})
+		pickedStart := len(out)
+		for _, cand := range cluster {
+			overlaps := false
+			for _, a := range out[pickedStart:] {
+				if cand.Start < a.End && a.Start < cand.End {
+					overlaps = true
+					break
+				}
+			}
+			if !overlaps {
+				out = append(out, cand)
+			}
+		}
+		if len(out)-pickedStart > 1 {
+			picked := out[pickedStart:]
+			sort.Slice(picked, func(i, j int) bool {
+				return picked[i].Start < picked[j].Start
+			})
+		}
+	}
+
+	for i := 1; i < len(cands); i++ {
+		if cands[i].Start >= clusterMaxEnd {
+			flushCluster(i)
+			clusterStart = i
+			clusterMaxEnd = cands[i].End
+		} else if cands[i].End > clusterMaxEnd {
+			clusterMaxEnd = cands[i].End
+		}
+	}
+	flushCluster(len(cands))
+	return out
+}
+
+// FindTextCandidates returns all raw PII candidates with confidence scores and signal breakdowns,
+// including candidates below DefaultThreshold, for testing and diagnostics.
+func FindTextCandidates(text string, disabled map[string]bool) []Candidate {
+	raw := findScoredCandidates(text, disabled, true)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]Candidate, len(raw))
+	for i, c := range raw {
+		out[i] = c.toPublicCandidate()
+	}
+	return out
+}
