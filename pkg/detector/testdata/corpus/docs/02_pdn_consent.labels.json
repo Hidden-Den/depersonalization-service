@@ -1,0 +1,88 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "20.05.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Соколова Елена Дмитриевна"
+    },
+    {
+      "type": "PASSPORT",
+      "value": "4518 773219"
+    },
+    {
+      "type": "SNILS",
+      "value": "258-147-369 97"
+    },
+    {
+      "type": "INN",
+      "value": "770123456703"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Самара, ул. Кленовая, д. 7, кв. 19"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 315-80-12"
+    },
+    {
+      "type": "EMAIL",
+      "value": "elena.sokolova@example.ru"
+    },
+    {
+      "type": "FIO",
+      "value": "Орлов Андрей Викторович"
+    },
+    {
+      "type": "FIO",
+      "value": "Лебедева Ольга Игоревна"
+    },
+    {
+      "type": "FIO",
+      "value": "Соколовой"
+    },
+    {
+      "type": "ACCOUNT",
+      "value": "@elena_sokolova_test"
+    },
+    {
+      "type": "ACCOUNT",
+      "value": "https://vk.com/id900123"
+    },
+    {
+      "type": "FIO",
+      "value": "Елена Дмитриевна"
+    },
+    {
+      "type": "FIO",
+      "value": "Лебедевой"
+    },
+    {
+      "type": "FIO",
+      "value": "Орлову"
+    },
+    {
+      "type": "FIO",
+      "value": "А.В. Орлов"
+    },
+    {
+      "type": "FIO",
+      "value": "О.И. Лебедева"
+    },
+    {
+      "type": "FIO",
+      "value": "Е.Д. Соколова"
+    },
+    {
+      "type": "FIO",
+      "value": "Андрей Викторович"
+    }
+  ],
+  "forbid": [
+    "98765432100",
+    "г. Самара"
+  ]
+}

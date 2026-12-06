@@ -1,0 +1,80 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "22.07.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Козлов Артём Валерьевич"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Казань, ул. Озерная, д. 9, кв. 44"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 609-77-10"
+    },
+    {
+      "type": "EMAIL",
+      "value": "a.kozlov.test@example.ru"
+    },
+    {
+      "type": "ID_DOC",
+      "value": "16 АБ 482910"
+    },
+    {
+      "type": "ID_DOC",
+      "value": "75 8392014"
+    },
+    {
+      "type": "FIO",
+      "value": "Мельник Светлана Петровна"
+    },
+    {
+      "type": "ACCOUNT",
+      "value": "t.me/melnik_sv_test"
+    },
+    {
+      "type": "FIO",
+      "value": "Николаеву Денису Романовичу"
+    },
+    {
+      "type": "FIO",
+      "value": "Козлову"
+    },
+    {
+      "type": "NET_ID",
+      "value": "192.0.2.45"
+    },
+    {
+      "type": "NET_ID",
+      "value": "02:11:22:33:44:55"
+    },
+    {
+      "type": "FIO",
+      "value": "Светлана Петровна"
+    },
+    {
+      "type": "FIO",
+      "value": "Д.Р. Николаев"
+    },
+    {
+      "type": "FIO",
+      "value": "А.В. Козлов"
+    },
+    {
+      "type": "FIO",
+      "value": "Николаева"
+    },
+    {
+      "type": "FIO",
+      "value": "С.П. Мельник"
+    }
+  ],
+  "forbid": [
+    "г. Казань",
+    "волк"
+  ]
+}

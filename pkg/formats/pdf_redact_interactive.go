@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"dep_service/internal/domain"
+	"dep_service/pkg/detector"
 )
 
 // extractKeepBoxes reads the boxes of occurrences the user left visible in the
@@ -58,14 +59,15 @@ func boxesByPageNum(boxes []domain.PDFRedactionBox) map[int][]domain.PDFRedactio
 
 // pdfRedaction is one redaction of a document: what to remove and where.
 type pdfRedaction struct {
-	objMap   map[int]*pdfObject
-	fontSet  *pdfFontSet
-	fallback map[string]*pdfCMap
-	boxes    map[int][]domain.PDFRedactionBox // by page number
-	keep     map[int][]domain.PDFRedactionBox
-	terms    []string
-	detect   bool // also remove what the PII detector finds (no preview boxes)
-	disabled map[string]bool
+	objMap    map[int]*pdfObject
+	fontSet   *pdfFontSet
+	fallback  map[string]*pdfCMap
+	boxes     map[int][]domain.PDFRedactionBox // by page number
+	keep      map[int][]domain.PDFRedactionBox
+	terms     []string
+	detect    bool // also remove what the PII detector finds (no preview boxes)
+	disabled  map[string]bool
+	personIdx *detector.PersonIndex
 
 	nextID   int
 	added    []pdfObject            // copies of form XObjects
@@ -102,6 +104,13 @@ func redactPDFGlyphs(ctx context.Context, objects []pdfObject, objMap map[int]*p
 	}
 	for _, o := range objects {
 		r.nextID = max(r.nextID, o.ID)
+	}
+
+	if r.detect && !disabled["FIO"] {
+		r.personIdx = detector.NewPersonIndex()
+		if err := r.collectDocumentPersonIndex(ctx, objects, pageTree); err != nil {
+			return nil, err
+		}
 	}
 
 	for pi := range pageTree {
@@ -230,7 +239,7 @@ func (r *pdfRedaction) replaceContentsRef(page, from, to int) bool {
 // the rectangles to black out, in the stream's space.
 func (r *pdfRedaction) redactStream(raw []byte, resDicts []string, resOwners []int, toPage pdfMatrix, page int, chain []int) ([]byte, []BoundingBox, error) {
 	sc := &pdfStreamCtx{fontSet: r.fontSet, fallback: r.fallback, ctm: identityMatrix, toPage: toPage, fonts: r.fontSet.fontsFor(resDicts...)}
-	plan := planStreamGlyphs(raw, sc, r.boxes[page], r.keep[page], r.terms, r.detect, r.disabled)
+	plan := planStreamGlyphs(raw, sc, r.boxes[page], r.keep[page], r.terms, r.detect, r.disabled, r.personIdx)
 
 	var edits []pdfEdit
 	if len(chain) <= maxFormDepth {
@@ -293,6 +302,90 @@ func (r *pdfRedaction) redactForm(formID int, toPage pdfMatrix, resDicts []strin
 	}
 
 	return r.variant(formID, out, raw), nil
+}
+
+func (r *pdfRedaction) collectDocumentPersonIndex(ctx context.Context, objects []pdfObject, pageTree []pdfPageTreeEntry) error {
+	visited := make(map[int]bool)
+	for pi := range pageTree {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p := &pageTree[pi]
+		for _, id := range p.ContentRefs[:p.NumContents] {
+			if visited[id] {
+				continue
+			}
+			visited[id] = true
+			obj, ok := r.objMap[id]
+			if !ok || !obj.HasStream {
+				continue
+			}
+			raw, ok, err := pdfInflateChecked(obj)
+			if err != nil {
+				return err
+			}
+			if !ok || isCMapStream(raw) {
+				continue
+			}
+			if err := r.indexStreamGlyphs(raw, []string{p.Res}, []int{p.ResOwner}, []int{id}, visited); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range objects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id := objects[i].ID
+		if !visited[id] && objects[i].HasStream && reSubtypeForm.Match(objects[i].DictHeader) {
+			visited[id] = true
+			raw, ok, err := pdfInflateChecked(&objects[i])
+			if err != nil {
+				return err
+			}
+			if !ok || isCMapStream(raw) {
+				continue
+			}
+			if err := r.indexStreamGlyphs(raw, []string{string(objects[i].DictHeader)}, []int{id}, []int{id}, visited); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *pdfRedaction) indexStreamGlyphs(raw []byte, resDicts []string, resOwners, chain []int, visited map[int]bool) error {
+	sc := &pdfStreamCtx{fontSet: r.fontSet, fallback: r.fallback, ctm: identityMatrix, toPage: identityMatrix, fonts: r.fontSet.fontsFor(resDicts...)}
+	_, glyphs, placements := collectShowGlyphs(raw, sc)
+	if len(glyphs) > 0 {
+		r.personIdx.AddText(glyphsToLineText(glyphs))
+	}
+	if len(chain) <= maxFormDepth {
+		for _, pl := range placements {
+			formID, level := 0, -1
+			for i := len(resDicts) - 1; i >= 0 && level < 0; i-- {
+				if id, ok := r.fontSet.xobjectNames(resDicts[i])[pl.name]; ok {
+					formID, level = id, i
+				}
+			}
+			obj, ok := r.objMap[formID]
+			if level < 0 || !ok || !obj.HasStream || !reSubtypeForm.Match(obj.DictHeader) || slices.Contains(chain, formID) || visited[formID] {
+				continue
+			}
+			visited[formID] = true
+			formRaw, ok, err := pdfInflateChecked(obj)
+			if err != nil {
+				return err
+			}
+			if !ok || isCMapStream(formRaw) {
+				continue
+			}
+			if err := r.indexStreamGlyphs(formRaw, append(resDicts[:level+1:level+1], string(obj.DictHeader)), append(resOwners[:level+1:level+1], formID), append(chain, formID), visited); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // variant returns the object that draws stream id with content out: id

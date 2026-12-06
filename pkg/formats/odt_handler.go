@@ -16,6 +16,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // ODTHandler handles inspection and anonymization of OpenDocument Text (.odt) documents.
@@ -250,6 +251,73 @@ func extractODTParagraphsFromBlocks(blocks []odtBlock) []odtParagraph {
 	return paras
 }
 
+type odtParsedPart struct {
+	name   string
+	data   []byte
+	blocks []odtBlock
+	paras  []odtParagraph
+}
+
+func loadODTParts(ctx context.Context, files []*zip.File, keepData bool) ([]odtParsedPart, error) {
+	parts := make([]odtParsedPart, 0, len(files))
+	remainingXML := maxArchiveTotalXMLBytes
+	for _, f := range files {
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+		}
+		if !isODTTextXML(f.Name) {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
+		}
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
+		_ = rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
+		}
+		blocks, err := parseODTXML(data)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
+		}
+		paras := extractODTParagraphsFromBlocks(blocks)
+		var storedData []byte
+		if keepData {
+			storedData = data
+		}
+		parts = append(parts, odtParsedPart{
+			name:   f.Name,
+			data:   storedData,
+			blocks: blocks,
+			paras:  paras,
+		})
+	}
+	return parts, nil
+}
+
+func buildODTPersonIndex(parts []odtParsedPart) *detector.PersonIndex {
+	idx := detector.NewPersonIndex()
+	var buf strings.Builder
+	for _, part := range parts {
+		for _, p := range part.paras {
+			if len(p.nodes) == 0 {
+				continue
+			}
+			buf.Reset()
+			for _, n := range p.nodes {
+				buf.WriteString(n.text)
+			}
+			idx.AddText(buf.String())
+		}
+	}
+	return idx
+}
+
 // Inspect reads an ODT document from r and returns paragraph count, detected entity counts, preview snippets, paragraph previews, and full document blocks.
 func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []DocxTextSnippet, []TextParagraphPreview, []TextDocumentBlock, error) {
 	if r == nil {
@@ -272,31 +340,17 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 	var documentBlocks []TextDocumentBlock
 	ts := anonymizer.NewTokenSession("")
 
-	remainingXML := maxArchiveTotalXMLBytes
-	for _, f := range zr.File {
-		if !isODTTextXML(f.Name) {
-			continue
-		}
+	parts, err := loadODTParts(context.Background(), zr.File, false)
+	if err != nil {
+		return 0, nil, nil, nil, nil, err
+	}
+	personIdx := buildODTPersonIndex(parts)
 
-		rc, err := f.Open()
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
-		}
-		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
-		_ = rc.Close()
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
-		}
+	for _, part := range parts {
+		blocks := part.blocks
+		totalParagraphs += len(part.paras)
 
-		blocks, err := parseODTXML(data)
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
-		}
-
-		paras := extractODTParagraphsFromBlocks(blocks)
-		totalParagraphs += len(paras)
-
-		isMainBody := (f.Name == "content.xml")
+		isMainBody := (part.name == "content.xml")
 
 		for _, b := range blocks {
 			if b.blockType == odtBlockTypeParagraph || b.blockType == odtBlockTypeHeading {
@@ -314,7 +368,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 					continue
 				}
 
-				matches := findDocxSensitiveMatches(pStr)
+				matches := findDocxSensitiveMatches(pStr, personIdx)
 				for _, m := range matches {
 					entityTypeCounts[m.entityType]++
 
@@ -363,7 +417,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 							}
 						}
 						cStr := cellText.String()
-						matches := findDocxSensitiveMatches(cStr)
+						matches := findDocxSensitiveMatches(cStr, personIdx)
 						for _, m := range matches {
 							entityTypeCounts[m.entityType]++
 
@@ -485,34 +539,24 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 
 	updatedXMLs := make(map[string][]byte)
 
-	remainingXML := maxArchiveTotalXMLBytes
-	for _, f := range zr.File {
+	parts, err := loadODTParts(ctx, zr.File, true)
+	if err != nil {
+		return nil, err
+	}
+	var personIdx *detector.PersonIndex
+	if !disabledTypes["FIO"] {
+		personIdx = buildODTPersonIndex(parts)
+	}
+
+	for _, part := range parts {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		default:
 		}
 
-		if !isODTTextXML(f.Name) {
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
-		}
-		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
-		_ = rc.Close()
-		if err != nil {
-			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
-		}
-
-		blocks, err := parseODTXML(data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
-		}
-
-		paras := extractODTParagraphsFromBlocks(blocks)
+		data := part.data
+		paras := part.paras
 		var replacements []textReplacement
 
 		for _, p := range paras {
@@ -548,7 +592,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 			byteToRune[len(paraText)] = rIdx
 
 			// 3. Find sensitive matches in paragraph text
-			matches := findDocxSensitiveMatches(paraText)
+			matches := findDocxSensitiveMatches(paraText, personIdx)
 
 			type entityRuneSpan struct {
 				runeStart   int
@@ -631,7 +675,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		}
 
 		newXML := applyReplacements(data, replacements)
-		updatedXMLs[f.Name] = newXML
+		updatedXMLs[part.name] = newXML
 	}
 
 	// Repack output zip

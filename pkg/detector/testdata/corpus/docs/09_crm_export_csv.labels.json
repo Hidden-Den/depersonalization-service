@@ -1,0 +1,132 @@
+{
+  "expect": [
+    {
+      "type": "FIO",
+      "value": "Васильев Илья Олегович"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 901-12-34"
+    },
+    {
+      "type": "EMAIL",
+      "value": "i.vasiliev@example.ru"
+    },
+    {
+      "type": "INN",
+      "value": "502411223353"
+    },
+    {
+      "type": "DATE",
+      "value": "10.09.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Смирновой"
+    },
+    {
+      "type": "BANK_CARD",
+      "value": "2200 3344 5566 7789"
+    },
+    {
+      "type": "FIO",
+      "value": "Смирнова Дарья Алексеевна"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 902-34-56"
+    },
+    {
+      "type": "EMAIL",
+      "value": "d.smirnova@example.org"
+    },
+    {
+      "type": "INN",
+      "value": "526033445500"
+    },
+    {
+      "type": "DATE",
+      "value": "11.09.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Васильева"
+    },
+    {
+      "type": "FIO",
+      "value": "Попова С.Е."
+    },
+    {
+      "type": "OGRNIP",
+      "value": "324526000778894"
+    },
+    {
+      "type": "FIO",
+      "value": "Попов Станислав Евгеньевич"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 903-56-78"
+    },
+    {
+      "type": "EMAIL",
+      "value": "s.popov@example.ru"
+    },
+    {
+      "type": "INN",
+      "value": "771455667749"
+    },
+    {
+      "type": "DATE",
+      "value": "12.09.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Станислав Евгеньевич"
+    },
+    {
+      "type": "FIO",
+      "value": "К.М. Борисова"
+    },
+    {
+      "type": "ADDRESS",
+      "value": "г. Тула, ул. Луговая, д. 4, кв. 11"
+    },
+    {
+      "type": "FIO",
+      "value": "Борисова Ксения Михайловна"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 904-78-90"
+    },
+    {
+      "type": "EMAIL",
+      "value": "k.borisova@example.org"
+    },
+    {
+      "type": "INN",
+      "value": "710788990057"
+    },
+    {
+      "type": "DATE",
+      "value": "13.09.2026"
+    },
+    {
+      "type": "VEHICLE",
+      "value": "Е210ТК 71"
+    },
+    {
+      "type": "FIO",
+      "value": "Борисовой"
+    },
+    {
+      "type": "FIO",
+      "value": "И.О. Васильеву"
+    },
+    {
+      "type": "FIO",
+      "value": "Д.А. Смирновой"
+    }
+  ]
+}

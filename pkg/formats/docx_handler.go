@@ -68,8 +68,8 @@ type docxMatch struct {
 }
 
 // findDocxSensitiveMatches locates sensitive entities in paragraph text.
-func findDocxSensitiveMatches(text string) []docxMatch {
-	tm := detector.FindTextMatches(text)
+func findDocxSensitiveMatches(text string, idx *detector.PersonIndex) []docxMatch {
+	tm := detector.FindTextMatchesInContext(text, nil, idx)
 	if len(tm) == 0 {
 		return nil
 	}
@@ -83,6 +83,73 @@ func findDocxSensitiveMatches(text string) []docxMatch {
 		}
 	}
 	return res
+}
+
+type docxParsedPart struct {
+	name   string
+	data   []byte
+	blocks []docxBlock
+	paras  []docxParagraph
+}
+
+func loadDOCXParts(ctx context.Context, files []*zip.File, keepData bool) ([]docxParsedPart, error) {
+	parts := make([]docxParsedPart, 0, len(files))
+	remainingXML := maxArchiveTotalXMLBytes
+	for _, f := range files {
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+		}
+		if !isDocumentXML(f.Name) {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
+		}
+		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
+		_ = rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
+		}
+		blocks, err := parseDocxXML(data)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
+		}
+		paras := extractParagraphsFromBlocks(blocks)
+		var storedData []byte
+		if keepData {
+			storedData = data
+		}
+		parts = append(parts, docxParsedPart{
+			name:   f.Name,
+			data:   storedData,
+			blocks: blocks,
+			paras:  paras,
+		})
+	}
+	return parts, nil
+}
+
+func buildDOCXPersonIndex(parts []docxParsedPart) *detector.PersonIndex {
+	idx := detector.NewPersonIndex()
+	var buf strings.Builder
+	for _, part := range parts {
+		for _, p := range part.paras {
+			if len(p.nodes) == 0 {
+				continue
+			}
+			buf.Reset()
+			for _, n := range p.nodes {
+				buf.WriteString(n.text)
+			}
+			idx.AddText(buf.String())
+		}
+	}
+	return idx
 }
 
 func isWordElement(name xml.Name, local string) bool {
@@ -757,27 +824,17 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 		return oi < oj
 	})
 
-	remainingXML := maxArchiveTotalXMLBytes
-	for _, f := range docxFiles {
-		rc, err := f.Open()
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
-		}
-		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
-		_ = rc.Close()
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
-		}
+	parts, err := loadDOCXParts(context.Background(), docxFiles, false)
+	if err != nil {
+		return 0, nil, nil, nil, nil, err
+	}
+	personIdx := buildDOCXPersonIndex(parts)
 
-		blocks, err := parseDocxXML(data)
-		if err != nil {
-			return 0, nil, nil, nil, nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
-		}
+	for _, part := range parts {
+		blocks := part.blocks
+		paragraphCount += len(part.paras)
 
-		paras := extractParagraphsFromBlocks(blocks)
-		paragraphCount += len(paras)
-
-		_, isBodyOrNotes := getDocxFileOrder(f.Name)
+		_, isBodyOrNotes := getDocxFileOrder(part.name)
 
 		for _, b := range blocks {
 			if b.blockType == docxBlockTypeParagraph || b.blockType == docxBlockTypeHeading {
@@ -798,7 +855,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 					continue
 				}
 
-				matches := findDocxSensitiveMatches(pStr)
+				matches := findDocxSensitiveMatches(pStr, personIdx)
 				for _, m := range matches {
 					counts[m.entityType]++
 					tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
@@ -850,7 +907,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 							}
 						}
 						cStr := cellText.String()
-						matches := findDocxSensitiveMatches(cStr)
+						matches := findDocxSensitiveMatches(cStr, personIdx)
 						for _, m := range matches {
 							counts[m.entityType]++
 							tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
@@ -1004,34 +1061,24 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 	updatedXMLs := make(map[string][]byte)
 
-	remainingXML := maxArchiveTotalXMLBytes
-	for _, f := range zr.File {
+	parts, err := loadDOCXParts(ctx, zr.File, true)
+	if err != nil {
+		return nil, err
+	}
+	var personIdx *detector.PersonIndex
+	if !disabledTypes["FIO"] {
+		personIdx = buildDOCXPersonIndex(parts)
+	}
+
+	for _, part := range parts {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		default:
 		}
 
-		if !isDocumentXML(f.Name) {
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
-		}
-		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
-		_ = rc.Close()
-		if err != nil {
-			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
-		}
-
-		blocks, err := parseDocxXML(data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
-		}
-
-		paras := extractParagraphsFromBlocks(blocks)
+		data := part.data
+		paras := part.paras
 		var replacements []textReplacement
 
 		for _, p := range paras {
@@ -1067,7 +1114,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 			byteToRune[len(paraText)] = rIdx
 
 			// 3. Find sensitive matches in paragraph text
-			matches := findDocxSensitiveMatches(paraText)
+			matches := findDocxSensitiveMatches(paraText, personIdx)
 
 			type entityRuneSpan struct {
 				runeStart   int
@@ -1153,7 +1200,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 		}
 
 		newXML := applyReplacements(data, replacements)
-		updatedXMLs[f.Name] = newXML
+		updatedXMLs[part.name] = newXML
 	}
 
 	// Repack output zip

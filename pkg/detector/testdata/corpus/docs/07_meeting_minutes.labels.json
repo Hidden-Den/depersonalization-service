@@ -1,0 +1,84 @@
+{
+  "expect": [
+    {
+      "type": "DATE",
+      "value": "18.08.2026"
+    },
+    {
+      "type": "FIO",
+      "value": "Тихонов Владимир Олегович"
+    },
+    {
+      "type": "EMAIL",
+      "value": "v.tikhonov@example.ru"
+    },
+    {
+      "type": "FIO",
+      "value": "Павлова Марина Викторовна"
+    },
+    {
+      "type": "PHONE",
+      "value": "+7 (900) 711-04-50"
+    },
+    {
+      "type": "FIO",
+      "value": "Фёдоров Константин Ильич"
+    },
+    {
+      "type": "FIO",
+      "value": "Григорьев Артём Денисович"
+    },
+    {
+      "type": "FIO",
+      "value": "Тихонову"
+    },
+    {
+      "type": "FIO",
+      "value": "Владимир Олегович"
+    },
+    {
+      "type": "FIO",
+      "value": "К.И. Фёдорову"
+    },
+    {
+      "type": "FIO",
+      "value": "Григорьеву"
+    },
+    {
+      "type": "FIO",
+      "value": "Фёдоров"
+    },
+    {
+      "type": "NET_ID",
+      "value": "10.24.8.12"
+    },
+    {
+      "type": "FIO",
+      "value": "Артём Денисович"
+    },
+    {
+      "type": "ACCOUNT",
+      "value": "@a_grigoriev_test"
+    },
+    {
+      "type": "FIO",
+      "value": "Павлова"
+    },
+    {
+      "type": "FIO",
+      "value": "В.О. Тихонов"
+    },
+    {
+      "type": "FIO",
+      "value": "М.В. Павлова"
+    },
+    {
+      "type": "FIO",
+      "value": "А.Д. Григорьев"
+    },
+    {
+      "type": "FIO",
+      "value": "Константин Ильич"
+    }
+  ]
+}

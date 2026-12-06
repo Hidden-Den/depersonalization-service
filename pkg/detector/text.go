@@ -55,7 +55,7 @@ var (
 	ReDateSlash     = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}/\d{2}/\d{4})`)
 	ReDateMonthName = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`)
 
-	ReAddressPrefixed = regexp.MustCompile(`(?i:(?:зарегистрирован(?:ный|ная|о|ы)?(?:\s+по\s+месту\s+(?:жительства|пребывания|регистрации))?(?:\s+по\s+адресу)?|проживающ(?:ий|ая|ее|ие)?(?:\s+по\s+адресу)?|по\s+месту\s+(?:жительства|пребывания|регистрации)(?:\s+по\s+адресу)?|адрес\s+(?:регистрации|проживания|прописки|местонахождения|объекта|помещения|рег\.?|прож\.?)|фактический\s+адрес|юридический\s+адрес|место\s+(?:жительства|нахождения|регистрации)|по\s+адресу|адрес)[:\s]+)([^\n\r\t;]{12,180})`)
+	ReAddressPrefixed = regexp.MustCompile(`(?i:(?:зарегистрирован(?:ный|ная|о|ы)?(?:\s+по\s+месту\s+(?:жительства|пребывания|регистрации))?(?:\s+по\s+адресу)?|проживающ(?:ий|ая|ее|ие)?(?:\s+по\s+адресу)?|по\s+месту\s+(?:жительства|пребывания|регистрации)(?:\s+по\s+адресу)?|адрес\s+(?:регистрации|проживания|прописки|местонахождения|объекта|помещения|рег\.?|прож\.?)|фактический\s+адрес|юридический\s+адрес|место\s+(?:жительства|нахождения|регистрации)|по\s+адресу|адрес(?:\s+[^\s:;\n.,]{2,24}){1,3}\s*:|адрес)[:\s]+)([^\n\r\t;]{12,180})`)
 )
 
 // NonPIINumberExclusionWords lists non-PII document/item labels that suppress
@@ -324,6 +324,11 @@ var fioStopWords = map[string]bool{
 	"экземпляра": true, "генеральный": true, "директор": true, "руководитель": true,
 	"ведущего": true, "разработчика": true, "программного": true, "обеспечения": true,
 	"условия": true, "рабочего": true, "времени": true, "отдыха": true, "гарантии": true,
+	"примечание": true, "передано": true, "выдано": true, "подписано": true, "проверено": true,
+	"проверили": true, "утверждено": true, "согласовано": true, "направлено": true, "ознакомлен": true,
+	"также": true, "дополнительно": true, "однако": true, "поэтому": true, "кроме": true,
+	"затем": true, "далее": true, "итого": true, "всего": true, "причем": true,
+	"причём": true, "впрочем": true, "наконец": true, "следовательно": true, "например": true,
 }
 
 // IsFIOValid verifies whether full FIO words are valid capitalized Cyrillic names without common document stop words.
@@ -790,7 +795,17 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 		},
 	})
 	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:fio_prefixed_initials", isFIO: true})
-	fioInitSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:fio_initials", isFIO: true}
+	fioInitSpec := ruleScoreSpec{
+		ruleSig: "rule:fio_initials",
+		isFIO:   true,
+		scoreFn: func(val string) float64 {
+			surnamePart, _, _, _, ok := splitInitialsMatch(val)
+			if ok && IsSurnameOrAmbiguousForm(surnamePart) {
+				return 0.90
+			}
+			return 0.80
+		},
+	}
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil, ruleScoreSpec{

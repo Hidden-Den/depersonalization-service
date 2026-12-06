@@ -14,6 +14,7 @@ import (
 
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
+	"dep_service/pkg/detector"
 	"dep_service/pkg/formats"
 )
 
@@ -123,8 +124,8 @@ func applyFreeTextModes(sheetName string, colTypes []formats.ColumnType, freeTex
 	})
 }
 
-func previewCellValue(ts *anonymizer.TokenSession, ct formats.ColumnType, val string, excluded map[string]bool) string {
-	res, _ := formats.ApplyCellExcluding(ts, ct, val, nil, excluded)
+func previewCellValue(ts *anonymizer.TokenSession, ct formats.ColumnType, val string, excluded map[string]bool, idx *detector.PersonIndex) string {
+	res, _ := formats.ApplyCellExcludingInContext(ts, ct, val, nil, excluded, idx)
 	return res
 }
 
@@ -197,6 +198,33 @@ func getXLSXRowsForSheet(ctx context.Context, path string, targetSheet string, o
 
 	ts := anonymizer.NewTokenSession(salt)
 
+	var personIdx *detector.PersonIndex
+	if formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
+		personIdx = detector.NewPersonIndex()
+		for i := bounds.DataStartIdx; i < len(sample); i++ {
+			formats.IndexSheetRow(personIdx, colTypes, disabledMap, sample[i])
+		}
+		if len(sample) >= 40 {
+			if idxIter, err := xl.Rows(sheetName); err == nil {
+				idxRow := 0
+				for idxIter.Next() {
+					if ctx != nil && ctx.Err() != nil {
+						_ = idxIter.Close()
+						return nil, ctx.Err()
+					}
+					idxRow++
+					if idxRow <= len(sample) {
+						continue
+					}
+					if cols, err := idxIter.Columns(); err == nil {
+						formats.IndexSheetRow(personIdx, colTypes, disabledMap, cols)
+					}
+				}
+				_ = idxIter.Close()
+			}
+		}
+	}
+
 	rowsIter, err := xl.Rows(sheetName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to iterate rows: %w", err)
@@ -221,7 +249,7 @@ func getXLSXRowsForSheet(ctx context.Context, path string, targetSheet string, o
 						if j < len(colTypes) && !disabledMap[col1Based] {
 							ct := colTypes[j]
 							if ct != formats.ColUnknown {
-								_, _ = formats.ApplyCellExcluding(ts, ct, cols[j], nil, exclusions[col1Based])
+								_, _ = formats.ApplyCellExcludingInContext(ts, ct, cols[j], nil, exclusions[col1Based], personIdx)
 							}
 						}
 					}
@@ -248,7 +276,7 @@ func getXLSXRowsForSheet(ctx context.Context, path string, targetSheet string, o
 			if j < len(colTypes) && !disabledMap[col1Based] {
 				ct = colTypes[j]
 			}
-			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based])
+			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based], personIdx)
 		}
 
 		result = append(result, domain.PreviewRow{
@@ -315,6 +343,24 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 
 	ts := anonymizer.NewTokenSession(salt)
 
+	var personIdx *detector.PersonIndex
+	if formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
+		personIdx = detector.NewPersonIndex()
+		for i := bounds.DataStartIdx; i < len(sample); i++ {
+			formats.IndexSheetRow(personIdx, colTypes, disabledMap, sample[i])
+		}
+		for {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			rec, err := csvReader.Read()
+			if err != nil {
+				break
+			}
+			formats.IndexSheetRow(personIdx, colTypes, disabledMap, rec)
+		}
+	}
+
 	// Seek back to start cleanly
 	_, err = file.Seek(0, io.SeekStart)
 	if err != nil {
@@ -345,7 +391,7 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 					if j < len(colTypes) && !disabledMap[col1Based] {
 						ct := colTypes[j]
 						if ct != formats.ColUnknown {
-							_, _ = formats.ApplyCellExcluding(ts, ct, rec[j], nil, exclusions[col1Based])
+							_, _ = formats.ApplyCellExcludingInContext(ts, ct, rec[j], nil, exclusions[col1Based], personIdx)
 						}
 					}
 				}
@@ -366,7 +412,7 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 			if j < len(colTypes) && !disabledMap[col1Based] {
 				ct = colTypes[j]
 			}
-			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based])
+			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based], personIdx)
 		}
 
 		result = append(result, domain.PreviewRow{
@@ -382,6 +428,46 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 
 	return result, nil
 }
+func buildFullSheetPersonIndex(
+	ctx context.Context,
+	sheetName string,
+	disabledCols, freeTextCols []int,
+	exclusions map[int]map[string]bool,
+	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+) (*detector.PersonIndex, error) {
+	disabledMap := make(map[int]bool, len(disabledCols))
+	for _, col := range disabledCols {
+		disabledMap[col] = true
+	}
+	var (
+		colTypes  []formats.ColumnType
+		personIdx *detector.PersonIndex
+	)
+	err := streamFn(
+		func(headers []string, sampleData [][]string) error {
+			colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+			applyFreeTextModes(sheetName, colTypes, freeTextCols)
+			if formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
+				personIdx = detector.NewPersonIndex()
+			}
+			return nil
+		},
+		func(row []string) error {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if personIdx != nil {
+				formats.IndexSheetRow(personIdx, colTypes, disabledMap, row)
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return personIdx, nil
+}
+
 func getXLSRowsForSheet(ctx context.Context, path, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -407,7 +493,15 @@ func getXLSRowsForSheet(ctx context.Context, path, targetSheet string, offset, l
 		}
 	}
 
-	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions)
+	personIdx, err := buildFullSheetPersonIndex(ctx, sheetName, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
 }
 
 func getXLSBRowsForSheet(ctx context.Context, path, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
@@ -435,7 +529,15 @@ func getXLSBRowsForSheet(ctx context.Context, path, targetSheet string, offset, 
 		}
 	}
 
-	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions)
+	personIdx, err := buildFullSheetPersonIndex(ctx, sheetName, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
 }
 
 func getODSRowsForSheet(ctx context.Context, path, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
@@ -474,10 +576,18 @@ func getODSRowsForSheet(ctx context.Context, path, targetSheet string, offset, l
 		}
 	}
 
-	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions)
+	personIdx, err := buildFullSheetPersonIndex(ctx, sheetName, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, f, stat.Size(), sheetName, onHeader, onRow)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	return paginateSampleRows(sheetName, samples[sheetName], offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
 }
 
-func paginateSampleRows(sheetName string, sampleRows [][]string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func paginateSampleRows(sheetName string, sampleRows [][]string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool, personIdx *detector.PersonIndex) ([]domain.PreviewRow, error) {
 	if len(sampleRows) == 0 {
 		return nil, nil
 	}
@@ -510,7 +620,7 @@ func paginateSampleRows(sheetName string, sampleRows [][]string, offset, limit i
 			if j < len(colTypes) && !disabledMap[col1Based] {
 				ct := colTypes[j]
 				if ct != formats.ColUnknown {
-					_, _ = formats.ApplyCellExcluding(ts, ct, cols[j], nil, exclusions[col1Based])
+					_, _ = formats.ApplyCellExcludingInContext(ts, ct, cols[j], nil, exclusions[col1Based], personIdx)
 				}
 			}
 		}
@@ -532,7 +642,7 @@ func paginateSampleRows(sheetName string, sampleRows [][]string, offset, limit i
 			if j < len(colTypes) && !disabledMap[col1Based] {
 				ct = colTypes[j]
 			}
-			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based])
+			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based], personIdx)
 		}
 
 		result = append(result, domain.PreviewRow{
@@ -566,12 +676,13 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		return nil, fmt.Errorf("%w: path is a directory", domain.ErrUnsupportedFormat)
 	}
 
+	personIdx := detector.NewPersonIndex()
 	counts := make(map[string]int)
 	countCell := func(val string) error {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		for _, m := range formats.FindFreeTextMatches(val) {
+		for _, m := range formats.FindFreeTextMatchesInContext(val, personIdx) {
 			if key := formats.NormalizeCategoryKey(string(m.EntityType)); key != "" {
 				counts[key]++
 			}
@@ -579,23 +690,69 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		return nil
 	}
 
+	col0 := colIndex - 1
+	indexViaStream := func(streamFn func(onHeader func([]string, [][]string) error, onRow func([]string) error) error) error {
+		var colTypes []formats.ColumnType
+		return streamFn(
+			func(headers []string, sampleData [][]string) error {
+				colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+				for len(colTypes) <= col0 {
+					colTypes = append(colTypes, formats.ColUnknown)
+				}
+				colTypes[col0] = formats.ColFreeText
+				return nil
+			},
+			func(row []string) error {
+				if ctx != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				formats.IndexSheetRow(personIdx, colTypes, nil, row)
+				return nil
+			},
+		)
+	}
+
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".csv", ".tsv":
-		err = scanCSVColumn(ctx, path, colIndex, countCell)
+		if err = scanCSVColumn(ctx, path, colIndex, personIdx, nil); err != nil {
+			return nil, err
+		}
+		err = scanCSVColumn(ctx, path, colIndex, nil, countCell)
 	case ".xlsx", ".xlsm", ".xltx", ".xltm":
-		err = scanXLSXColumn(ctx, path, sheetName, colIndex, countCell)
+		if err = scanXLSXColumn(ctx, path, sheetName, colIndex, personIdx, nil); err != nil {
+			return nil, err
+		}
+		err = scanXLSXColumn(ctx, path, sheetName, colIndex, nil, countCell)
 	case ".xls":
-		err = formats.NewXLSHandler(nil).ForEachColumnValue(ctx, path, sheetName, colIndex, countCell)
+		hXLS := formats.NewXLSHandler(nil)
+		if err = indexViaStream(func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return hXLS.ForEachSheetDataRow(ctx, path, sheetName, oh, or)
+		}); err != nil {
+			return nil, err
+		}
+		err = hXLS.ForEachColumnValue(ctx, path, sheetName, colIndex, countCell)
 	case ".xlsb":
-		err = formats.NewXLSBHandler(nil).ForEachColumnValue(ctx, path, sheetName, colIndex, countCell)
+		hXLSB := formats.NewXLSBHandler(nil)
+		if err = indexViaStream(func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return hXLSB.ForEachSheetDataRow(ctx, path, sheetName, oh, or)
+		}); err != nil {
+			return nil, err
+		}
+		err = hXLSB.ForEachColumnValue(ctx, path, sheetName, colIndex, countCell)
 	case ".ods", ".xods":
 		f, openErr := os.Open(path)
 		if openErr != nil {
 			return nil, fmt.Errorf("failed to open ods file: %w", openErr)
 		}
 		defer f.Close()
-		err = formats.NewODSHandler(nil).ForEachColumnValue(ctx, f, stat.Size(), sheetName, colIndex, countCell)
+		hODS := formats.NewODSHandler(nil)
+		if err = indexViaStream(func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return hODS.ForEachSheetDataRow(ctx, f, stat.Size(), sheetName, oh, or)
+		}); err != nil {
+			return nil, err
+		}
+		err = hODS.ForEachColumnValue(ctx, f, stat.Size(), sheetName, colIndex, countCell)
 	default:
 		return nil, fmt.Errorf("%w: подсчёт категорий поддерживается только для таблиц: %s", domain.ErrUnsupportedFormat, ext)
 	}
@@ -616,7 +773,20 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 	return result, nil
 }
 
-func scanCSVColumn(ctx context.Context, path string, colIndex int, fn func(string) error) error {
+func resolveScanColumnTypes(headers []string, sample [][]string, dataStart int, col0 int) []formats.ColumnType {
+	var sampleData [][]string
+	if dataStart < len(sample) {
+		sampleData = sample[dataStart:]
+	}
+	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	for len(colTypes) <= col0 {
+		colTypes = append(colTypes, formats.ColUnknown)
+	}
+	colTypes[col0] = formats.ColFreeText
+	return colTypes
+}
+
+func scanCSVColumn(ctx context.Context, path string, colIndex int, personIdx *detector.PersonIndex, fn func(string) error) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("failed to open csv file: %w", err)
@@ -647,12 +817,19 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, fn func(strin
 	}
 
 	bounds := formats.DetectHeaderBounds(sample, nil)
+	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
 	col0 := colIndex - 1
+	colTypes := resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
+
 	for r := bounds.DataStartIdx; r < len(sample); r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
+		formats.IndexSheetRow(personIdx, colTypes, nil, sample[r])
+		if fn != nil && col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
 			if err := fn(sample[r][col0]); err != nil {
 				return err
 			}
@@ -670,7 +847,8 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, fn func(strin
 			}
 			return fmt.Errorf("failed to read csv row: %w", err)
 		}
-		if col0 < len(rec) && strings.TrimSpace(rec[col0]) != "" {
+		formats.IndexSheetRow(personIdx, colTypes, nil, rec)
+		if fn != nil && col0 < len(rec) && strings.TrimSpace(rec[col0]) != "" {
 			if err := fn(rec[col0]); err != nil {
 				return err
 			}
@@ -679,7 +857,7 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, fn func(strin
 	return nil
 }
 
-func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int, fn func(string) error) error {
+func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int, personIdx *detector.PersonIndex, fn func(string) error) error {
 	xl, err := excelize.OpenFile(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xlsx file: %w", err)
@@ -730,13 +908,19 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 
 	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
 	bounds := formats.DetectHeaderBounds(sample, merges)
+	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
 	col0 := colIndex - 1
+	colTypes := resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
 
 	for r := bounds.DataStartIdx; r < len(sample); r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
+		formats.IndexSheetRow(personIdx, colTypes, nil, sample[r])
+		if fn != nil && col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
 			if err := fn(sample[r][col0]); err != nil {
 				return err
 			}
@@ -766,7 +950,8 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		if err != nil {
 			return fmt.Errorf("failed to read columns in sheet %s: %w", sheetName, err)
 		}
-		if col0 < len(cols) && strings.TrimSpace(cols[col0]) != "" {
+		formats.IndexSheetRow(personIdx, colTypes, nil, cols)
+		if fn != nil && col0 < len(cols) && strings.TrimSpace(cols[col0]) != "" {
 			if err := fn(cols[col0]); err != nil {
 				return err
 			}

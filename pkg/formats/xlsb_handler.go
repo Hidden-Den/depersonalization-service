@@ -14,6 +14,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // XLSBHandler implements inspection and anonymization for Microsoft Excel Binary Workbook (.xlsb) files.
@@ -284,6 +285,27 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
 
+		var personIdx *detector.PersonIndex
+		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+			personIdx = detector.NewPersonIndex()
+			idxRowNum := 1
+			for row := range sheet.Rows(false) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				default:
+				}
+				if idxRowNum > headerRowIndex+1 {
+					cols := make([]string, len(row))
+					for cIdx, cell := range row {
+						cols[cIdx] = sheet.FormatCell(cell)
+					}
+					IndexSheetRow(personIdx, colTypes, disabledMap, cols)
+				}
+				idxRowNum++
+			}
+		}
+
 		var pendingDataRows []pendingXlsbRow
 
 		rowNum := 1
@@ -331,7 +353,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 					if i < len(colTypes) && !disabledMap[col1Based] {
 						colType = colTypes[i]
 					}
-					newVal, changed := ApplyCellExcluding(ts, colType, v, dm, exclusions[col1Based])
+					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
 					dataCells[i] = newVal
 
 					if changed && dm != nil {
@@ -492,6 +514,120 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 			}
 			if col0 < len(sample[r]) && strings.TrimSpace(sample[r][col0]) != "" {
 				if err := fn(sample[r][col0]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ForEachSheetDataRow resolves headers/sample on sheetName and streams all data rows in order.
+func (h *XLSBHandler) ForEachSheetDataRow(
+	ctx context.Context,
+	path, sheetName string,
+	onHeader func(headers []string, sampleData [][]string) error,
+	onRow func(row []string) error,
+) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	wb, err := xlsb.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open xlsb workbook: %w", err)
+	}
+	defer wb.Close()
+
+	sheetList := wb.Sheets()
+	if len(sheetList) == 0 {
+		return nil
+	}
+
+	targetName := sheetList[0]
+	if sheetName != "" {
+		found := false
+		for _, s := range sheetList {
+			if s == sheetName {
+				targetName = s
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
+	}
+
+	sheet, err := wb.SheetByName(targetName)
+	if err != nil {
+		return fmt.Errorf("failed to open sheet %s: %w", targetName, err)
+	}
+
+	var sample [][]string
+	var dataStartIdx int
+	boundsResolved := false
+	resolveHeader := func() error {
+		bounds := DetectHeaderBounds(sample, nil)
+		dataStartIdx = bounds.DataStartIdx
+		headers := BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, nil)
+		if len(headers) > 0 {
+			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+		}
+		var sampleData [][]string
+		if dataStartIdx < len(sample) {
+			sampleData = sample[dataStartIdx:]
+		}
+		boundsResolved = true
+		if onHeader != nil {
+			return onHeader(headers, sampleData)
+		}
+		return nil
+	}
+
+	for row := range sheet.Rows(false) {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cols := make([]string, len(row))
+		for cIdx, cell := range row {
+			cols[cIdx] = sheet.FormatCell(cell)
+		}
+		if len(sample) < 40 {
+			sample = append(sample, cols)
+			continue
+		}
+		if !boundsResolved {
+			if err := resolveHeader(); err != nil {
+				return err
+			}
+			if onRow != nil {
+				for r := dataStartIdx; r < len(sample); r++ {
+					if err := onRow(sample[r]); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if onRow != nil {
+			if err := onRow(cols); err != nil {
+				return err
+			}
+		}
+	}
+	if sheet.Err != nil {
+		return fmt.Errorf("error reading sheet %s: %w", targetName, sheet.Err)
+	}
+	if !boundsResolved && len(sample) > 0 {
+		if err := resolveHeader(); err != nil {
+			return err
+		}
+		if onRow != nil {
+			for r := dataStartIdx; r < len(sample); r++ {
+				if ctx != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err := onRow(sample[r]); err != nil {
 					return err
 				}
 			}

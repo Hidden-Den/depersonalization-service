@@ -190,6 +190,13 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	categories := make(map[detector.EntityType]int)
 	categoryCells := make(map[detector.EntityType]int)
 
+	sampleIdx := detector.NewPersonIndex()
+	for _, s := range samples {
+		if strings.TrimSpace(s) != "" {
+			sampleIdx.AddText(s)
+		}
+	}
+
 	for _, s := range samples {
 		v := strings.TrimSpace(s)
 		if v == "" {
@@ -197,7 +204,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 		}
 		nonEmpty++
 
-		matches := detector.FindTextMatches(v)
+		matches := detector.FindTextMatchesInContext(v, nil, sampleIdx)
 		if len(matches) == 0 {
 			continue
 		}
@@ -251,10 +258,16 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 // FindFreeTextMatches detects PII fragments inside free-text val, filtering overlaps
 // and existing bracketed tokens so counting and replacement operate on the exact same spans.
 func FindFreeTextMatches(val string) []detector.TextMatch {
+	return FindFreeTextMatchesInContext(val, nil)
+}
+
+// FindFreeTextMatchesInContext detects PII fragments inside free-text val using idx for
+// cross-cell person coreference, filtering overlaps and existing bracketed tokens.
+func FindFreeTextMatchesInContext(val string, idx *detector.PersonIndex) []detector.TextMatch {
 	if strings.TrimSpace(val) == "" {
 		return nil
 	}
-	matches := detector.FindTextMatches(val)
+	matches := detector.FindTextMatchesInContext(val, nil, idx)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -297,11 +310,16 @@ func FindFreeTextMatches(val string) []detector.TextMatch {
 // from ts, except fragments whose normalized category key is present in excluded.
 // Filtering happens after FindTextMatches so weaker rules cannot partially capture excluded spans.
 func ProcessFreeTextCellExcluding(ts *anonymizer.TokenSession, val string, excluded map[string]bool) (string, []TokenPair) {
+	return ProcessFreeTextCellInContext(ts, val, excluded, nil)
+}
+
+// ProcessFreeTextCellInContext replaces detected PII fragments inside val using idx for person coreference.
+func ProcessFreeTextCellInContext(ts *anonymizer.TokenSession, val string, excluded map[string]bool, idx *detector.PersonIndex) (string, []TokenPair) {
 	if ts == nil || strings.TrimSpace(val) == "" {
 		return val, nil
 	}
 
-	matches := FindFreeTextMatches(val)
+	matches := FindFreeTextMatchesInContext(val, idx)
 	if len(matches) == 0 {
 		return val, nil
 	}
@@ -371,12 +389,17 @@ func ApplyCell(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *
 // ApplyCellExcluding applies the semantic-token strategy to a single cell value,
 // honoring excluded category keys when colType is ColFreeText (ignored for other column types).
 func ApplyCellExcluding(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *depmap.DepMap, excluded map[string]bool) (newVal string, changed bool) {
+	return ApplyCellExcludingInContext(ts, colType, val, dm, excluded, nil)
+}
+
+// ApplyCellExcludingInContext applies the semantic-token strategy using idx for free-text person coreference.
+func ApplyCellExcludingInContext(ts *anonymizer.TokenSession, colType ColumnType, val string, dm *depmap.DepMap, excluded map[string]bool, idx *detector.PersonIndex) (newVal string, changed bool) {
 	if strings.TrimSpace(val) == "" || colType == ColUnknown || ts == nil {
 		return val, false
 	}
 
 	if colType == ColFreeText {
-		res, pairs := ProcessFreeTextCellExcluding(ts, val, excluded)
+		res, pairs := ProcessFreeTextCellInContext(ts, val, excluded, idx)
 		if len(pairs) == 0 {
 			return val, false
 		}
@@ -598,4 +621,62 @@ func extractSheetColumnModes(sheetName string, raw interface{}) map[int]string {
 		}
 	}
 	return nil
+}
+
+// SheetNeedsPersonIndex reports whether any enabled free-text column may need FIO coreference
+// (i.e. at least one enabled ColFreeText column exists and does not explicitly exclude FIO,
+// and FIO is not globally disabled in options).
+func SheetNeedsPersonIndex(colTypes []ColumnType, disabledMap map[int]bool, exclusions map[int]map[string]bool, options map[string]interface{}) bool {
+	if options != nil && getDisabledEntityTypes(options)["FIO"] {
+		return false
+	}
+	for i, ct := range colTypes {
+		col1Based := i + 1
+		if (disabledMap != nil && disabledMap[col1Based]) || ct != ColFreeText {
+			continue
+		}
+		if exclusions != nil {
+			if colExcl := exclusions[col1Based]; colExcl != nil && (colExcl["FIO"] || colExcl["fio"]) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// IndexSheetRow populates idx from a single data row's FIO, LAST_NAME, and FREE_TEXT columns.
+func IndexSheetRow(idx *detector.PersonIndex, colTypes []ColumnType, disabledMap map[int]bool, row []string) {
+	if idx == nil {
+		return
+	}
+	for i, val := range row {
+		if i >= len(colTypes) || (disabledMap != nil && disabledMap[i+1]) {
+			continue
+		}
+		if strings.TrimSpace(val) == "" {
+			continue
+		}
+		switch colTypes[i] {
+		case ColFIO:
+			idx.AddColumnValue(detector.EntityFIO, val)
+		case ColLastName:
+			idx.AddColumnValue(detector.EntityLastName, val)
+		case ColFreeText:
+			idx.AddText(val)
+		}
+	}
+}
+
+// BuildSheetPersonIndex builds a sheet-wide PersonIndex over buffered rows
+// if any enabled free-text column needs it. Returns nil otherwise.
+func BuildSheetPersonIndex(colTypes []ColumnType, disabledMap map[int]bool, exclusions map[int]map[string]bool, options map[string]interface{}, rows [][]string) *detector.PersonIndex {
+	if !SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+		return nil
+	}
+	idx := detector.NewPersonIndex()
+	for _, row := range rows {
+		IndexSheetRow(idx, colTypes, disabledMap, row)
+	}
+	return idx
 }

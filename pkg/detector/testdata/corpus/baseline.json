@@ -393,6 +393,132 @@
     "vehicle-vin",
     "vehicle-vin-idts"
   ],
+  "docs": {
+    "ACCOUNT": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "ADDRESS": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 8,
+      "fp": 0,
+      "fn": 0
+    },
+    "BANK_CARD": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    "DATE": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 16,
+      "fp": 0,
+      "fn": 0
+    },
+    "EMAIL": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 12,
+      "fp": 0,
+      "fn": 0
+    },
+    "FIO": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 110,
+      "fp": 0,
+      "fn": 0
+    },
+    "ID_DOC": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "INN": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 9,
+      "fp": 0,
+      "fn": 0
+    },
+    "NET_ID": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 6,
+      "fp": 0,
+      "fn": 0
+    },
+    "OGRNIP": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    "OMS": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    },
+    "PASSPORT": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "PHONE": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 14,
+      "fp": 0,
+      "fn": 0
+    },
+    "SNILS": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 6,
+      "fp": 0,
+      "fn": 0
+    },
+    "SPECIAL": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    "VEHICLE": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    }
+  },
+  "docs_passing_ids": [
+    "01_employment_contract",
+    "02_pdn_consent",
+    "03_client_form",
+    "04_medical_extract",
+    "05_appeal_letter",
+    "06_power_of_attorney",
+    "07_meeting_minutes",
+    "08_internal_memo",
+    "09_crm_export_csv",
+    "10_lease_agreement"
+  ],
   "columns": {
     "accuracy": 1,
     "correct": 104,
