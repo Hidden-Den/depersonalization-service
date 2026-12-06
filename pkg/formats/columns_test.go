@@ -551,8 +551,10 @@ func TestCubicReviewFixes_ColumnsM8(t *testing.T) {
 		{"Полис ДМС", []string{"123456789"}, ColUnknown},
 		{"Полис страхования жизни", nil, ColUnknown},
 		{"Полис ОМС", []string{"7754310891000465"}, ColOMS},
-		{"Рег_ОГРНИП", []string{"319 7746 0012 3453", "320-5081-009876-53"}, ColOGRNIP},
-		{"Поле_ник", []string{"@100000000074", "@ivan_petrov88"}, ColAccount},
+		{"Рег_код", []string{"319 7746 0012 3453", "320-5081-009876-53"}, ColOGRNIP},
+		{"Поле_араб", []string{"319774600123453٠"}, ColUnknown},
+		{"Поле_контакта", []string{"@100000000074"}, ColAccount},
+		{"Поле_смешанное", []string{"@100000000074", "@ivan_petrov88"}, ColAccount},
 		{"Короткие_метки", []string{"@ab", "@xy"}, ColUnknown},
 		{"Логин", []string{"--", ".."}, ColEmail},
 	}

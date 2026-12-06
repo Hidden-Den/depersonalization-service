@@ -132,7 +132,7 @@ func isNumericScoreOrRating(s string) bool {
 func isDigitsAndSeparatorsOnly(s string) bool {
 	hasDigit := false
 	for _, r := range s {
-		if unicode.IsDigit(r) {
+		if r >= '0' && r <= '9' {
 			hasDigit = true
 		} else if r != ' ' && r != '\t' && r != '-' {
 			return false
