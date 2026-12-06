@@ -50,6 +50,7 @@ class AppState {
   showSuccessModal = $state<boolean>(false);
   showAuditModal = $state<boolean>(false);
   showSupportModal = $state<boolean>(false);
+  showSaveModal = $state<boolean>(false);
   toast = $state<ToastMessage | null>(null);
   appInfo = $state<AppInfo | null>(null);
   pdfRedactionBoxes = $state<import('../types/domain').PDFRedactionBox[]>([]);
@@ -62,6 +63,8 @@ class AppState {
   setMode(mode: AppMode): void {
     if (this.currentAppMode !== mode) {
       this.currentAppMode = mode;
+      // Окно сохранения принадлежит экрану деперсонализации и не переживает смену режима.
+      this.showSaveModal = false;
       this.successResult = null;
       this.showSuccessModal = false;
     }
@@ -182,6 +185,14 @@ class AppState {
     this.showSupportModal = false;
   }
 
+  openSaveModal(): void {
+    this.showSaveModal = true;
+  }
+
+  closeSaveModal(): void {
+    this.showSaveModal = false;
+  }
+
   reset(): void {
     this.currentFilePath = '';
     this.currentFileInfo = null;
@@ -193,6 +204,7 @@ class AppState {
     this.showProgressModal = false;
     this.successResult = null;
     this.showSuccessModal = false;
+    this.showSaveModal = false;
     this.pdfRedactionBoxes = [];
     this.pdfRedactTerms = [];
     this.pdfKeepBoxes = [];

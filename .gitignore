@@ -160,3 +160,6 @@ __pycache__/
 # test fixtures of libraries) that the patterns above would otherwise drop.
 !vendor/**
 vendor/**/.DS_Store
+
+# Встроенный демо-файл онбординг-тура (вымышленные данные, go:embed)
+!internal/desktop/demo/*.csv

@@ -13,7 +13,7 @@
   let { id, checked = $bindable(), title, description, children }: Props = $props();
 </script>
 
-<div class="space-y-3 border border-[#E8E7E3] rounded-lg p-3.5 bg-white hover-sheen transition">
+<div data-card-for={id} class="space-y-3 border border-[#E8E7E3] rounded-lg p-3.5 bg-white hover-sheen transition">
   <label class="flex items-start space-x-2.5 cursor-pointer select-none group">
     <div class="relative flex items-center justify-center mt-0.5 shrink-0">
       <input {id} type="checkbox" bind:checked class="sr-only peer" />

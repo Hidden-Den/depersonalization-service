@@ -8,6 +8,8 @@
   import Toast from './lib/components/common/Toast.svelte';
   import AuditModal from './lib/components/common/AuditModal.svelte';
   import SupportModal from './lib/components/common/SupportModal.svelte';
+  import OnboardingTour from './lib/components/common/OnboardingTour.svelte';
+  import { tourState } from './lib/stores/tourState.svelte';
   import { appState } from './lib/stores/appState.svelte';
   import { restoreState } from './lib/stores/restoreState.svelte';
   import { GetAppInfo, EventsOn, OnFileDrop } from './lib/api/wails';
@@ -40,6 +42,10 @@
 
     const handleDroppedFilePath = (filePath: string, x?: number, y?: number) => {
       if (!filePath) return;
+      if (tourState.active) {
+        appState.showToast('Во время обучения файлы не открываются. Завершите или пропустите обучение и перетащите файл снова', 'info');
+        return;
+      }
 
       let isKeyZone = false;
       let isDataZone = false;
@@ -80,6 +86,15 @@
     // Initialize UI zoom from saved settings
     zoomState.init();
 
+    // Первый запуск: показываем обучение, когда интерфейс уже отрисован.
+    let tourTimer: ReturnType<typeof setTimeout> | null = null;
+    if (tourState.shouldAutoStart()) {
+      tourTimer = setTimeout(() => {
+        // Пока ждали отрисовки, тур могли уже открыть кнопкой «?» и пройти или пропустить.
+        if (tourState.shouldAutoStart()) tourState.start();
+      }, 600);
+    }
+
     // Mouse wheel zoom (Ctrl + Wheel / Cmd + Wheel)
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
@@ -118,6 +133,7 @@
       unsubProcess();
       unsubRestore();
       unsubNativeDrop();
+      if (tourTimer) clearTimeout(tourTimer);
       window.removeEventListener('dragover', preventDefaults);
       window.removeEventListener('drop', preventDefaults);
       window.removeEventListener('wheel', handleWheel);
@@ -142,6 +158,7 @@
   <AuditModal />
   <SupportModal />
   <Toast />
+  <OnboardingTour />
 
   {#if zoomState.showIndicator}
     <div
