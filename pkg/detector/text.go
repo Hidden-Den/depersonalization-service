@@ -48,10 +48,9 @@ var (
 
 	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`)
 
-	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|инична))`)
-	ReFIOPrefixed   = regexp.MustCompile(`(?i:(?:сотрудник(?:а|у|ом|е)?|клиент(?:а|у|ом|е)?|пациент(?:а|у|ом|е)?|фио|работник(?:а|у|ом|е)?|физлиц(?:о|а|у|ом|е)|подписал|сдал|принял|ип|арендодател(?:ь|я|ю|ем|е)|арендатор(?:а|у|ом|е)?|(?:гражданин(?:а|у|ом|е)?|гражданк(?:а|и|е|у|ой))(?:\s+(?:российской\s+федерации|рф))?|предпринимател(?:ь|я|ю|ем|е)|директор(?:а|у|ом|е)?|гендиректор(?:а|у|ом|е)?|руководител(?:ь|я|ю|ем|е)|представител(?:ь|я|ю|ем|е))[:\s]+)([А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){1,2})`)
-	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
-	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s*[А-ЯЁ]\.)\s+[А-ЯЁ][а-яё]+)`)
+	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|улы|гызы|инична))`)
+	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
+	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|[А-ЯЁ]\.)\s*[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)`)
 
 	ReDateDMY       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{2}\.\d{2}\.\d{4})`)
 	ReDateYMD       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{4}-\d{2}-\d{2})`)
@@ -339,57 +338,68 @@ func IsFIOValid(s string) bool {
 	return true
 }
 
-// IsFIOInitialsValid verifies surname and initials formatting while filtering abbreviations and city names.
-func IsFIOInitialsValid(match string) bool {
+func splitInitialsMatch(match string) (surnamePart, initLetters string, dotCount int, initialsFirst, ok bool) {
 	clean := strings.TrimSpace(match)
-	parts := strings.Fields(clean)
-	if len(parts) < 2 {
-		return false
+	if clean == "" {
+		return "", "", 0, false, false
 	}
-
-	var surnamePart string
 	var initialPart string
-
-	if strings.Contains(parts[0], ".") {
-		initialPart = parts[0]
-		if len(parts) > 2 && strings.Contains(parts[1], ".") {
-			initialPart += parts[1]
-			surnamePart = parts[2]
-		} else {
-			surnamePart = parts[1]
+	if r, size := utf8.DecodeRuneInString(clean); unicode.IsUpper(r) && strings.HasPrefix(clean[size:], ".") {
+		initialsFirst = true
+		pos := 0
+		for count := 0; count < 2 && pos < len(clean); count++ {
+			rest := clean[pos:]
+			trimmed := strings.TrimLeft(rest, " \t")
+			pos += len(rest) - len(trimmed)
+			r0, s0 := utf8.DecodeRuneInString(clean[pos:])
+			if !unicode.IsUpper(r0) || !strings.HasPrefix(clean[pos+s0:], ".") {
+				break
+			}
+			initialPart += string(r0) + "."
+			pos += s0 + 1
 		}
+		surnamePart = strings.TrimSpace(clean[pos:])
 	} else {
+		parts := strings.Fields(clean)
+		if len(parts) < 2 {
+			return "", "", 0, false, false
+		}
 		surnamePart = parts[0]
 		initialPart = strings.Join(parts[1:], "")
 	}
+	if surnamePart == "" || initialPart == "" {
+		return "", "", 0, false, false
+	}
+	dotCount = strings.Count(initialPart, ".")
+	initLetters = strings.ToUpper(strings.Trim(initialPart, ".,:;!?\"'()[]{} \t"))
+	return surnamePart, initLetters, dotCount, initialsFirst, true
+}
 
+// IsFIOInitialsValid verifies surname and initials formatting while filtering abbreviations and city names.
+func IsFIOInitialsValid(match string) bool {
+	surnamePart, initialLetters, dotCount, initialsFirst, ok := splitInitialsMatch(match)
+	if !ok || dotCount == 0 || dotCount > 2 {
+		return false
+	}
+	for _, sp := range strings.Split(surnamePart, "-") {
+		if !isCapitalizedPart(sp) || fioStopWords[strings.ToLower(sp)] {
+			return false
+		}
+	}
 	surnameUpper := strings.ToUpper(strings.Trim(surnamePart, ".,:;!?\"'()[]{} \t"))
 	if nonFIOKeywords[surnameUpper] || addressAbbreviations[surnameUpper] {
 		return false
 	}
-
-	dotCount := strings.Count(initialPart, ".")
 	if dotCount == 1 {
-		initialLetters := strings.ToUpper(strings.Trim(initialPart, ".,:;!?\"'()[]{} \t"))
-		if addressAbbreviations[initialLetters] {
+		// Address prefixes ("Г. Москва", "Д. Берёзовка", "С. Ивановка") put the letter before the noun;
+		// trailing single initials ("Соколова Д.", "Петров С.") are given-name initials after a valid surname.
+		if initialsFirst && addressAbbreviations[initialLetters] {
 			return false
 		}
-		runes := []rune(surnameUpper)
-		if len(runes) < 3 {
-			return false
-		}
-		hasSurnameSuffix := false
-		for _, suffix := range []string{"ОВ", "ОВА", "ЕВ", "ЕВА", "ИН", "ИНА", "ЫН", "ЫНА", "СКИЙ", "СКАЯ", "ЦКИЙ", "ЦКАЯ", "НЫХ", "НИХ", "ИХ", "ИЧ", "ЮК", "УК", "АК", "ЯК", "КО"} {
-			if strings.HasSuffix(surnameUpper, suffix) {
-				hasSurnameSuffix = true
-				break
-			}
-		}
-		if !hasSurnameSuffix {
+		if !IsSurnameForm(surnamePart) {
 			return false
 		}
 	}
-
 	return true
 }
 
@@ -556,17 +566,21 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid)
 	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid)
 
-	// 8. FIO (Full names, prefixes, initials)
-	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFIOValid)
-	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, func(s string) bool {
-		parts := strings.Fields(s)
-		return len(parts) >= 2 && IsFIOValid(s)
-	})
+	// 8. FIO (Full names, Turkic patronymics, role prefixes, initials, Name+Surname / Name+Patronymic, ALL CAPS)
+	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid)
+	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid)
+	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid)
+	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid)
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid)
 	weak = true
+	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil)
+	addRegexMatches(ReFIOInitialsCaps1, 1, EntityFIO, IsCapsFIOInitialsValid)
+	addRegexMatches(ReFIOInitialsCaps2, 1, EntityFIO, IsCapsFIOInitialsValid)
 	addIndexMatches(findNameSurnameWindows(text, 3), EntityFIO, IsNameSurnameValid)
-	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, IsNameSurnameValid)
+	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, func(s string) bool {
+		return IsNameSurnameValid(s) || IsNamePatronymicValid(s)
+	})
 	weak = false
 
 	// 9. Dates
