@@ -453,3 +453,74 @@ func TestWRK164_OMSAndIDDoc(t *testing.T) {
 		t.Errorf("expected only OMS when ID_DOC disabled, got %+v", noID)
 	}
 }
+
+func TestWRK165_OGRNIPAndVehicle(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"ogrnip_prefixed", "ОГРНИП 319774600123453", detector.EntityOGRNIP, "319774600123453"},
+		{"ogrnip_prefixed_colon", "ИП зарегистрирован, ОГРНИП: 321784700543216", detector.EntityOGRNIP, "321784700543216"},
+		{"ogrnip_prefixed_unvalidated", "ОГРНИП № 319774600123450", detector.EntityOGRNIP, "319774600123450"},
+		{"ogrnip_bare_valid", "рег. номер 320508100987653 в реестре", detector.EntityOGRNIP, "320508100987653"},
+		{"plate_cyr_space_777", "госномер А123ВС 777", detector.EntityVehicle, "А123ВС 777"},
+		{"plate_lat_lower", "машина a123bc77 у подъезда", detector.EntityVehicle, "a123bc77"},
+		{"plate_cyr_lower", "автомобиль с номером а123вс77 припаркован", detector.EntityVehicle, "а123вс77"},
+		{"plate_cyr_space_77", "гос. знак Е456КХ 77", detector.EntityVehicle, "Е456КХ 77"},
+		{"vin_prefixed", "VIN XTA210990Y2765432", detector.EntityVehicle, "XTA210990Y2765432"},
+		{"vin_kod_colon", "VIN-код: XTA210990Y2765432", detector.EntityVehicle, "XTA210990Y2765432"},
+		{"vin_id_ts", "идентификационный номер ТС: Z94CB41BAGR123456", detector.EntityVehicle, "Z94CB41BAGR123456"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"ogrn_13_digits", "ОГРН 1027700132195"},
+		{"ogrnip_bare_bad_checksum", "номер заявки 319774600123450"},
+		{"ogrnip_16_digits", "номер 3197746001234530"},
+		{"hash_32_hex", "хэш 9F86D081884C7D659A2FEAA0C55AD015"},
+		{"model_a100", "модель А100 серии"},
+		{"bare_17_chars_no_cue", "идентификатор XTA210990Y2765432 в системе"},
+		{"inn_phrase_not_vin", "идентификационный номер налогоплательщика XTA210990Y2765432"},
+		{"vin_forbidden_letters", "VIN XTA210990I2765432"},
+		{"vin_all_digits", "VIN 12345678901234567"},
+		{"preposition_unit_trap", "проехать к 250 км 10 раз"},
+		{"plate_4_region_digits", "код А123ВС7777"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	disText := "ОГРНИП 319774600123453, госномер А123ВС 777"
+	noOGRNIP := detector.FindTextMatchesWithOptions(disText, map[string]bool{"OGRNIP": true})
+	if len(noOGRNIP) != 1 || noOGRNIP[0].EntityType != detector.EntityVehicle {
+		t.Errorf("expected only VEHICLE when OGRNIP disabled, got %+v", noOGRNIP)
+	}
+	noVehicle := detector.FindTextMatchesWithOptions(disText, map[string]bool{"VEHICLE": true})
+	if len(noVehicle) != 1 || noVehicle[0].EntityType != detector.EntityOGRNIP {
+		t.Errorf("expected only OGRNIP when VEHICLE disabled, got %+v", noVehicle)
+	}
+}

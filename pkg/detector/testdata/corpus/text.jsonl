@@ -233,3 +233,13 @@
 {"id":"iddoc-vnzh","text":"вид на жительство 82 1234567","expect":[{"type":"ID_DOC","value":"82 1234567"}]}
 {"id":"iddoc-rvp","text":"РВП 771234567","expect":[{"type":"ID_DOC","value":"771234567"}]}
 {"id":"iddoc-passport-stays","text":"паспорт 4510 123456","expect":[{"type":"PASSPORT","value":"4510 123456"}]}
+
+{"id":"ogrnip-prefixed","text":"ОГРНИП 319774600123453","expect":[{"type":"OGRNIP","value":"319774600123453"}]}
+{"id":"ogrnip-bare-valid","text":"зарегистрирован под номером 320508100987653","expect":[{"type":"OGRNIP","value":"320508100987653"}]}
+{"id":"ogrnip-neg-ogrn13","text":"ОГРН 1027700132195","expect":[],"forbid":["1027700132195"]}
+{"id":"vehicle-plate-cyr","text":"госномер А123ВС 777","expect":[{"type":"VEHICLE","value":"А123ВС 777"}]}
+{"id":"vehicle-plate-lat","text":"машина a123bc77 у подъезда","expect":[{"type":"VEHICLE","value":"a123bc77"}]}
+{"id":"vehicle-vin","text":"VIN XTA210990Y2765432","expect":[{"type":"VEHICLE","value":"XTA210990Y2765432"}]}
+{"id":"vehicle-vin-idts","text":"идентификационный номер ТС Z94CB41BAGR123456","expect":[{"type":"VEHICLE","value":"Z94CB41BAGR123456"}]}
+{"id":"vehicle-neg-hash","text":"хэш 9F86D081884C7D659A2FEAA0C55AD015","expect":[],"forbid":["9F86D081884C7D659A2FEAA0C55AD015"]}
+{"id":"vehicle-neg-model","text":"модель А100 серии","expect":[],"forbid":["А100"]}

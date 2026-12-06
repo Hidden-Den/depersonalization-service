@@ -433,3 +433,35 @@ func TestWRK164_NewCategoriesAndHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestWRK165_OGRNIPAndVehicleHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"ОГРНИП", []string{"319774600123453"}, ColOGRNIP},
+		{"ОГРНИП", nil, ColOGRNIP},
+		{"Рег_номер", []string{"319774600123453", "320508100987653"}, ColOGRNIP},
+		{"Смешанный_ОГРНИП", []string{"319774600123453", "не указан"}, ColOGRNIP},
+		{"ОГРН", []string{"1027700132195"}, ColUnknown},
+		{"Госномер", []string{"А123ВС 777"}, ColVehicle},
+		{"Гос. номер", []string{"А123ВС 77"}, ColVehicle},
+		{"Гос.номер", nil, ColVehicle},
+		{"Номер авто", []string{"a123bc77"}, ColVehicle},
+		{"Номер ТС", nil, ColVehicle},
+		{"Рег. знак", nil, ColVehicle},
+		{"Регистрационный знак", nil, ColVehicle},
+		{"VIN", []string{"XTA210990Y2765432"}, ColVehicle},
+		{"VIN-код", nil, ColVehicle},
+		{"Транспорт", []string{"А123ВС 777", "Е456КХ 77"}, ColVehicle},
+		{"Дата выдачи гос. номера", []string{"01.02.2020"}, ColDate},
+		{"Номер автора", []string{"12"}, ColUnknown},
+		{"Хэш", []string{"9F86D081884C7D659A2FEAA0C55AD015"}, ColUnknown},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}

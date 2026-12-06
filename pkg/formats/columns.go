@@ -191,6 +191,11 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColINN
 	}
 
+	// 3.2. OGRNIP (Individual Entrepreneur registration number; 13-digit OGRN is not included)
+	if strings.Contains(h, "огрнип") || strings.Contains(h, "ogrnip") {
+		return ColOGRNIP
+	}
+
 	// 3.5. Other identity documents (checked before OMS and Passport so "загранпаспорт",
 	// "полис ОСАГО", "полис КАСКО", "серия и номер ВУ" do not fall into Passport or OMS).
 	if strings.Contains(h, "загранпаспорт") ||
@@ -211,6 +216,15 @@ func detectColumnTypeExact(header string) ColumnType {
 		(hasAnyWord(h, "полис", "полиса", "полису", "полисом", "полисе", "полисы", "полисов", "омс", "енп") ||
 			strings.Contains(h, "полисомс")) {
 		return ColOMS
+	}
+
+	// 3.7. Vehicle identifiers (license plates, VIN)
+	if strings.Contains(h, "госномер") || strings.Contains(h, "гос. номер") ||
+		strings.Contains(h, "гос.номер") || strings.Contains(h, "гос номер") ||
+		(hasWord(h, "номер") && hasAnyWord(h, "авто", "автомобиля", "тс")) ||
+		strings.Contains(h, "рег. знак") || strings.Contains(h, "рег.знак") ||
+		strings.Contains(h, "регистрационный знак") || hasWord(h, "vin") {
+		return ColVehicle
 	}
 
 	// 4. Passport
@@ -711,6 +725,8 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		snilsCount := 0
 		passportCount := 0
 		innCount := 0
+		ogrnipCount := 0
+		vehicleCount := 0
 		fioCount := 0
 		addressCount := 0
 		nonEmpty := 0
@@ -739,6 +755,12 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if detector.ValidateINN12(v) {
 				innCount++
 			}
+			if len(detector.CleanDigits(v)) == len(v) && detector.ValidateOGRNIP(v) {
+				ogrnipCount++
+			}
+			if detector.IsVehiclePlate(v) {
+				vehicleCount++
+			}
 			if isFIOCellSample(v) {
 				fioCount++
 			}
@@ -760,8 +782,14 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if matchesColumnThreshold(innCount, nonEmpty, samples, detector.EntityINN) {
 				return ColINN
 			}
+			if matchesColumnThreshold(ogrnipCount, nonEmpty, samples, detector.EntityOGRNIP) {
+				return ColOGRNIP
+			}
 			if matchesColumnThreshold(passportCount, nonEmpty, samples, detector.EntityPassport) {
 				return ColPassport
+			}
+			if matchesColumnThreshold(vehicleCount, nonEmpty, samples, detector.EntityVehicle) {
+				return ColVehicle
 			}
 			if matchesColumnThreshold(fioCount, nonEmpty, samples, detector.EntityFIO) {
 				return ColFIO

@@ -136,3 +136,16 @@ func ValidateINN10(inn string) bool {
 	}
 	return int(digits[9]-'0') == (sum%11)%10
 }
+
+// ValidateOGRNIP checks the length, leading digit '3', and modulo-13 control digit of a 15-digit OGRNIP.
+func ValidateOGRNIP(ogrnip string) bool {
+	digits := cleanDigits(ogrnip)
+	if len(digits) != 15 || digits[0] != '3' {
+		return false
+	}
+	var rem int64
+	for i := 0; i < 14; i++ {
+		rem = (rem*10 + int64(digits[i]-'0')) % 13
+	}
+	return int64(digits[14]-'0') == rem%10
+}

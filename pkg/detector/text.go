@@ -537,7 +537,7 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(RePhoneShortPrefixed, 1, EntityPhone, isShortPhoneValid)
 	hasCue = false
 
-	// 5. INN
+	// 5. INN & OGRNIP
 	addRegexMatches(ReINN12, 1, EntityINN, func(s string) bool {
 		return ValidateINN12(s)
 	})
@@ -545,6 +545,14 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReINNPrefixed, 1, EntityINN, func(s string) bool {
 		d := CleanDigits(s)
 		return len(d) == 10 || len(d) == 12
+	})
+	hasCue = false
+	addRegexMatches(ReOGRNIP15, 1, EntityOGRNIP, func(s string) bool {
+		return ValidateOGRNIP(s)
+	})
+	hasCue = true
+	addRegexMatches(ReOGRNIPPrefixed, 1, EntityOGRNIP, func(s string) bool {
+		return len(CleanDigits(s)) == 15
 	})
 	hasCue = false
 
@@ -583,6 +591,12 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	})
 	hasCue = false
 	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, nil)
+
+	// 6.5. Vehicle identifiers (Russian license plates and explicitly cued VIN)
+	addRegexMatches(ReVehiclePlate, 1, EntityVehicle, nil)
+	hasCue = true
+	addRegexMatches(ReVehicleVINPrefixed, 1, EntityVehicle, IsVehicleVINValid)
+	hasCue = false
 
 	// 7. Address
 	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid)

@@ -76,3 +76,10 @@
 {"id":"col-iddoc-vnzh","header":"Вид на жительство","samples":["82 1234567"],"expect":"ID_DOC"}
 {"id":"col-iddoc-osago","header":"Полис ОСАГО","samples":["XXX 1234567890"],"expect":"ID_DOC"}
 {"id":"col-iddoc-kasko","header":"Полис КАСКО","samples":["КАС-123456"],"expect":"ID_DOC"}
+
+{"id":"col-ogrnip-header","header":"ОГРНИП","samples":["319774600123453"],"expect":"OGRNIP"}
+{"id":"col-ogrnip-samples","header":"Рег_код","samples":["319774600123453","320508100987653"],"expect":"OGRNIP"}
+{"id":"col-ogrn-neg","header":"ОГРН","samples":["1027700132195"],"expect":"UNKNOWN"}
+{"id":"col-vehicle-plate","header":"Госномер","samples":["А123ВС 777"],"expect":"VEHICLE"}
+{"id":"col-vehicle-regsign","header":"Регистрационный знак","samples":["Е456КХ77"],"expect":"VEHICLE"}
+{"id":"col-vehicle-vin","header":"VIN","samples":["XTA210990Y2765432"],"expect":"VEHICLE"}

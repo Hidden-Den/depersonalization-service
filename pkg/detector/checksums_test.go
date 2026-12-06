@@ -94,3 +94,34 @@ func TestCleanDigits_ASCIIOnlyAndZeroSNILSRejected(t *testing.T) {
 		t.Fatalf("expected all-zero SNILS 000-000-000 00 to be invalid")
 	}
 }
+
+func TestOGRNIPValidation(t *testing.T) {
+	valid := []string{
+		"319774600123453", // rem=3 -> 3
+		"320508100987653", // rem=3 -> 3
+		"321784700543216", // rem=6 -> 6
+		"318665800112239", // rem=9 -> 9
+		"319774600123520", // rem=10 -> 0
+		"319774600123531", // rem=11 -> 1
+		"319774600123542", // rem=12 -> 2
+	}
+	for _, v := range valid {
+		if !ValidateOGRNIP(v) {
+			t.Fatalf("expected OGRNIP %s to be valid", v)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"1027700132195",    // 13-digit legal entity OGRN
+		"319774600123450",  // wrong control digit
+		"31977460012345",   // 14 digits
+		"3197746001234530", // 16 digits
+		"519774600123451",  // does not start with '3'
+	}
+	for _, inv := range invalid {
+		if ValidateOGRNIP(inv) {
+			t.Fatalf("expected %q to be invalid OGRNIP", inv)
+		}
+	}
+}
