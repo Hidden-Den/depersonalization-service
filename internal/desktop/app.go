@@ -183,8 +183,8 @@ func (a *DesktopApp) GetFreeTextCategories(path, sheetName string, colIndex int)
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	opCtx, cancel := context.WithCancel(baseCtx)
 	a.catMu.Lock()
+	opCtx, cancel := context.WithCancel(baseCtx)
 	a.catSeq++
 	id := a.catSeq
 	if a.catCancels == nil {

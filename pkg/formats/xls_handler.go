@@ -496,15 +496,19 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 		if s == nil {
 			continue
 		}
-		if target == nil {
+		if sheetName == "" {
 			target = s
+			break
 		}
-		if sheetName != "" && s.Name == sheetName {
+		if s.Name == sheetName {
 			target = s
 			break
 		}
 	}
 	if target == nil {
+		if sheetName != "" {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
+		}
 		return nil
 	}
 

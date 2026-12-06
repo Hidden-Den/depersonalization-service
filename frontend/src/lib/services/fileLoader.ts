@@ -17,7 +17,8 @@ let loadSequence = 0;
 export async function loadFile(path: string, size?: number): Promise<boolean> {
   if (!path) return false;
   const loadId = ++loadSequence;
-  CancelFreeTextCategories().catch(() => {});
+  await CancelFreeTextCategories().catch(() => {});
+  if (loadId !== loadSequence) return false;
 
   const fileName = path.split('/').pop()?.split('\\').pop() || 'файл';
   const sizeStr = size ? formatFileSize(size) : '';

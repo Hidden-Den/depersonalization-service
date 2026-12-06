@@ -430,11 +430,16 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 
 	targetName := sheetList[0]
 	if sheetName != "" {
+		found := false
 		for _, s := range sheetList {
 			if s == sheetName {
 				targetName = s
+				found = true
 				break
 			}
+		}
+		if !found {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
 		}
 	}
 

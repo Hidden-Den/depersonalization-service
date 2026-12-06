@@ -713,9 +713,14 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		}
 		cols, err := sampleIter.Columns()
 		if err != nil {
-			break
+			_ = sampleIter.Close()
+			return fmt.Errorf("failed to read columns in sheet %s: %w", sheetName, err)
 		}
 		sample = append(sample, cols)
+	}
+	if err := sampleIter.Error(); err != nil {
+		_ = sampleIter.Close()
+		return fmt.Errorf("failed to read rows in sheet %s: %w", sheetName, err)
 	}
 	_ = sampleIter.Close()
 
@@ -759,7 +764,7 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		}
 		cols, err := rowsIter.Columns()
 		if err != nil {
-			break
+			return fmt.Errorf("failed to read columns in sheet %s: %w", sheetName, err)
 		}
 		if col0 < len(cols) && strings.TrimSpace(cols[col0]) != "" {
 			if err := fn(cols[col0]); err != nil {

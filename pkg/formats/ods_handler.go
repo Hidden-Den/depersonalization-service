@@ -1088,11 +1088,16 @@ func (h *ODSHandler) ForEachColumnValue(ctx context.Context, r io.ReaderAt, size
 
 	target := doc.sheets[0]
 	if sheetName != "" {
+		found := false
 		for _, s := range doc.sheets {
 			if s.name == sheetName {
 				target = s
+				found = true
 				break
 			}
+		}
+		if !found {
+			return fmt.Errorf("sheet %q not found in workbook", sheetName)
 		}
 	}
 	if len(target.rows) == 0 {
@@ -1118,7 +1123,8 @@ func (h *ODSHandler) ForEachColumnValue(ctx context.Context, r io.ReaderAt, size
 			return ctx.Err()
 		}
 		for _, c := range target.rows[rIdx].cells {
-			if c.colIdx == col0 && strings.TrimSpace(c.fullText) != "" {
+			repeat := extractColumnsRepeated(c.tagBytes)
+			if col0 >= c.colIdx && col0 < c.colIdx+repeat && strings.TrimSpace(c.fullText) != "" {
 				if err := fn(c.fullText); err != nil {
 					return err
 				}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { GetFreeTextCategories } from '../../api/wails';
+  import { CancelFreeTextCategories, GetFreeTextCategories } from '../../api/wails';
   import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
   import { tourState } from '../../stores/tourState.svelte';
@@ -16,6 +16,7 @@
 
   const { sheetName, col, detectedType }: Props = $props();
 
+  let triggerWrapEl: HTMLDivElement | undefined = $state();
   let buttonEl: HTMLButtonElement | undefined = $state();
   let menuEl: HTMLDivElement | undefined = $state();
   let menuTop = $state(0);
@@ -213,6 +214,9 @@
 
     return () => {
       cancelled = true;
+      if (loadingCategories) {
+        CancelFreeTextCategories().catch(() => {});
+      }
     };
   });
 
@@ -221,7 +225,7 @@
 
     function onDocMouseDown(e: MouseEvent) {
       const target = e.target as HTMLElement | null;
-      if (buttonEl?.contains(target) || menuEl?.contains(target)) return;
+      if (triggerWrapEl?.contains(target) || menuEl?.contains(target)) return;
       if (target?.closest('#onboarding-tour')) return;
       closeMenu();
     }
@@ -257,7 +261,7 @@
   });
 </script>
 
-<div class="flex items-center gap-1 shrink-0">
+<div bind:this={triggerWrapEl} class="flex items-center gap-1 shrink-0">
   <button
     bind:this={buttonEl}
     type="button"
@@ -277,6 +281,8 @@
       onclick={toggleMenu}
       title="Не заменяются: {excludedLabels}"
       aria-label="Не заменяются: {excludedLabels}"
+      aria-haspopup="menu"
+      aria-expanded={open}
       class="shrink-0 cursor-pointer inline-flex items-center gap-0.5 text-[0.625rem] px-1 py-0.5 rounded font-mono border text-amber-700 bg-amber-50 border-amber-200 hover:border-amber-300 transition-colors"
     >
       <Icon name="eye-off" class="w-3 h-3 shrink-0" />
