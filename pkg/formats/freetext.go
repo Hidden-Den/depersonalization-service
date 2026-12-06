@@ -128,14 +128,7 @@ func nonSpaceRuneCount(s string) int {
 }
 
 func normalizeEntityCategory(et detector.EntityType) detector.EntityType {
-	switch detector.EntityType(strings.ToUpper(strings.TrimSpace(string(et)))) {
-	case detector.EntityBirthday:
-		return detector.EntityDate
-	case "CARD":
-		return detector.EntityCard
-	default:
-		return detector.EntityType(strings.ToUpper(strings.TrimSpace(string(et))))
-	}
+	return detector.EntityType(NormalizeCategoryKey(string(et)))
 }
 
 func entityTypeToColumnType(et detector.EntityType) ColumnType {
@@ -204,7 +197,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	if nonEmpty == 0 || hitCount == 0 || (hitCount*2 < nonEmpty && hitCount < 3) {
 		return ColUnknown
 	}
-	if len(categories) == 1 && allSingleCovered80 {
+	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {
 		for cat := range categories {
 			if ct := entityTypeToColumnType(cat); ct != ColUnknown {
 				return ct

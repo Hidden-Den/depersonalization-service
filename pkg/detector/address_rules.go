@@ -88,13 +88,12 @@ var (
 func isAddressContextValid(text string, start, end int, val string) bool {
 	if end < len(text) {
 		trimmed := strings.TrimSpace(val)
-		if reAddrTrailingNumber.MatchString(trimmed) && !reAddrHouseUnit.MatchString(lastCommaPart(trimmed)) {
-			// Guard bare house numbers ("ул. Ленина, 12") against swallowing a date ("12.05.2024", "12 марта") or money ("12 руб.").
+		if reAddrTrailingNumber.MatchString(trimmed) {
+			// Guard trailing house numbers ("ул. Ленина, 12", "ул. Ленина, д. 12") against
+			// swallowing part of a dotted/slash date ("12.05.2024", "12/05/2024", "12 марта") or money ("12 руб.").
 			rest := text[end:]
-			if len(rest) > 0 && rest[0] == '.' {
-				if len(rest) > 1 && unicode.IsDigit(rune(rest[1])) {
-					return false
-				}
+			if len(rest) > 1 && (rest[0] == '.' || rest[0] == '/') && unicode.IsDigit(rune(rest[1])) {
+				return false
 			}
 			if reAddrFollowBadUnit.MatchString(rest) {
 				return false

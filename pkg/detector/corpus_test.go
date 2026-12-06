@@ -15,7 +15,10 @@ import (
 	"dep_service/pkg/detector"
 )
 
-var update = flag.Bool("update", false, "rewrite baseline")
+var (
+	update      = flag.Bool("update", false, "rewrite baseline")
+	forceUpdate = flag.Bool("force", false, "allow lowering baseline metrics during -update")
+)
 
 const (
 	textCorpusPath      = "testdata/corpus/text.jsonl"
@@ -43,15 +46,11 @@ type typeMetric struct {
 	FN        int     `json:"fn"`
 }
 
-type columnBaselineMetric struct {
-	Accuracy float64 `json:"accuracy"`
-	Correct  int     `json:"correct"`
-	Total    int     `json:"total"`
-}
-
 type corpusBaseline struct {
-	Text    map[string]typeMetric `json:"text"`
-	Columns *columnBaselineMetric `json:"columns,omitempty"`
+	Text       map[string]typeMetric `json:"text"`
+	PassingIDs []string              `json:"text_passing_ids,omitempty"`
+	ForbidIDs  []string              `json:"text_forbid_ids,omitempty"`
+	Columns    json.RawMessage       `json:"columns,omitempty"`
 }
 
 func loadTextCorpus(t *testing.T, path string) []textCorpusEntry {
@@ -114,20 +113,26 @@ func TestCorpusMetrics(t *testing.T) {
 	}
 
 	var details []string
+	passingSet := make(map[string]bool, len(entries))
+	forbidHitDetails := make(map[string]string)
+
 	for _, tc := range entries {
 		matches := detector.FindTextMatches(tc.Text)
 		matchedExpect := make([]bool, len(tc.Expect))
 		matchedActual := make([]bool, len(matches))
+		casePassed := true
 
 		for i, m := range matches {
 			if m.Start < 0 || m.End > len(tc.Text) || m.Start >= m.End {
 				t.Errorf("[%s] invalid offsets %d..%d for len %d (%s %q)",
 					tc.ID, m.Start, m.End, len(tc.Text), m.EntityType, m.Value)
+				casePassed = false
 				continue
 			}
 			if tc.Text[m.Start:m.End] != m.Value {
 				t.Errorf("[%s] offset slice mismatch: text[%d:%d]=%q, want %q",
 					tc.ID, m.Start, m.End, tc.Text[m.Start:m.End], m.Value)
+				casePassed = false
 			}
 
 			for j, exp := range tc.Expect {
@@ -142,6 +147,7 @@ func TestCorpusMetrics(t *testing.T) {
 
 		for j, exp := range tc.Expect {
 			if !matchedExpect[j] {
+				casePassed = false
 				getCounts(exp.Type).fn++
 				details = append(details, fmt.Sprintf("FN [%s] %s %q", tc.ID, exp.Type, exp.Value))
 			}
@@ -149,28 +155,39 @@ func TestCorpusMetrics(t *testing.T) {
 
 		for i, m := range matches {
 			if !matchedActual[i] {
+				casePassed = false
 				typ := string(m.EntityType)
 				getCounts(typ).fp++
 				forbidTag := ""
 				for _, fb := range tc.Forbid {
 					if m.Value == fb || strings.Contains(m.Value, fb) || strings.Contains(fb, m.Value) {
 						forbidTag = fmt.Sprintf(" (forbid %q)", fb)
+						if m.Value == fb {
+							forbidHitDetails[tc.ID] = fmt.Sprintf("%s %q", typ, m.Value)
+						}
 						break
 					}
 				}
 				details = append(details, fmt.Sprintf("FP [%s] %s %q%s", tc.ID, typ, m.Value, forbidTag))
-				continue
-			}
-			for _, fb := range tc.Forbid {
-				if m.Value == fb {
-					typ := string(m.EntityType)
-					getCounts(typ).fp++
-					details = append(details, fmt.Sprintf("FP-FORBID [%s] %s %q", tc.ID, typ, m.Value))
-					break
-				}
 			}
 		}
+
+		if casePassed {
+			passingSet[tc.ID] = true
+		}
 	}
+
+	passingIDs := make([]string, 0, len(passingSet))
+	for id := range passingSet {
+		passingIDs = append(passingIDs, id)
+	}
+	sort.Strings(passingIDs)
+
+	forbidIDs := make([]string, 0, len(forbidHitDetails))
+	for id := range forbidHitDetails {
+		forbidIDs = append(forbidIDs, id)
+	}
+	sort.Strings(forbidIDs)
 
 	types := make([]string, 0, len(byType))
 	for typ := range byType {
@@ -216,7 +233,26 @@ func TestCorpusMetrics(t *testing.T) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("read %s: %v", corpusBaselinePath, err)
 		}
+		if !*forceUpdate && len(base.Text) > 0 {
+			for typ, b := range base.Text {
+				cur, ok := metrics[typ]
+				if !ok {
+					t.Fatalf("refusing -update: existing baseline type %s missing (pass -force to override)", typ)
+				}
+				if cur.Precision+corpusMetricEpsilon < b.Precision || cur.Recall+corpusMetricEpsilon < b.Recall {
+					t.Fatalf("refusing -update: metric regression for %s (P %.4f->%.4f, R %.4f->%.4f; pass -force to override)",
+						typ, b.Precision, cur.Precision, b.Recall, cur.Recall)
+				}
+			}
+			for _, id := range base.PassingIDs {
+				if !passingSet[id] {
+					t.Fatalf("refusing -update: previously passing case %q now fails (pass -force to override)", id)
+				}
+			}
+		}
 		base.Text = metrics
+		base.PassingIDs = passingIDs
+		base.ForbidIDs = forbidIDs
 		writeBaselineFile(t, corpusBaselinePath, &base)
 		return
 	}
@@ -228,6 +264,11 @@ func TestCorpusMetrics(t *testing.T) {
 	var base corpusBaseline
 	if err := json.Unmarshal(raw, &base); err != nil {
 		t.Fatalf("parse %s: %v", corpusBaselinePath, err)
+	}
+	for typ := range metrics {
+		if _, ok := base.Text[typ]; !ok {
+			t.Errorf("type %s missing from baseline (run with -update)", typ)
+		}
 	}
 	for typ, b := range base.Text {
 		cur, ok := metrics[typ]
@@ -242,6 +283,20 @@ func TestCorpusMetrics(t *testing.T) {
 		if cur.Recall+corpusMetricEpsilon < b.Recall {
 			t.Errorf("recall regression for %s: got %.6f (tp=%d fn=%d), baseline %.6f (tp=%d fn=%d)",
 				typ, cur.Recall, cur.TP, cur.FN, b.Recall, b.TP, b.FN)
+		}
+	}
+	baseForbidSet := make(map[string]bool, len(base.ForbidIDs))
+	for _, id := range base.ForbidIDs {
+		baseForbidSet[id] = true
+	}
+	for id, detail := range forbidHitDetails {
+		if !baseForbidSet[id] {
+			t.Errorf("[%s] forbidden value detected: %s", id, detail)
+		}
+	}
+	for _, id := range base.PassingIDs {
+		if !passingSet[id] {
+			t.Errorf("regression: previously passing text case %q now fails", id)
 		}
 	}
 }

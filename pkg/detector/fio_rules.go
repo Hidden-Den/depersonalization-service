@@ -69,6 +69,7 @@ var (
 
 	ReFIOPrefixed         *regexp.Regexp
 	ReFIOPrefixedInitials *regexp.Regexp
+	rePersonRoleWord      *regexp.Regexp
 
 	ReFIOInitialsCaps1 = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ]{2,}(?:-[А-ЯЁ]{2,})?(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
 	ReFIOInitialsCaps2 = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|[А-ЯЁ]\.)\s*[А-ЯЁ]{2,}(?:-[А-ЯЁ]{2,})?)`)
@@ -88,12 +89,13 @@ var upperAcronyms = map[string]bool{
 }
 
 func init() {
-	roleExpr := buildRoleAlternation()
+	roleExpr := buildRoleAlternation(true)
 	ReFIOPrefixed = regexp.MustCompile(`(?i:(?:^|[^\p{L}\p{N}_])(?:` + roleExpr + `)[:\s]+)([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?(?:\s+[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?){1,2})`)
 	ReFIOPrefixedInitials = regexp.MustCompile(`(?i:(?:^|[^\p{L}\p{N}_])(?:` + roleExpr + `)[:\s]+)([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ]\.(?:\s*[А-ЯЁ]\.)?|(?:[А-ЯЁ]\.\s*){1,2}[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)`)
+	rePersonRoleWord = regexp.MustCompile(`^(?:` + buildRoleAlternation(false) + `)$`)
 }
 
-func buildRoleAlternation() string {
+func buildRoleAlternation(withPhrases bool) string {
 	var parts []string
 	seen := make(map[string]bool)
 	add := func(p string) {
@@ -103,15 +105,23 @@ func buildRoleAlternation() string {
 		}
 	}
 
-	// Text-only markers & multi-word phrases first.
-	add(`фио`)
-	add(`подписал(?:а|и)?`)
-	add(`сдал(?:а|и)?`)
-	add(`принял(?:а|и)?`)
-	add(`ип`)
-	add(`граждан(?:ин(?:а|у|ом|е)?|к(?:а|и|е|у|ой))(?:\s+(?:российской\s+федерации|рф))?`)
-	add(`контактн(?:ое|ого|ому|ым|ом)\s+лиц(?:о|а|у|ом|е)`)
-	add(`физ\.?\s*лиц(?:о|а|у|ом|е)`)
+	if withPhrases {
+		// Text-only markers & multi-word phrases first.
+		add(`фио`)
+		add(`подписал(?:а|и)?`)
+		add(`сдал(?:а|и)?`)
+		add(`принял(?:а|и)?`)
+		add(`ип`)
+		add(`граждан(?:ин(?:а|у|ом|е)?|к(?:а|и|е|у|ой))(?:\s+(?:российской\s+федерации|рф))?`)
+		add(`контактн(?:ое|ого|ому|ым|ом)\s+лиц(?:о|а|у|ом|е)`)
+		add(`физ\.?\s*лиц(?:о|а|у|ом|е)`)
+	} else {
+		// Exact single-word role inflections (yo-normalized to е).
+		add(`фио`)
+		add(`гражданин(?:а|у|ом|е)?`)
+		add(`гражданк(?:а|и|е|у|ой)?`)
+		add(`физлиц(?:о|а|у|ом|е)?`)
+	}
 
 	for _, stem := range PersonRoleStems {
 		switch {
@@ -129,20 +139,24 @@ func buildRoleAlternation() string {
 		case strings.HasSuffix(stem, "тел"):
 			add(regexp.QuoteMeta(stem) + `(?:ь|я|ю|ем|е|и|ей|ям|ями|ях)`)
 		case stem == "студент":
-			add(`студент(?:ка|ки|ке|ку|кой|а|у|ом|е|ы|ов|ам)?`)
+			add(`студент(?:ка|ки|ке|ку|кой|а|у|ом|е|ы|ам|ами|ах)?`)
 		case stem == "учениц", stem == "участниц":
 			add(regexp.QuoteMeta(stem) + `(?:а|ы|е|у|ей|ою)?`)
 		case stem == "врач":
 			add(`врач(?:а|у|ом|ем|е|и|ей)?`)
 		default:
-			add(regexp.QuoteMeta(stem) + `(?:а|у|ом|ем|е|ы|и|ов|ев|ам|ами|ах)?`)
+			add(regexp.QuoteMeta(stem) + `(?:а|у|ом|ем|е|ы|и|ам|ами|ах)?`)
 		}
 	}
 
 	return strings.Join(parts, "|")
 }
 
-func isPersonRoleWord(word string) bool {
+// IsPersonRoleWord reports whether word matches a known single-word Russian person-role
+// noun or role adjective inflection (e.g. "менеджер", "врачу", "ответственного"),
+// rejecting derived non-role nouns ("ответственность", "врачебный") and surnames
+// sharing a prefix (e.g. "Врачёв", "Авторханов", "Студентов").
+func IsPersonRoleWord(word string) bool {
 	norm := normalizeYo(strings.Trim(word, ".,:;!?\"'()[]{} \t"))
 	if norm == "" {
 		return false
@@ -151,15 +165,11 @@ func isPersonRoleWord(word string) bool {
 		norm == "персонал" || strings.HasPrefix(norm, "персональн") {
 		return false
 	}
-	for _, stem := range PersonRoleStems {
-		if strings.Contains(stem, " ") || strings.Contains(stem, ".") {
-			continue
-		}
-		if strings.HasPrefix(norm, stem) {
-			return true
-		}
-	}
-	return false
+	return rePersonRoleWord.MatchString(norm)
+}
+
+func isPersonRoleWord(word string) bool {
+	return IsPersonRoleWord(word)
 }
 
 func hasFirstNameOrPatronymic(s string) bool {

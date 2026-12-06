@@ -282,20 +282,27 @@ func headerLeafLower(header string) string {
 }
 
 func hasPersonRoleHeader(leaf string) bool {
-	for _, stem := range detector.PersonRoleStems {
-		if strings.Contains(leaf, stem) {
-			if stem == "ответственн" && strings.Contains(leaf, "ответственност") {
-				continue
-			}
-			return true
-		}
-	}
-	if (hasWord(leaf, "персона") || hasWord(leaf, "персоны")) &&
-		!strings.Contains(leaf, "персонал") && !strings.Contains(leaf, "персональн") {
+	if strings.Contains(leaf, "контактное лицо") || strings.Contains(leaf, "контактного лица") ||
+		strings.Contains(leaf, "контактному лицу") || strings.Contains(leaf, "контактным лицом") ||
+		strings.Contains(leaf, "контактном лице") ||
+		strings.Contains(leaf, "физ. лицо") || strings.Contains(leaf, "физ. лица") ||
+		strings.Contains(leaf, "физ. лицу") || strings.Contains(leaf, "физ. лицом") ||
+		strings.Contains(leaf, "физ. лице") {
 		return true
 	}
-	for _, rw := range []string{"customer", "employee", "person", "owner", "assignee", "manager"} {
-		if hasWord(leaf, rw) {
+	words := strings.FieldsFunc(leaf, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	enRoles := map[string]bool{
+		"customer": true, "employee": true, "person": true,
+		"owner": true, "assignee": true, "manager": true,
+	}
+	hasPersonaGuard := !strings.Contains(leaf, "персонал") && !strings.Contains(leaf, "персональн")
+	for _, w := range words {
+		if detector.IsPersonRoleWord(w) || enRoles[w] {
+			return true
+		}
+		if hasPersonaGuard && (w == "персона" || w == "персоны" || w == "персоне" || w == "персону" || w == "персоной") {
 			return true
 		}
 	}
@@ -472,11 +479,84 @@ func isFIOCellSample(v string) bool {
 		matches[0].Start == 0 && matches[0].End == len(v)
 }
 
+var latinPersonFirstNames = map[string]bool{
+	"ivan": true, "anna": true, "petr": true, "peter": true, "olga": true, "dmitry": true,
+	"dmitri": true, "elena": true, "helen": true, "sergey": true, "sergei": true,
+	"alex": true, "alexander": true, "alexandra": true, "alexey": true, "aleksey": true,
+	"maria": true, "mary": true, "marie": true, "mikhail": true, "michael": true,
+	"andrey": true, "andrei": true, "andrew": true, "nikolay": true, "nikolai": true,
+	"nicholas": true, "vladimir": true, "pavel": true, "paul": true, "roman": true,
+	"evgeny": true, "evgeniy": true, "eugene": true, "maxim": true, "maksim": true,
+	"denis": true, "artem": true, "igor": true, "oleg": true, "anton": true,
+	"viktor": true, "victor": true, "kirill": true, "konstantin": true, "vasily": true,
+	"yury": true, "yuri": true, "boris": true, "stanislav": true, "ilya": true,
+	"nikita": true, "vadim": true, "ruslan": true, "timur": true, "marat": true,
+	"ekaterina": true, "katherine": true, "catherine": true, "kate": true,
+	"tatiana": true, "tatyana": true, "svetlana": true, "natalya": true, "natalia": true,
+	"natalie": true, "irina": true, "marina": true, "yulia": true, "julia": true,
+	"anastasia": true, "daria": true, "darya": true, "ksenia": true, "valeria": true,
+	"alina": true, "veronika": true, "polina": true, "nadezhda": true, "lyudmila": true,
+	"galina": true, "valentina": true, "larisa": true, "oksana": true, "oxana": true,
+	"john": true, "james": true, "robert": true, "william": true, "david": true,
+	"richard": true, "joseph": true, "thomas": true, "charles": true, "daniel": true,
+	"matthew": true, "anthony": true, "mark": true, "joshua": true, "kevin": true,
+	"brian": true, "edward": true, "timothy": true, "jason": true, "jeffrey": true,
+	"ryan": true, "jacob": true, "eric": true, "stephen": true, "justin": true,
+	"benjamin": true, "samuel": true, "frank": true, "patrick": true, "jack": true,
+	"henry": true, "adam": true, "nathan": true, "george": true, "harry": true,
+	"oliver": true, "jennifer": true, "linda": true, "elizabeth": true, "sarah": true,
+	"karen": true, "lisa": true, "sandra": true, "ashley": true, "emily": true,
+	"laura": true, "emma": true, "olivia": true, "sophia": true, "sophie": true,
+	"rachel": true, "victoria": true, "jane": true, "claire": true, "lucy": true,
+	"chloe": true, "hannah": true, "grace": true, "isabella": true, "charlotte": true,
+	"alsu": true, "aydar": true, "rustem": true, "leisan": true, "nurlan": true, "elchin": true,
+}
+
+var latinNonPersonWords = map[string]bool{
+	"apple": true, "watch": true, "samsung": true, "galaxy": true, "sony": true,
+	"bosch": true, "philips": true, "xiaomi": true, "iphone": true, "ipad": true,
+	"macbook": true, "pro": true, "max": true, "ultra": true, "plus": true,
+	"mini": true, "air": true, "book": true, "pad": true, "box": true,
+	"card": true, "bank": true, "pay": true, "inc": true, "llc": true,
+	"ltd": true, "corp": true, "group": true, "systems": true, "solutions": true,
+	"studio": true, "tech": true, "shop": true, "store": true, "service": true,
+	"cloud": true, "server": true, "street": true, "avenue": true, "road": true,
+	"city": true, "product": true, "project": true, "item": true, "model": true,
+	"version": true, "edition": true, "series": true, "new": true, "york": true,
+	"london": true, "paris": true, "moscow": true, "red": true, "blue": true,
+	"green": true, "black": true, "white": true,
+}
+
+var latinSurnameSuffixes = []string{
+	"ov", "ova", "ev", "eva", "in", "ina", "sky", "skaya", "yuk", "chuk",
+	"enko", "vich", "ovna", "evich", "idze", "shvili", "yan", "oglu", "kyzy", "gyzy",
+}
+
 func isLatinPersonName(v string) bool {
-	if isSampleObviouslyNotPersonName(v) {
+	if isSampleObviouslyNotPersonName(v) || !reLatinFIOPattern.MatchString(v) {
 		return false
 	}
-	return reLatinFIOPattern.MatchString(v)
+	words := strings.Fields(v)
+	hasEvidence := false
+	for _, w := range words {
+		low := strings.ToLower(w)
+		if latinNonPersonWords[low] {
+			return false
+		}
+		if latinPersonFirstNames[low] {
+			hasEvidence = true
+			continue
+		}
+		if len(low) >= 4 {
+			for _, suf := range latinSurnameSuffixes {
+				if strings.HasSuffix(low, suf) {
+					hasEvidence = true
+					break
+				}
+			}
+		}
+	}
+	return hasEvidence
 }
 
 func samplesContainCompetingPII(samples []string, primary detector.EntityType) bool {

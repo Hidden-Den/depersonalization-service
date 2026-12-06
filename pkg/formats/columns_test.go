@@ -338,3 +338,29 @@ func TestWRK162_ExplicitOverrideWinsOverFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestCubicReviewFixes_TablesAndFallback(t *testing.T) {
+	tests := []struct {
+		name    string
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"adj_medical_tenure_not_fio", "Врачебный стаж", []string{"5 лет", "10 лет"}, ColUnknown},
+		{"adj_driver_tenure_not_fio", "Водительский стаж", []string{"3 года", "7 лет"}, ColUnknown},
+		{"latin_name_products_not_fio", "Name", []string{"Apple Watch", "Samsung Galaxy"}, ColUnknown},
+		{
+			"sparse_3_of_8_stays_freetext",
+			"Заметки",
+			[]string{"нет", "в работе", "закрыт", "отклонен", "ожидание", "+7 (900) 000-00-01", "+7 (900) 000-00-02", "+7 (900) 000-00-03"},
+			ColFreeText,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+				t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want %v", tc.header, tc.samples, got, tc.want)
+			}
+		})
+	}
+}

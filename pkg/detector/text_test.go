@@ -304,3 +304,72 @@ func TestWRK161_DatesPhonesEmails(t *testing.T) {
 		})
 	}
 }
+
+func TestCubicReviewFixes_TextAndRoles(t *testing.T) {
+	// 1. Address must stop before ", с согласия" (bare "с" is a preposition, not "село").
+	const addrConsent = "г. Москва, ул. Ленина, д. 5, с согласия субъекта"
+	var gotAddr string
+	for _, m := range detector.FindTextMatches(addrConsent) {
+		if m.EntityType == detector.EntityAddress {
+			gotAddr = m.Value
+		}
+	}
+	if gotAddr != "г. Москва, ул. Ленина, д. 5" {
+		t.Errorf("got ADDRESS %q, want %q", gotAddr, "г. Москва, ул. Ленина, д. 5")
+	}
+
+	// 2. Dotted and slash dates / money after explicit or bare house numbers must not become addresses.
+	addrDateCases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"explicit_dom_dotted_date", "ул. Ленина, д. 12.05.2024", "12.05.2024"},
+		{"bare_slash_date", "ул. Ленина, 12/05/2024", "12/05/2024"},
+		{"explicit_dom_slash_date", "ул. Ленина, д. 12/05/2024", "12/05/2024"},
+		{"explicit_dom_money", "ул. Ленина, д. 15 руб.", ""},
+	}
+	for _, tc := range addrDateCases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var gotDate string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityAddress {
+					t.Errorf("%q: unexpected ADDRESS %q", tc.text, m.Value)
+				}
+				if m.EntityType == detector.EntityDate {
+					gotDate = m.Value
+				}
+			}
+			if gotDate != tc.want {
+				t.Errorf("%q: got DATE %q, want %q", tc.text, gotDate, tc.want)
+			}
+		})
+	}
+
+	// 3. Surnames sharing prefixes with role stems must not be treated as roles and stripped.
+	roleSurnameCases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"vrachev", "Врачёв Пётр Иванович", "Врачёв Пётр Иванович"},
+		{"avtorkhanov", "Авторханов Руслан Алиевич", "Авторханов Руслан Алиевич"},
+		{"studentov", "Студентов Иван Петрович", "Студентов Иван Петрович"},
+		{"role_plus_vrachev", "врач Врачёв П. И.", "Врачёв П. И."},
+	}
+	for _, tc := range roleSurnameCases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var gotFIO string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityFIO {
+					gotFIO = m.Value
+				}
+			}
+			if gotFIO != tc.want {
+				t.Errorf("%q: got FIO %q, want %q (all=%+v)", tc.text, gotFIO, tc.want, matches)
+			}
+		})
+	}
+}

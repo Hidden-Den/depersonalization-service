@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
-var update = flag.Bool("update", false, "rewrite baseline")
+var (
+	update      = flag.Bool("update", false, "rewrite baseline")
+	forceUpdate = flag.Bool("force", false, "allow lowering column baseline during -update")
+)
 
 const (
 	columnCorpusPath    = "../detector/testdata/corpus/columns.jsonl"
@@ -28,14 +32,17 @@ type columnCorpusEntry struct {
 }
 
 type columnBaselineMetric struct {
-	Accuracy float64 `json:"accuracy"`
-	Correct  int     `json:"correct"`
-	Total    int     `json:"total"`
+	Accuracy   float64  `json:"accuracy"`
+	Correct    int      `json:"correct"`
+	Total      int      `json:"total"`
+	PassingIDs []string `json:"passing_ids,omitempty"`
 }
 
 type columnCorpusBaseline struct {
-	Text    json.RawMessage       `json:"text,omitempty"`
-	Columns *columnBaselineMetric `json:"columns,omitempty"`
+	Text           json.RawMessage       `json:"text,omitempty"`
+	TextPassingIDs json.RawMessage       `json:"text_passing_ids,omitempty"`
+	TextForbidIDs  json.RawMessage       `json:"text_forbid_ids,omitempty"`
+	Columns        *columnBaselineMetric `json:"columns,omitempty"`
 }
 
 func loadColumnCorpus(t *testing.T, path string) []columnCorpusEntry {
@@ -89,14 +96,22 @@ func TestColumnCorpus(t *testing.T) {
 
 	correct := 0
 	var mismatches []string
+	passingSet := make(map[string]bool, len(entries))
 	for _, tc := range entries {
 		got := DetectColumnTypeWithSamples(tc.Header, tc.Samples).String()
 		if got == tc.Expect {
 			correct++
+			passingSet[tc.ID] = true
 		} else {
 			mismatches = append(mismatches, fmt.Sprintf("%s (header=%q): got %s, want %s", tc.ID, tc.Header, got, tc.Expect))
 		}
 	}
+
+	passingIDs := make([]string, 0, len(passingSet))
+	for id := range passingSet {
+		passingIDs = append(passingIDs, id)
+	}
+	sort.Strings(passingIDs)
 
 	total := len(entries)
 	accuracy := float64(correct) / float64(total)
@@ -114,10 +129,22 @@ func TestColumnCorpus(t *testing.T) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("read %s: %v", columnBaselinePath, err)
 		}
+		if !*forceUpdate && base.Columns != nil {
+			if accuracy+columnMetricEpsilon < base.Columns.Accuracy {
+				t.Fatalf("refusing -update: column accuracy regression %.4f -> %.4f (pass -force to override)",
+					base.Columns.Accuracy, accuracy)
+			}
+			for _, id := range base.Columns.PassingIDs {
+				if !passingSet[id] {
+					t.Fatalf("refusing -update: previously passing column case %q now fails (pass -force to override)", id)
+				}
+			}
+		}
 		base.Columns = &columnBaselineMetric{
-			Accuracy: accuracy,
-			Correct:  correct,
-			Total:    total,
+			Accuracy:   accuracy,
+			Correct:    correct,
+			Total:      total,
+			PassingIDs: passingIDs,
 		}
 		data, err := json.MarshalIndent(base, "", "  ")
 		if err != nil {
@@ -159,5 +186,10 @@ func TestColumnCorpus(t *testing.T) {
 	if accuracy+columnMetricEpsilon < base.Columns.Accuracy {
 		t.Errorf("column accuracy regression: got %.6f (%d/%d), baseline %.6f (%d/%d); mismatches:\n%s",
 			accuracy, correct, total, base.Columns.Accuracy, base.Columns.Correct, base.Columns.Total, strings.Join(mismatches, "\n"))
+	}
+	for _, id := range base.Columns.PassingIDs {
+		if !passingSet[id] {
+			t.Errorf("regression: previously passing column case %q now fails", id)
+		}
 	}
 }
