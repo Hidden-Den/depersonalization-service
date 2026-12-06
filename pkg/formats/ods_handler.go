@@ -15,6 +15,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -299,6 +300,14 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 			}
 		}
 
+		var personIdx *detector.PersonIndex
+		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+			personIdx = detector.NewPersonIndex()
+			for rIdx := headerRowIndex + 1; rIdx < len(sheet.rows); rIdx++ {
+				IndexSheetRow(personIdx, colTypes, disabledMap, rowToStrings(sheet.rows[rIdx]))
+			}
+		}
+
 		for rIdx, row := range sheet.rows {
 			select {
 			case <-ctx.Done():
@@ -329,7 +338,7 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 					continue
 				}
 
-				newVal, changed := ApplyCellExcluding(ts, colType, val, dm, exclusions[col1Based])
+				newVal, changed := ApplyCellExcludingInContext(ts, colType, val, dm, exclusions[col1Based], personIdx)
 				if !changed {
 					continue
 				}
@@ -982,6 +991,14 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 			return nil, fmt.Errorf("failed to create stream writer for sheet %s: %w", sheetName, err)
 		}
 
+		var personIdx *detector.PersonIndex
+		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+			personIdx = detector.NewPersonIndex()
+			for rIdx := headerRowIndex + 1; rIdx < len(sheet.rows); rIdx++ {
+				IndexSheetRow(personIdx, colTypes, disabledMap, rowToStrings(sheet.rows[rIdx]))
+			}
+		}
+
 		for rIdx, row := range sheet.rows {
 			select {
 			case <-ctx.Done():
@@ -1014,7 +1031,7 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 					continue
 				}
 
-				newVal, changed := ApplyCellExcluding(ts, colType, val, dm, exclusions[col1Based])
+				newVal, changed := ApplyCellExcludingInContext(ts, colType, val, dm, exclusions[col1Based], personIdx)
 				if changed {
 					var headerName string
 					if cIdx < len(headers) {

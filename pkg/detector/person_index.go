@@ -23,6 +23,9 @@ type PersonIndex struct {
 	bySurname    map[string][]*personRecord
 	byGiven      map[string][]*personRecord
 	byPatronymic map[string][]*personRecord
+	seenCols     map[string]struct{}
+	seenPersons  map[string]struct{}
+	seenTexts    map[string]struct{}
 }
 
 // NewPersonIndex creates an empty single-document person index.
@@ -31,6 +34,9 @@ func NewPersonIndex() *PersonIndex {
 		bySurname:    make(map[string][]*personRecord),
 		byGiven:      make(map[string][]*personRecord),
 		byPatronymic: make(map[string][]*personRecord),
+		seenCols:     make(map[string]struct{}),
+		seenPersons:  make(map[string]struct{}),
+		seenTexts:    make(map[string]struct{}),
 	}
 }
 
@@ -42,13 +48,63 @@ func (idx *PersonIndex) Len() int {
 	return len(idx.records)
 }
 
+var fioIndexDisabledMap = map[string]bool{
+	string(EntitySNILS):    true,
+	string(EntityINN):      true,
+	string(EntityPassport): true,
+	string(EntityPhone):    true,
+	string(EntityEmail):    true,
+	string(EntityCard):     true,
+	"CARD":                 true,
+	string(EntityDate):     true,
+	string(EntityOMS):      true,
+	string(EntityIDDoc):    true,
+	string(EntityOGRNIP):   true,
+	string(EntityVehicle):  true,
+	string(EntityNetID):    true,
+	string(EntityAccount):  true,
+	string(EntitySpecial):  true,
+}
+
+func hasUpperCyrillic(s string) bool {
+	for _, r := range s {
+		if (r >= 'А' && r <= 'Я') || r == 'Ё' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAtLeastTwoUpperCyrillic(s string) bool {
+	count := 0
+	for _, r := range s {
+		if (r >= 'А' && r <= 'Я') || r == 'Ё' {
+			count++
+			if count >= 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // AddText runs the first pass on text and indexes FIO matches with confidence Score >= 0.8.
 // Safe on nil receiver.
 func (idx *PersonIndex) AddText(text string) {
-	if idx == nil || strings.TrimSpace(text) == "" {
+	if idx == nil || !hasAtLeastTwoUpperCyrillic(text) {
 		return
 	}
-	cands := findScoredCandidates(text, nil, false)
+	if len(text) <= 512 {
+		if idx.seenTexts != nil {
+			if _, seen := idx.seenTexts[text]; seen {
+				return
+			}
+			if len(idx.seenTexts) < 20000 {
+				idx.seenTexts[text] = struct{}{}
+			}
+		}
+	}
+	cands := findScoredCandidates(text, fioIndexDisabledMap, false)
 	if len(cands) == 0 {
 		return
 	}
@@ -76,6 +132,13 @@ func (idx *PersonIndex) AddColumnValue(entityType EntityType, value string) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return
+	}
+	key := string(entityType) + "\x00" + trimmed
+	if _, seen := idx.seenCols[key]; seen {
+		return
+	}
+	if len(idx.seenCols) < 20000 {
+		idx.seenCols[key] = struct{}{}
 	}
 	switch entityType {
 	case EntityLastName:
@@ -107,6 +170,13 @@ func (idx *PersonIndex) addFIOString(raw string) {
 }
 
 func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
+	pKey := normalizeYo(surname) + "|" + normalizeYo(given) + "|" + normalizeYo(pat) + "|" + string(i1) + string(i2)
+	if _, seen := idx.seenPersons[pKey]; seen {
+		return
+	}
+	if len(idx.seenPersons) < 20000 {
+		idx.seenPersons[pKey] = struct{}{}
+	}
 	ensureNamesLoaded()
 	rec := &personRecord{
 		init1: i1,
@@ -573,7 +643,7 @@ func (idx *PersonIndex) matchesInitials(val string) bool {
 }
 
 func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
-	if idx == nil || len(idx.records) == 0 || text == "" {
+	if idx == nil || len(idx.records) == 0 || !hasUpperCyrillic(text) {
 		return nil
 	}
 	ensureNamesLoaded()
@@ -621,23 +691,25 @@ func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
 		}
 	}
 
-	// 3. Initials + Surname mentions matching indexed person
-	for _, re := range []*regexp.Regexp{ReFIOInitials1, ReFIOInitials2, ReFIOInitialsCaps1, ReFIOInitialsCaps2} {
-		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
-			s, e := loc[2], loc[3]
-			if s < 0 || !IsBoundaryAfter(text, e) {
-				continue
-			}
-			sub := strings.TrimSpace(text[s:e])
-			if idx.matchesInitials(sub) {
-				cands = append(cands, scoredCandidate{
-					Start:   s,
-					End:     e,
-					Value:   sub,
-					Type:    EntityFIO,
-					Score:   0.94,
-					ruleSig: "ctx:person_initials",
-				})
+	// 3. Initials + Surname mentions matching indexed person (skip regexes when text contains no dot)
+	if strings.IndexByte(text, '.') >= 0 {
+		for _, re := range []*regexp.Regexp{ReFIOInitials1, ReFIOInitials2, ReFIOInitialsCaps1, ReFIOInitialsCaps2} {
+			for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
+				s, e := loc[2], loc[3]
+				if s < 0 || !IsBoundaryAfter(text, e) {
+					continue
+				}
+				sub := strings.TrimSpace(text[s:e])
+				if idx.matchesInitials(sub) {
+					cands = append(cands, scoredCandidate{
+						Start:   s,
+						End:     e,
+						Value:   sub,
+						Type:    EntityFIO,
+						Score:   0.94,
+						ruleSig: "ctx:person_initials",
+					})
+				}
 			}
 		}
 	}

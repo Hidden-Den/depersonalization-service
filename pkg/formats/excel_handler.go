@@ -12,6 +12,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // ExcelHandler implements FormatHandler for Microsoft Excel (.xlsx) files using streaming.
@@ -241,13 +242,85 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		}
 
 		shouldShuffle := isShuffleRows(options)
+		needsPersonIdx := SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options)
 		type pendingExcelRow struct {
 			dataCells []interface{}
 		}
 		var pendingDataRows []pendingExcelRow
 
-		rowNum := 1
+		const maxBufferedFreeTextRows = 25000
 		rowBuf := make([]interface{}, 0, 64)
+
+		writeHeaderOrPreamble := func(rowNum int, colValues []string) error {
+			cellCoordinate, coordErr := excelize.CoordinatesToCellName(1, rowNum)
+			if coordErr != nil {
+				return fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, coordErr)
+			}
+			rowBuf = rowBuf[:0]
+			for _, v := range colValues {
+				rowBuf = append(rowBuf, v)
+			}
+			if err := sw.SetRow(cellCoordinate, rowBuf); err != nil {
+				return fmt.Errorf("failed to write header/preamble row %d in sheet %s: %w", rowNum, sheetName, err)
+			}
+			return nil
+		}
+
+		writeDataRow := func(rowNum int, colValues []string, personIdx *detector.PersonIndex) error {
+			if shouldShuffle {
+				dataCells := make([]interface{}, len(colValues))
+				for i, v := range colValues {
+					var colType ColumnType
+					col1Based := i + 1
+					if i < len(colTypes) && !disabledMap[col1Based] {
+						colType = colTypes[i]
+					}
+					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, depMap, exclusions[col1Based], personIdx)
+					dataCells[i] = newVal
+					if changed && depMap != nil && i < len(headers) {
+						depMap.AddTargetHeader(headers[i])
+					}
+				}
+				pendingDataRows = append(pendingDataRows, pendingExcelRow{dataCells: dataCells})
+				return nil
+			}
+			cellCoordinate, coordErr := excelize.CoordinatesToCellName(1, rowNum)
+			if coordErr != nil {
+				return fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, coordErr)
+			}
+			rowBuf = rowBuf[:0]
+			for i, v := range colValues {
+				var colType ColumnType
+				col1Based := i + 1
+				if i < len(colTypes) && !disabledMap[col1Based] {
+					colType = colTypes[i]
+				}
+				newVal, changed := ApplyCellExcludingInContext(ts, colType, v, depMap, exclusions[col1Based], personIdx)
+				rowBuf = append(rowBuf, newVal)
+				if changed && depMap != nil && i < len(headers) {
+					depMap.AddTargetHeader(headers[i])
+				}
+			}
+			if err := sw.SetRow(cellCoordinate, rowBuf); err != nil {
+				return fmt.Errorf("failed to write data row %d in sheet %s: %w", rowNum, sheetName, err)
+			}
+			if progressFn != nil && rowNum%50 == 0 {
+				progressFn(rowNum)
+			}
+			return nil
+		}
+
+		type indexedExcelRow struct {
+			rowNum int
+			cols   []string
+		}
+		var bufferedData []indexedExcelRow
+		var personIdx *detector.PersonIndex
+		if needsPersonIdx {
+			personIdx = detector.NewPersonIndex()
+		}
+		overflow := false
+		rowNum := 1
 
 		for rows.Next() {
 			select {
@@ -256,81 +329,32 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 				return ctx.Err()
 			default:
 			}
-
 			colValues, err := rows.Columns()
 			if err != nil {
 				_ = rows.Close()
 				return fmt.Errorf("failed to read columns in sheet %s row %d: %w", sheetName, rowNum, err)
 			}
-
-			cellCoordinate, err := excelize.CoordinatesToCellName(1, rowNum)
-			if err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, err)
-			}
-
 			if rowNum < headerBounds.DataStartIdx+1 {
-				// Preamble, top categories, leaf header, or column numbering row: write unaltered
-				rowBuf = rowBuf[:0]
-				for _, v := range colValues {
-					rowBuf = append(rowBuf, v)
-				}
-				if err := sw.SetRow(cellCoordinate, rowBuf); err != nil {
+				if err := writeHeaderOrPreamble(rowNum, colValues); err != nil {
 					_ = rows.Close()
-					return fmt.Errorf("failed to write header/preamble row %d in sheet %s: %w", rowNum, sheetName, err)
+					return err
+				}
+			} else if needsPersonIdx {
+				IndexSheetRow(personIdx, colTypes, disabledMap, colValues)
+				if !overflow {
+					if len(bufferedData) < maxBufferedFreeTextRows {
+						bufferedData = append(bufferedData, indexedExcelRow{rowNum: rowNum, cols: colValues})
+					} else {
+						overflow = true
+						bufferedData = nil
+					}
 				}
 			} else {
-				// Data row: anonymize according to detected column types (skipping disabled columns)
-				if shouldShuffle {
-					dataCells := make([]interface{}, len(colValues))
-					for i, v := range colValues {
-						var colType ColumnType
-						col1Based := i + 1
-						if i < len(colTypes) && !disabledMap[col1Based] {
-							colType = colTypes[i]
-						}
-						newVal, changed := ApplyCellExcluding(ts, colType, v, depMap, exclusions[col1Based])
-						dataCells[i] = newVal
-
-						if changed && depMap != nil {
-							var headerName string
-							if i < len(headers) {
-								headerName = headers[i]
-							}
-							depMap.AddTargetHeader(headerName)
-						}
-					}
-					pendingDataRows = append(pendingDataRows, pendingExcelRow{dataCells: dataCells})
-				} else {
-					rowBuf = rowBuf[:0]
-					for i, v := range colValues {
-						var colType ColumnType
-						col1Based := i + 1
-						if i < len(colTypes) && !disabledMap[col1Based] {
-							colType = colTypes[i]
-						}
-						newVal, changed := ApplyCellExcluding(ts, colType, v, depMap, exclusions[col1Based])
-						rowBuf = append(rowBuf, newVal)
-
-						if changed && depMap != nil {
-							var headerName string
-							if i < len(headers) {
-								headerName = headers[i]
-							}
-							depMap.AddTargetHeader(headerName)
-						}
-					}
-					if err := sw.SetRow(cellCoordinate, rowBuf); err != nil {
-						_ = rows.Close()
-						return fmt.Errorf("failed to write data row %d in sheet %s: %w", rowNum, sheetName, err)
-					}
+				if err := writeDataRow(rowNum, colValues, nil); err != nil {
+					_ = rows.Close()
+					return err
 				}
 			}
-
-			if progressFn != nil && !shouldShuffle && rowNum%50 == 0 {
-				progressFn(rowNum)
-			}
-
 			rowNum++
 		}
 
@@ -338,9 +362,56 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 			_ = rows.Close()
 			return fmt.Errorf("error during row iteration in sheet %s: %w", sheetName, err)
 		}
-
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("failed to close rows iterator for sheet %s: %w", sheetName, err)
+		}
+
+		if needsPersonIdx {
+			if !overflow {
+				for _, r := range bufferedData {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					default:
+					}
+					if err := writeDataRow(r.rowNum, r.cols, personIdx); err != nil {
+						return err
+					}
+				}
+			} else {
+				rows2, err := srcFile.Rows(sheetName)
+				if err != nil {
+					return fmt.Errorf("failed to re-read rows for sheet %s: %w", sheetName, err)
+				}
+				r2Num := 1
+				for rows2.Next() {
+					select {
+					case <-ctx.Done():
+						_ = rows2.Close()
+						return ctx.Err()
+					default:
+					}
+					if r2Num >= headerBounds.DataStartIdx+1 {
+						colValues, colErr := rows2.Columns()
+						if colErr != nil {
+							_ = rows2.Close()
+							return fmt.Errorf("failed to read columns in sheet %s row %d: %w", sheetName, r2Num, colErr)
+						}
+						if err := writeDataRow(r2Num, colValues, personIdx); err != nil {
+							_ = rows2.Close()
+							return err
+						}
+					}
+					r2Num++
+				}
+				if err := rows2.Error(); err != nil {
+					_ = rows2.Close()
+					return fmt.Errorf("error during row iteration in sheet %s: %w", sheetName, err)
+				}
+				if err := rows2.Close(); err != nil {
+					return fmt.Errorf("failed to close rows iterator for sheet %s: %w", sheetName, err)
+				}
+			}
 		}
 
 		if shouldShuffle && len(pendingDataRows) > 0 {

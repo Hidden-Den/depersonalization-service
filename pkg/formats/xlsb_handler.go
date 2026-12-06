@@ -14,6 +14,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // XLSBHandler implements inspection and anonymization for Microsoft Excel Binary Workbook (.xlsb) files.
@@ -284,6 +285,22 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
 
+		var personIdx *detector.PersonIndex
+		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+			personIdx = detector.NewPersonIndex()
+			idxRowNum := 1
+			for row := range sheet.Rows(false) {
+				if idxRowNum > headerRowIndex+1 {
+					cols := make([]string, len(row))
+					for cIdx, cell := range row {
+						cols[cIdx] = sheet.FormatCell(cell)
+					}
+					IndexSheetRow(personIdx, colTypes, disabledMap, cols)
+				}
+				idxRowNum++
+			}
+		}
+
 		var pendingDataRows []pendingXlsbRow
 
 		rowNum := 1
@@ -331,7 +348,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 					if i < len(colTypes) && !disabledMap[col1Based] {
 						colType = colTypes[i]
 					}
-					newVal, changed := ApplyCellExcluding(ts, colType, v, dm, exclusions[col1Based])
+					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
 					dataCells[i] = newVal
 
 					if changed && dm != nil {

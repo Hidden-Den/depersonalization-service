@@ -12,6 +12,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // CSVHandler implements FormatHandler for CSV and TSV files using buffered I/O.
@@ -158,38 +159,35 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 	rowCount := 0
 	shouldShuffle := isShuffleRows(options)
+	needsPersonIdx := SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options)
 
-	if shouldShuffle {
-		type pendingCSVRow struct {
-			outRow []string
-		}
-		var allDataRows []pendingCSVRow
-
-		// 1. Buffered data rows
-		for i := headerIdx + 1; i < len(initialRows); i++ {
-			record := initialRows[i]
-			outRow := make([]string, len(record))
-			for j, val := range record {
-				var ct ColumnType
-				col1Based := j + 1
-				if j < len(colTypes) && !disabledMap[col1Based] {
-					ct = colTypes[j]
-				}
-				newVal, changed := ApplyCellExcluding(ts, ct, val, depMap, exclusions[col1Based])
-				outRow[j] = newVal
-
-				if changed && depMap != nil {
-					var headerName string
-					if j < len(headers) {
-						headerName = headers[j]
-					}
-					depMap.AddTargetHeader(headerName)
-				}
+	transformRow := func(record []string, idx *detector.PersonIndex) []string {
+		outRow := make([]string, len(record))
+		for i, val := range record {
+			var ct ColumnType
+			col1Based := i + 1
+			if i < len(colTypes) && !disabledMap[col1Based] {
+				ct = colTypes[i]
 			}
-			allDataRows = append(allDataRows, pendingCSVRow{outRow: outRow})
-		}
+			newVal, changed := ApplyCellExcludingInContext(ts, ct, val, depMap, exclusions[col1Based], idx)
+			outRow[i] = newVal
 
-		// 2. Stream remaining data rows into buffer
+			if changed && depMap != nil {
+				var headerName string
+				if i < len(headers) {
+					headerName = headers[i]
+				}
+				depMap.AddTargetHeader(headerName)
+			}
+		}
+		return outRow
+	}
+
+	if shouldShuffle || needsPersonIdx {
+		var rawDataRows [][]string
+		for i := headerIdx + 1; i < len(initialRows); i++ {
+			rawDataRows = append(rawDataRows, initialRows[i])
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -204,46 +202,51 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				}
 				return fmt.Errorf("failed reading csv row: %w", err)
 			}
-
-			outRow := make([]string, len(record))
-			for i, val := range record {
-				var colType ColumnType
-				col1Based := i + 1
-				if i < len(colTypes) && !disabledMap[col1Based] {
-					colType = colTypes[i]
-				}
-				newVal, changed := ApplyCellExcluding(ts, colType, val, depMap, exclusions[col1Based])
-				outRow[i] = newVal
-
-				if changed && depMap != nil {
-					var headerName string
-					if i < len(headers) {
-						headerName = headers[i]
-					}
-					depMap.AddTargetHeader(headerName)
-				}
-			}
-			allDataRows = append(allDataRows, pendingCSVRow{outRow: outRow})
+			rawDataRows = append(rawDataRows, record)
 		}
 
-		// Shuffle data rows using Fisher-Yates algorithm seeded by salt
-		ShuffleRows(h.Anon, allDataRows)
+		var personIdx *detector.PersonIndex
+		if needsPersonIdx {
+			personIdx = BuildSheetPersonIndex(colTypes, disabledMap, exclusions, options, rawDataRows)
+		}
 
-		// Write shuffled data rows
-		for _, pr := range allDataRows {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
+		type pendingCSVRow struct {
+			outRow []string
+		}
+		if shouldShuffle {
+			allDataRows := make([]pendingCSVRow, len(rawDataRows))
+			for i, rec := range rawDataRows {
+				allDataRows[i] = pendingCSVRow{outRow: transformRow(rec, personIdx)}
 			}
-
-			if err := csvWriter.Write(pr.outRow); err != nil {
-				return fmt.Errorf("failed writing csv row: %w", err)
+			ShuffleRows(h.Anon, allDataRows)
+			for _, pr := range allDataRows {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+				}
+				if err := csvWriter.Write(pr.outRow); err != nil {
+					return fmt.Errorf("failed writing csv row: %w", err)
+				}
+				rowCount++
+				if progressFn != nil && rowCount%50 == 0 {
+					progressFn(rowCount)
+				}
 			}
-
-			rowCount++
-			if progressFn != nil && rowCount%50 == 0 {
-				progressFn(rowCount)
+		} else {
+			for _, rec := range rawDataRows {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+				}
+				if err := csvWriter.Write(transformRow(rec, personIdx)); err != nil {
+					return fmt.Errorf("failed writing csv row: %w", err)
+				}
+				rowCount++
+				if progressFn != nil && rowCount%50 == 0 {
+					progressFn(rowCount)
+				}
 			}
 		}
 
@@ -253,25 +256,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	} else {
 		// Write already-buffered data rows directly (streaming mode)
 		for i := headerIdx + 1; i < len(initialRows); i++ {
-			record := initialRows[i]
-			outRow := make([]string, len(record))
-			for j, val := range record {
-				var ct ColumnType
-				col1Based := j + 1
-				if j < len(colTypes) && !disabledMap[col1Based] {
-					ct = colTypes[j]
-				}
-				newVal, changed := ApplyCellExcluding(ts, ct, val, depMap, exclusions[col1Based])
-				outRow[j] = newVal
-
-				if changed && depMap != nil {
-					var headerName string
-					if j < len(headers) {
-						headerName = headers[j]
-					}
-					depMap.AddTargetHeader(headerName)
-				}
-			}
+			outRow := transformRow(initialRows[i], nil)
 			if err := csvWriter.Write(outRow); err != nil {
 				return fmt.Errorf("failed writing csv row: %w", err)
 			}
@@ -297,26 +282,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				return fmt.Errorf("failed reading csv row: %w", err)
 			}
 
-			outRow := make([]string, len(record))
-			for i, val := range record {
-				var colType ColumnType
-				col1Based := i + 1
-				if i < len(colTypes) && !disabledMap[col1Based] {
-					colType = colTypes[i]
-				}
-				newVal, changed := ApplyCellExcluding(ts, colType, val, depMap, exclusions[col1Based])
-				outRow[i] = newVal
-
-				if changed && depMap != nil {
-					var headerName string
-					if i < len(headers) {
-						headerName = headers[i]
-					}
-					depMap.AddTargetHeader(headerName)
-				}
-			}
-
-			if err := csvWriter.Write(outRow); err != nil {
+			if err := csvWriter.Write(transformRow(record, nil)); err != nil {
 				return fmt.Errorf("failed writing csv row: %w", err)
 			}
 

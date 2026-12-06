@@ -2,6 +2,7 @@ package formats
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +15,62 @@ import (
 	"dep_service/pkg/detector"
 )
 
-const maxTXTLineBytes = 10 * 1024 * 1024 // 10 MB per line
+const (
+	maxTXTLineBytes        = 10 * 1024 * 1024 // 10 MB per line
+	maxTXTIndexBufferBytes = 64 * 1024 * 1024 // 64 MB cap when buffering non-seekable readers
+)
+
+func indexTXTReader(ctx context.Context, r io.Reader) (*detector.PersonIndex, error) {
+	idx := detector.NewPersonIndex()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
+	for sc.Scan() {
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+		}
+		idx.AddText(sc.Text())
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("error scanning text stream for person index: %w", err)
+	}
+	return idx, nil
+}
+
+func buildTXTPersonIndexAndReset(ctx context.Context, r io.Reader, buildIdx bool) (io.Reader, *detector.PersonIndex, error) {
+	if !buildIdx {
+		return r, nil, nil
+	}
+	if rs, ok := r.(io.ReadSeeker); ok {
+		startPos, err := rs.Seek(0, io.SeekCurrent)
+		if err == nil {
+			idx, scanErr := indexTXTReader(ctx, rs)
+			if scanErr != nil {
+				return nil, nil, scanErr
+			}
+			if _, seekErr := rs.Seek(startPos, io.SeekStart); seekErr != nil {
+				return nil, nil, fmt.Errorf("error rewinding text stream: %w", seekErr)
+			}
+			return rs, idx, nil
+		}
+	}
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, io.LimitReader(r, maxTXTIndexBufferBytes)); err != nil {
+		return nil, nil, fmt.Errorf("error buffering text stream: %w", err)
+	}
+	data := buf.Bytes()
+	idx, err := indexTXTReader(ctx, bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(data) < maxTXTIndexBufferBytes {
+		return bytes.NewReader(data), idx, nil
+	}
+	return io.MultiReader(bytes.NewReader(data), r), idx, nil
+}
 
 // TXTHandler processes plain text (.txt) files with DLP-safe semantic tokenization.
 type TXTHandler struct {
@@ -57,7 +113,12 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 	disabled := getDisabledEntityTypes(options)
 
-	scanner := bufio.NewScanner(r)
+	passReader, personIdx, err := buildTXTPersonIndexAndReset(ctx, r, !disabled["FIO"])
+	if err != nil {
+		return err
+	}
+
+	scanner := bufio.NewScanner(passReader)
 	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	writer := bufio.NewWriter(w)
 	defer writer.Flush()
@@ -71,7 +132,7 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 
 		line := scanner.Text()
-		matches := detector.FindTextMatchesWithOptions(line, disabled)
+		matches := detector.FindTextMatchesInContext(line, disabled, personIdx)
 		if len(matches) == 0 {
 			if !firstLine {
 				if _, err := writer.WriteString("\n"); err != nil {
@@ -132,8 +193,13 @@ func (h *TXTHandler) Inspect(r io.Reader) (int, []EntityCount, []DocxTextSnippet
 		return 0, nil, nil, nil, nil, errors.New("reader cannot be nil")
 	}
 
+	passReader, personIdx, err := buildTXTPersonIndexAndReset(context.Background(), r, true)
+	if err != nil {
+		return 0, nil, nil, nil, nil, err
+	}
+
 	ts := anonymizer.NewTokenSession("")
-	scanner := bufio.NewScanner(r)
+	scanner := bufio.NewScanner(passReader)
 	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	lineCount := 0
 	counts := make(map[string]int)
@@ -145,7 +211,7 @@ func (h *TXTHandler) Inspect(r io.Reader) (int, []EntityCount, []DocxTextSnippet
 		line := scanner.Text()
 		lineCount++
 
-		matches := findDocxSensitiveMatches(line)
+		matches := findDocxSensitiveMatches(line, personIdx)
 		for _, m := range matches {
 			counts[m.entityType]++
 			if len(snippets) < 50 {

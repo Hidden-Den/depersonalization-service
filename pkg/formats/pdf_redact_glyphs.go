@@ -373,14 +373,14 @@ type pdfStreamPlan struct {
 // unless such an occurrence lies in one of keep (occurrences the user left
 // visible). With detect, the values the detector finds in the stream's text
 // are terms too. Removed text that no box covers gets a rectangle.
-func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRedactionBox, terms []string, detect bool, disabled map[string]bool) pdfStreamPlan {
+func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRedactionBox, terms []string, detect bool, disabled map[string]bool, personIdx *detector.PersonIndex) pdfStreamPlan {
 	ops, glyphs, placements := collectShowGlyphs(data, sc)
 	plan := pdfStreamPlan{ops: ops, glyphs: glyphs, placements: placements, wipe: make([]bool, len(glyphs))}
 	if len(glyphs) == 0 {
 		return plan
 	}
 	if detect {
-		terms = append(append([]string(nil), terms...), detectGlyphTerms(glyphs, disabled)...)
+		terms = append(append([]string(nil), terms...), detectGlyphTerms(glyphs, disabled, personIdx)...)
 	}
 
 	wipe := plan.wipe
@@ -424,9 +424,7 @@ func planStreamGlyphs(data []byte, sc *pdfStreamCtx, boxes, keep []domain.PDFRed
 	return plan
 }
 
-// detectGlyphTerms runs the PII detector over the text the glyphs show, one
-// line per text line, and returns the values it finds.
-func detectGlyphTerms(glyphs []pdfShowGlyph, disabled map[string]bool) []string {
+func glyphsToLineText(glyphs []pdfShowGlyph) string {
 	var sb strings.Builder
 	var lastY, lastH float64
 	for i, g := range glyphs {
@@ -441,11 +439,21 @@ func detectGlyphTerms(glyphs []pdfShowGlyph, disabled map[string]bool) []string 
 		sb.WriteString(g.text)
 		lastY, lastH = cy, h
 	}
+	return sb.String()
+}
+
+// detectGlyphTerms runs the PII detector over the text the glyphs show, one
+// line per text line, and returns the values it finds.
+func detectGlyphTerms(glyphs []pdfShowGlyph, disabled map[string]bool, personIdx *detector.PersonIndex) []string {
+	text := glyphsToLineText(glyphs)
+	if text == "" {
+		return nil
+	}
 	if disabled != nil && disabled["CARD"] {
 		disabled[string(detector.EntityCard)] = true
 	}
 	var terms []string
-	for _, m := range detector.FindTextMatchesWithOptions(sb.String(), disabled) {
+	for _, m := range detector.FindTextMatchesInContext(text, disabled, personIdx) {
 		terms = append(terms, m.Value)
 	}
 	return terms

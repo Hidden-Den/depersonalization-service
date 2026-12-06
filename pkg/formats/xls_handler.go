@@ -15,6 +15,7 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/detector"
 )
 
 // XLSHandler implements inspection and anonymization for Microsoft Excel Binary (.xls) files.
@@ -340,6 +341,14 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
 
+		var personIdx *detector.PersonIndex
+		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
+			personIdx = detector.NewPersonIndex()
+			for r := headerRowIndex + 1; r < sheetRows; r++ {
+				IndexSheetRow(personIdx, colTypes, disabledMap, getXLSRowValues(safeGetXLSRow(sheet, r)))
+			}
+		}
+
 		var pendingDataRows []pendingXlsRow
 
 		for r := 0; r < sheetRows; r++ {
@@ -391,7 +400,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 					if i < len(colTypes) && !disabledMap[col1Based] {
 						colType = colTypes[i]
 					}
-					newVal, changed := ApplyCellExcluding(ts, colType, v, dm, exclusions[col1Based])
+					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
 					dataCells[i] = newVal
 
 					if changed && dm != nil {

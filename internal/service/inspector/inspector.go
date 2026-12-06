@@ -212,7 +212,12 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}
 
 	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
-	var previewRows []domain.PreviewRow
+	var previewInputs [][]string
+	needsPersonIdx := formats.SheetNeedsPersonIndex(colTypes, nil, nil, nil)
+	var personIdx *detector.PersonIndex
+	if needsPersonIdx {
+		personIdx = detector.NewPersonIndex()
+	}
 	rowCount := 0
 
 	for i := bounds.DataStartIdx; i < len(sample); i++ {
@@ -220,27 +225,11 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		rowCount++
-		if len(previewRows) < 10 {
-			cols := sample[i]
-			before := make([]string, len(headers))
-			after := make([]string, len(headers))
-			for j := 0; j < len(headers); j++ {
-				val := ""
-				if j < len(cols) {
-					val = cols[j]
-				}
-				before[j] = val
-				ct := formats.ColUnknown
-				if j < len(colTypes) {
-					ct = colTypes[j]
-				}
-				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
-			}
-			previewRows = append(previewRows, domain.PreviewRow{
-				Index:  rowCount,
-				Before: before,
-				After:  after,
-			})
+		if needsPersonIdx {
+			formats.IndexSheetRow(personIdx, colTypes, nil, sample[i])
+		}
+		if len(previewInputs) < 10 {
+			previewInputs = append(previewInputs, sample[i])
 		}
 	}
 
@@ -253,27 +242,35 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 			break
 		}
 		rowCount++
-		if len(previewRows) < 10 {
-			before := make([]string, len(headers))
-			after := make([]string, len(headers))
-			for j := 0; j < len(headers); j++ {
-				val := ""
-				if j < len(record) {
-					val = record[j]
-				}
-				before[j] = val
-				ct := formats.ColUnknown
-				if j < len(colTypes) {
-					ct = colTypes[j]
-				}
-				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
-			}
-			previewRows = append(previewRows, domain.PreviewRow{
-				Index:  rowCount,
-				Before: before,
-				After:  after,
-			})
+		if needsPersonIdx {
+			formats.IndexSheetRow(personIdx, colTypes, nil, record)
 		}
+		if len(previewInputs) < 10 {
+			previewInputs = append(previewInputs, record)
+		}
+	}
+
+	var previewRows []domain.PreviewRow
+	for idx, cols := range previewInputs {
+		before := make([]string, len(headers))
+		after := make([]string, len(headers))
+		for j := 0; j < len(headers); j++ {
+			val := ""
+			if j < len(cols) {
+				val = cols[j]
+			}
+			before[j] = val
+			ct := formats.ColUnknown
+			if j < len(colTypes) {
+				ct = colTypes[j]
+			}
+			after[j], _ = formats.ApplyCellExcludingInContext(ts, ct, val, nil, nil, personIdx)
+		}
+		previewRows = append(previewRows, domain.PreviewRow{
+			Index:  idx + 1,
+			Before: before,
+			After:  after,
+		})
 	}
 
 	return &domain.FileInfo{
@@ -365,7 +362,35 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 
 	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
 	var previewRows []domain.PreviewRow
+	var previewInputs [][]string
+	needsPersonIdx := formats.SheetNeedsPersonIndex(colTypes, nil, nil, nil)
+	var personIdx *detector.PersonIndex
+	if needsPersonIdx {
+		personIdx = detector.NewPersonIndex()
+	}
+
 	sheetInfo := func(rowCount int) *domain.SheetInfo {
+		for _, cols := range previewInputs {
+			before := make([]string, len(headers))
+			after := make([]string, len(headers))
+			for j := 0; j < len(headers); j++ {
+				val := ""
+				if j < len(cols) {
+					val = cols[j]
+				}
+				before[j] = val
+				ct := formats.ColUnknown
+				if j < len(colTypes) {
+					ct = colTypes[j]
+				}
+				after[j], _ = formats.ApplyCellExcludingInContext(ts, ct, val, nil, nil, personIdx)
+			}
+			previewRows = append(previewRows, domain.PreviewRow{
+				Index:  len(previewRows) + 1,
+				Before: before,
+				After:  after,
+			})
+		}
 		return &domain.SheetInfo{
 			Name:        sheetName,
 			Index:       sheetIndex,
@@ -375,34 +400,18 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 			PreviewRows: previewRows,
 		}
 	}
-	addPreviewRow := func(cols []string) {
-		before := make([]string, len(headers))
-		after := make([]string, len(headers))
-		for j := 0; j < len(headers); j++ {
-			val := ""
-			if j < len(cols) {
-				val = cols[j]
-			}
-			before[j] = val
-			ct := formats.ColUnknown
-			if j < len(colTypes) {
-				ct = colTypes[j]
-			}
-			after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
-		}
-		previewRows = append(previewRows, domain.PreviewRow{
-			Index:  len(previewRows) + 1,
-			Before: before,
-			After:  after,
-		})
-	}
 
 	// Preview rows from the already-read sample.
-	for i := bounds.DataStartIdx; i < len(sample) && len(previewRows) < xlsxPreviewRowLimit; i++ {
+	for i := bounds.DataStartIdx; i < len(sample); i++ {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		addPreviewRow(sample[i])
+		if needsPersonIdx {
+			formats.IndexSheetRow(personIdx, colTypes, nil, sample[i])
+		}
+		if len(previewInputs) < xlsxPreviewRowLimit {
+			previewInputs = append(previewInputs, sample[i])
+		}
 	}
 
 	sampleDataRows := len(sample) - bounds.DataStartIdx
@@ -416,21 +425,17 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 		return sheetInfo(rowCount), nil
 	}
 
-	// excelize.Rows yields empty rows for gaps, so sample index i is worksheet row i+1 and the
-	// last row of the <dimension> ref maps directly onto it. The dimension is metadata written by
-	// the producing application, so it is trusted only when it is consistent with the rows already
-	// read (a stale or truncated ref falls back to an exact scan).
 	dimLastRow := worksheetDimensionLastRow(xl, sheetName)
 	dimensionTrusted := dimLastRow >= len(sample)
 	if dimensionTrusted {
 		rowCount = dimLastRow - bounds.DataStartIdx
-		if len(previewRows) >= xlsxPreviewRowLimit {
+		if len(previewInputs) >= xlsxPreviewRowLimit && !needsPersonIdx {
 			return sheetInfo(rowCount), nil
 		}
 	}
 
-	// Read past the sample: fill the preview (e.g. after a long preamble) and, when the
-	// dimension cannot be trusted, count the remaining rows exactly.
+	// Read past the sample: fill preview, build PersonIndex if free-text exists,
+	// and count exact rows when the dimension cannot be trusted.
 	iter, err := xl.Rows(sheetName)
 	if err != nil {
 		return sheetInfo(rowCount), nil
@@ -445,12 +450,18 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 			continue
 		}
 		extraRows++
-		if len(previewRows) < xlsxPreviewRowLimit {
+		needCols := len(previewInputs) < xlsxPreviewRowLimit || needsPersonIdx
+		if needCols {
 			cols, colErr := iter.Columns()
 			if colErr != nil {
 				return nil, fmt.Errorf("failed to read row %d of sheet %s: %w", rowIdx+1, sheetName, colErr)
 			}
-			addPreviewRow(cols)
+			if needsPersonIdx {
+				formats.IndexSheetRow(personIdx, colTypes, nil, cols)
+			}
+			if len(previewInputs) < xlsxPreviewRowLimit {
+				previewInputs = append(previewInputs, cols)
+			}
 		} else if dimensionTrusted {
 			break
 		}
@@ -588,6 +599,7 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 	}
 
 	ts := anonymizer.NewTokenSession(defaultPreviewSalt)
+	personIdx := formats.BuildSheetPersonIndex(colTypes, nil, nil, nil, sampleData)
 	var previewRows []domain.PreviewRow
 	limit := 10
 	currRow := 0
@@ -607,7 +619,7 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 				if j < len(colTypes) {
 					ct = colTypes[j]
 				}
-				after[j], _ = formats.ApplyCellExcluding(ts, ct, val, nil, nil)
+				after[j], _ = formats.ApplyCellExcludingInContext(ts, ct, val, nil, nil, personIdx)
 			}
 			previewRows = append(previewRows, domain.PreviewRow{
 				Index:  currRow,
@@ -1140,11 +1152,19 @@ func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSni
 	entityTypeCounts := make(map[string]int)
 	var snippets []formats.DocxTextSnippet
 
+	personIdx := detector.NewPersonIndex()
 	for _, p := range pages {
 		if ctx != nil && ctx.Err() != nil {
 			break
 		}
-		for _, m := range detector.FindTextMatches(p.Text) {
+		personIdx.AddText(p.Text)
+	}
+
+	for _, p := range pages {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		for _, m := range detector.FindTextMatchesInContext(p.Text, nil, personIdx) {
 			entityTypeCounts[string(m.EntityType)]++
 			snippets = append(snippets, formats.DocxTextSnippet{
 				Original:   m.Value,
