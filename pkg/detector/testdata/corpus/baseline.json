@@ -1,11 +1,11 @@
 {
   "text": {
     "ADDRESS": {
-      "precision": 0.43478260869565216,
-      "recall": 0.23809523809523808,
-      "tp": 10,
-      "fp": 13,
-      "fn": 32
+      "precision": 1,
+      "recall": 1,
+      "tp": 42,
+      "fp": 0,
+      "fn": 0
     },
     "BANK_CARD": {
       "precision": 1,

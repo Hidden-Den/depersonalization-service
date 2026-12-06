@@ -140,3 +140,74 @@ func TestFindTextMatches_AddressDoesNotSwallowSpaceSeparatedPhone(t *testing.T) 
 		t.Fatalf("expected phone after 'Номер телефона:', got %q", gotPhone2)
 	}
 }
+
+func TestWRK160_AddressesAndOffsets(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"nodots_full", "г Москва, ул Ленина, д 5, кв 12", "г Москва, ул Ленина, д 5, кв 12"},
+		{"nodots_region", "обл Московская, г Химки, ул Мира, д 4, стр 1", "обл Московская, г Химки, ул Мира, д 4, стр 1"},
+		{"selo", "с. Ивановка, ул. Центральная, д. 1", "с. Ивановка, ул. Центральная, д. 1"},
+		{"derevnya_full", "деревня Луговая, ул. Новая, д. 4", "деревня Луговая, ул. Новая, д. 4"},
+		{"pos_short", "п. Октябрьский, ул. Школьная, д. 9", "п. Октябрьский, ул. Школьная, д. 9"},
+		{"rp", "рп Свердловский, ул. Советская, д. 2", "рп Свердловский, ул. Советская, д. 2"},
+		{"snt", "снт Берёзка, д. 24", "снт Берёзка, д. 24"},
+		{"region_obl", "Московская обл., г. Химки, ул. Ленина 5-12", "Московская обл., г. Химки, ул. Ленина 5-12"},
+		{"region_resp", "Респ. Татарстан, г. Казань, ул. Баумана, 17", "Респ. Татарстан, г. Казань, ул. Баумана, 17"},
+		{"pr_street", "пр. Мира, д. 12, кв. 5", "пр. Мира, д. 12, кв. 5"},
+		{"proezd_multiword", "г. Москва, пр-д Соломенной Сторожки, д. 4", "г. Москва, пр-д Соломенной Сторожки, д. 4"},
+		{"tupik", "г. Москва, тупик Сиреневый, д. 2", "г. Москва, тупик Сиреневый, д. 2"},
+		{"kv_l", "г. Ангарск, кв-л Северный, д. 3", "г. Ангарск, кв-л Северный, д. 3"},
+		{"linia", "г. Санкт-Петербург, 6-я линия В.О., д. 21", "г. Санкт-Петербург, 6-я линия В.О., д. 21"},
+		{"street_after_russia", "Россия, Москва, Тверская улица, 7", "Россия, Москва, Тверская улица, 7"},
+		{"street_after_prosp", "Ленинский проспект, д. 5", "Ленинский проспект, д. 5"},
+		{"no_house_prefix_pair", "ул. Ленина, 5, 12", "ул. Ленина, 5, 12"},
+		{"postal_with_obl_no_label", "141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72", "141070, Московская обл., г. Королев, пр-кт Космонавтов, д. 15, кв. 72"},
+		{"prefixed_with_phone", "Адрес: г. Казань, ул. Баумана, 17 Контактный телефон: +7 (900) 000-00-01", "г. Казань, ул. Баумана, 17"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			var got string
+			for _, m := range matches {
+				if m.EntityType == detector.EntityAddress {
+					if tc.text[m.Start:m.End] != m.Value {
+						t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+					}
+					got = m.Value
+					break
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%q: got ADDRESS %q, want %q (all=%+v)", tc.text, got, tc.want, matches)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"city_nodots", "Встреча в г Москва завтра"},
+		{"nodots_no_house", "г Москва, ул Ленина"},
+		{"pr_number", "пр. 3 к договору"},
+		{"punkt_dom", "пункт д. 5 договора"},
+		{"region_alone", "отчёт по Московская обл."},
+		{"city_alone", "проживает в г. Казань постоянно"},
+		{"date_not_house_dot", "г. Москва, ул. Ленина, 12.05.2024"},
+		{"date_not_house_month", "г. Москва, ул. Ленина, 12 марта 2024"},
+	}
+
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			for _, m := range detector.FindTextMatches(tc.text) {
+				if m.EntityType == detector.EntityAddress {
+					t.Errorf("%q: unexpected ADDRESS %q", tc.text, m.Value)
+				}
+			}
+		})
+	}
+}

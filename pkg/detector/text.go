@@ -58,10 +58,6 @@ var (
 	ReDateMonthName = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`)
 
 	ReAddressPrefixed = regexp.MustCompile(`(?i:(?:зарегистрирован(?:ный|ная|о|ы)?(?:\s+по\s+месту\s+(?:жительства|пребывания|регистрации))?(?:\s+по\s+адресу)?|проживающ(?:ий|ая|ее|ие)?(?:\s+по\s+адресу)?|по\s+месту\s+(?:жительства|пребывания|регистрации)(?:\s+по\s+адресу)?|адрес\s+(?:регистрации|проживания|прописки|местонахождения|объекта|помещения|рег\.?|прож\.?)|фактический\s+адрес|юридический\s+адрес|место\s+(?:жительства|нахождения|регистрации)|по\s+адресу|адрес)[:\s]+)([^\n\r\t;]{12,180})`)
-	// Address without a leading "адрес" word: a city or street followed by
-	// comma-separated street, house, building or flat parts.
-	ReAddressStreet = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?i:г\.|гор\.|город|ул\.|улица|пр-т|пр-кт|проспект|пер\.|переулок|ш\.|шоссе|наб\.|б-р|бульвар)\s*[^,;\n]{2,40}(?:,\s*(?:(?i:ул\.|улица|пр-т|пр-кт|проспект|пер\.|переулок|ш\.|шоссе|наб\.|набережная|б-р|бульвар|мкр\.|пл\.|площадь)\s*[^,;\n]{2,40}|(?i:д\.|дом|корп\.|корпус|стр\.|строение|кв\.|квартира|оф\.|офис|пом\.|помещение)\s*\d+\p{L}?(?:/\d+\p{L}?)?|(?i:лит\.|литера)\s*\p{Lu}))+)`)
-	ReAddressPostal = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(\d{6},\s*(?:г\.|гор\.|город|обл\.|область|край|респ\.|республика)[^\n\r\t;]{10,180})`)
 )
 
 // IsBoundaryAfter checks whether the character immediately following end is a non-word boundary.
@@ -165,12 +161,15 @@ func findAddressIndexes(re *regexp.Regexp, text string) [][]int {
 
 // addressPartPrefixes are lowercase words that may open a comma-separated address part.
 var addressPartPrefixes = []string{
-	"г.", "гор.", "город", "ул.", "улица", "д.", "дом", "кв.", "квартира", "корп.", "корпус", "к.",
-	"стр.", "строение", "лит.", "литер", "оф.", "офис", "пом.", "помещение", "обл.", "область",
-	"р-н", "район", "пос.", "посёлок", "поселок", "п.", "пгт", "с.", "село", "дер.", "деревня", "мкр",
-	"микрорайон", "пр-т", "пр-кт", "проспект", "пр.", "пер.", "переулок", "ш.", "шоссе", "наб.",
-	"набережная", "б-р", "бульвар", "пл.", "площадь", "тупик", "аллея", "проезд", "край", "респ.",
-	"республика", "эт.", "этаж", "каб.", "кабинет", "вл.", "владение", "ком.", "комн.", "комната",
+	"г.", "г", "гор.", "город", "ул.", "ул", "улица", "д.", "д", "дом", "кв.", "кв", "квартира",
+	"корп.", "корп", "корпус", "к.", "стр.", "стр", "строение", "лит.", "лит", "литер", "оф.", "оф", "офис",
+	"пом.", "пом", "помещение", "обл.", "обл", "область", "р-н", "район", "пос.", "пос", "посёлок", "поселок",
+	"п.", "п", "пгт", "рп", "с.", "с", "село", "дер.", "дер", "деревня", "х.", "ст-ца", "снт",
+	"мкр.", "мкр", "микрорайон", "пр-т", "пр-кт", "проспект", "пр-д", "пр.", "пр",
+	"пер.", "пер", "переулок", "ш.", "ш", "шоссе", "наб.", "наб", "набережная",
+	"б-р", "бульвар", "пл.", "пл", "площадь", "тупик", "туп.", "туп", "аллея", "линия",
+	"кв-л", "квартал", "проезд", "край", "респ.", "респ", "республика",
+	"эт.", "эт", "этаж", "каб.", "кабинет", "вл.", "вл", "владение", "ком.", "комн.", "комната",
 }
 
 // cutAtNonAddressPart drops everything from the first comma-separated part that
@@ -224,27 +223,13 @@ func lastWordBefore(s string, end int) string {
 	return s[start:end]
 }
 
-// IsAddressValid verifies whether a candidate address contains typical street or housing keywords.
-func IsAddressValid(s string) bool {
-	s = TrimAddress(s)
-	if len(s) < 10 {
-		return false
-	}
-	lower := strings.ToLower(s)
-	markers := []string{"ул.", "улица", "пр-кт", "проспект", "пер.", "переулок", "д.", "дом", "кв.", "квартира", "корп.", "стр.", "шоссе", "б-р", "офис", "наб.", "набережная", "помещение"}
-	for _, m := range markers {
-		if strings.Contains(lower, m) {
-			return true
-		}
-	}
-	return false
-}
-
 var addressAbbreviations = map[string]bool{
 	"Г": true, "С": true, "Д": true, "П": true, "Р": true, "В": true, "Т": true, "Н": true,
-	"Б": true, "М": true, "УЛ": true, "КВ": true, "СТ": true, "ИМ": true, "ОБЛ": true,
+	"Б": true, "М": true, "Х": true, "О": true, "УЛ": true, "КВ": true, "СТ": true, "ИМ": true, "ОБЛ": true,
 	"ПЕР": true, "ПР": true, "ПЛ": true, "НАБ": true, "Ш": true, "СТР": true, "ЭТ": true,
-	"ОФ": true, "РИС": true, "ТАБЛ": true, "СМ": true, "СР": true, "РУБ": true, "КОП": true,
+	"ОФ": true, "РЕСП": true, "ПГТ": true, "РП": true, "СНТ": true, "ТУП": true, "ПОС": true,
+	"ДЕР": true, "КОРП": true, "ЛИТ": true, "ПОМ": true, "МКР": true, "ВЛ": true,
+	"РИС": true, "ТАБЛ": true, "СМ": true, "СР": true, "РУБ": true, "КОП": true,
 	"ТЫС": true, "МЛН": true, "МЛРД": true, "ТЕЛ": true, "ФАКС": true, "ЭКЗ": true, "ПРИЛ": true,
 }
 
@@ -460,6 +445,9 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 			}
 
 			if !IsBoundaryAfter(text, end) {
+				continue
+			}
+			if entityType == EntityAddress && !isAddressContextValid(text, start, end, val) {
 				continue
 			}
 			if weak && overlapsExisting(start, end) {
