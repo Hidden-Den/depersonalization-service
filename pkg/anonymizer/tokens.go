@@ -24,6 +24,13 @@ const (
 	TokenDate       TokenType = "Дата"
 	TokenEmployeeID TokenType = "Табель"
 	TokenGrade      TokenType = "Грейд"
+	TokenOMS        TokenType = "ОМС"
+	TokenIDDoc      TokenType = "Документ"
+	TokenOGRNIP     TokenType = "ОГРНИП"
+	TokenVehicle    TokenType = "Авто"
+	TokenNetID      TokenType = "Сеть"
+	TokenAccount    TokenType = "Ник"
+	TokenSpecial    TokenType = "Спец"
 )
 
 // TokenSession manages deterministic, sequence-based semantic tokens for a de-identification run.

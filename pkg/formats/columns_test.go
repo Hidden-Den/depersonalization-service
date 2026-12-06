@@ -364,3 +364,203 @@ func TestCubicReviewFixes_TablesAndFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestWRK164_NewCategoriesAndHeaders(t *testing.T) {
+	// Existing ColumnType numeric values must stay stable because settings may persist them.
+	if ColUnknown != 0 || ColFreeText != 15 {
+		t.Fatalf("existing ColumnType iota values shifted: ColUnknown=%d, ColFreeText=%d", ColUnknown, ColFreeText)
+	}
+
+	newTypes := []struct {
+		ct    ColumnType
+		code  string
+		token anonymizer.TokenType
+	}{
+		{ColOMS, "OMS", anonymizer.TokenOMS},
+		{ColIDDoc, "ID_DOC", anonymizer.TokenIDDoc},
+		{ColOGRNIP, "OGRNIP", anonymizer.TokenOGRNIP},
+		{ColVehicle, "VEHICLE", anonymizer.TokenVehicle},
+		{ColNetID, "NET_ID", anonymizer.TokenNetID},
+		{ColAccount, "ACCOUNT", anonymizer.TokenAccount},
+		{ColSpecial, "SPECIAL", anonymizer.TokenSpecial},
+	}
+	for _, tc := range newTypes {
+		if tc.ct.String() != tc.code {
+			t.Errorf("%d.String() = %q, want %q", tc.ct, tc.ct.String(), tc.code)
+		}
+		if got := ParseColumnType(tc.code); got != tc.ct {
+			t.Errorf("ParseColumnType(%q) = %v, want %v", tc.code, got, tc.ct)
+		}
+		tok, ok := ColumnTypeToTokenType(tc.ct)
+		if !ok || tok != tc.token {
+			t.Errorf("ColumnTypeToTokenType(%v) = (%q, %v), want (%q, true)", tc.ct, tok, ok, tc.token)
+		}
+		if got := EntityTypeToTokenType(tc.code); got != tc.token {
+			t.Errorf("EntityTypeToTokenType(%q) = %q, want %q", tc.code, got, tc.token)
+		}
+	}
+
+	headerTests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"Полис ОМС", []string{"7754310891000465"}, ColOMS},
+		{"Полис", []string{"7754310891000465"}, ColOMS},
+		{"ЕНП", []string{"7754310891000465"}, ColOMS},
+		{"Номер полиса", []string{"7754310891000465"}, ColOMS},
+		{"Серия и номер полиса ОМС", nil, ColOMS},
+		{"Загранпаспорт", []string{"75 1234567"}, ColIDDoc},
+		{"Заграничный паспорт", []string{"75 1234567"}, ColIDDoc},
+		{"ВУ", []string{"77 12 345678"}, ColIDDoc},
+		{"Водительское удостоверение", []string{"77 АБ 123456"}, ColIDDoc},
+		{"Свидетельство о рождении", []string{"IV-МЮ № 123456"}, ColIDDoc},
+		{"Военный билет", []string{"АБ 1234567"}, ColIDDoc},
+		{"ВНЖ", []string{"82 1234567"}, ColIDDoc},
+		{"Вид на жительство", []string{"82 1234567"}, ColIDDoc},
+		{"Полис ОСАГО", []string{"XXX 1234567890"}, ColIDDoc},
+		{"Полис КАСКО", []string{"КАС-123456"}, ColIDDoc},
+		{"Паспорт", []string{"4510 123456"}, ColPassport},
+		{"Дата выдачи свидетельства о рождении", []string{"01.02.2010"}, ColDate},
+		{"Дата выдачи ВУ", []string{"15.03.2020"}, ColDate},
+		{"Срок действия полиса ОМС", []string{"31.12.2030"}, ColDate},
+		{"Вуз", []string{"МГУ"}, ColUnknown},
+		{"Документ", []string{"II-АБ 654321", "IV-МЮ № 123456"}, ColIDDoc},
+	}
+	for _, tc := range headerTests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}
+
+func TestWRK165_OGRNIPAndVehicleHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"ОГРНИП", []string{"319774600123453"}, ColOGRNIP},
+		{"ОГРНИП", nil, ColOGRNIP},
+		{"Рег_номер", []string{"319774600123453", "320508100987653"}, ColOGRNIP},
+		{"Смешанный_ОГРНИП", []string{"319774600123453", "не указан"}, ColOGRNIP},
+		{"ОГРН", []string{"1027700132195"}, ColUnknown},
+		{"Госномер", []string{"А123ВС 777"}, ColVehicle},
+		{"Гос. номер", []string{"А123ВС 77"}, ColVehicle},
+		{"Гос.номер", nil, ColVehicle},
+		{"Номер авто", []string{"a123bc77"}, ColVehicle},
+		{"Номер ТС", nil, ColVehicle},
+		{"Рег. знак", nil, ColVehicle},
+		{"Регистрационный знак", nil, ColVehicle},
+		{"VIN", []string{"XTA210990Y2765432"}, ColVehicle},
+		{"VIN-код", nil, ColVehicle},
+		{"Транспорт", []string{"А123ВС 777", "Е456КХ 77"}, ColVehicle},
+		{"Дата выдачи гос. номера", []string{"01.02.2020"}, ColDate},
+		{"Номер автора", []string{"12"}, ColUnknown},
+		{"Хэш", []string{"9F86D081884C7D659A2FEAA0C55AD015"}, ColUnknown},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}
+
+func TestWRK166_NetIDAndAccountHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"IP", []string{"192.168.10.25"}, ColNetID},
+		{"IP-адрес", []string{"192.168.10.25"}, ColNetID},
+		{"IP адрес", nil, ColNetID},
+		{"MAC", []string{"00:1A:2B:3C:4D:5E"}, ColNetID},
+		{"MAC-адрес", nil, ColNetID},
+		{"Узел", []string{"192.168.10.25", "10.0.0.1/24"}, ColNetID},
+		{"Оборудование", []string{"00:1A:2B:3C:4D:5E", "001A.2B3C.4D5E"}, ColNetID},
+		{"IPv6_host", []string{"2001:db8::1", "fe80::1%eth0"}, ColNetID},
+		{"Версия ПО", []string{"1.2.3.4", "2.0.1.5"}, ColUnknown},
+		{"ZIP code", []string{"101000"}, ColUnknown},
+		{"MacBook", []string{"Pro 14"}, ColUnknown},
+		{"Telegram", []string{"@ivan_petrov88"}, ColAccount},
+		{"Телеграм", nil, ColAccount},
+		{"Ник", nil, ColAccount},
+		{"Никнейм", nil, ColAccount},
+		{"Username", []string{"ivan_petrov"}, ColAccount},
+		{"Аккаунт", nil, ColAccount},
+		{"Профиль ВК", []string{"https://vk.com/id123456"}, ColAccount},
+		{"Соцсети", nil, ColAccount},
+		{"Участник", []string{"Иванов Иван"}, ColFIO},
+		{"Связь", []string{"@ivan_petrov88", "@anna_k99"}, ColAccount},
+		{"Мессенджер", []string{"t.me/ivan_petrov88", "нет"}, ColAccount},
+		{"Логин", nil, ColEmail},
+		{"Логин", []string{"ivan@example.ru", "anna@example.com"}, ColEmail},
+		{"Логин", []string{"@ivan_petrov88", "@anna_k99"}, ColAccount},
+		{"Логин", []string{"ivan_petrov88", "anna_k99"}, ColAccount},
+		{"Адрес", []string{"г. Москва, ул. Ленина, д. 1"}, ColAddress},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}
+
+func TestWRK167_SpecialHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"Диагноз", []string{"J45.0", "I10"}, ColSpecial},
+		{"МКБ", []string{"J45.0"}, ColSpecial},
+		{"Код МКБ", []string{"F32"}, ColSpecial},
+		{"МКБ-10", nil, ColSpecial},
+		{"Заболевание", []string{"бронхиальная астма"}, ColSpecial},
+		{"Врожденное заболевание", []string{"нет"}, ColSpecial},
+		{"Анамнез", []string{"отягощен"}, ColSpecial},
+		{"Инвалидность", []string{"нет"}, ColSpecial},
+		{"Группа инвалидности", []string{"II"}, ColSpecial},
+		{"Группа здоровья", []string{"II"}, ColSpecial},
+		{"Национальность", []string{"русский"}, ColSpecial},
+		{"Вероисповедание", []string{"православие"}, ColSpecial},
+		{"Религия", []string{"ислам"}, ColSpecial},
+		{"Судимость", []string{"не имеется"}, ColSpecial},
+		{"Сведения о судимости", []string{"отсутствуют"}, ColSpecial},
+		{"Дата установления инвалидности", []string{"01.03.2022"}, ColDate},
+		{"Срок инвалидности", []string{"31.12.2028"}, ColDate},
+		{"Жалобы клиента", []string{"Клиент просит уточнить статус заказа по договору"}, ColFreeText},
+		{"Медицинские показания", []string{"отсутствуют"}, ColUnknown},
+		{"Диагностика оборудования", []string{"пройдена"}, ColUnknown},
+		{"Национальный проект", []string{"Цифровая экономика"}, ColUnknown},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}
+
+func TestCubicReviewFixes_ColumnsM8(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"Полис ДМС", []string{"123456789"}, ColUnknown},
+		{"Полис страхования жизни", nil, ColUnknown},
+		{"Полис ОМС", []string{"7754310891000465"}, ColOMS},
+		{"Рег_код", []string{"319 7746 0012 3453", "320-5081-009876-53"}, ColOGRNIP},
+		{"Поле_араб", []string{"319774600123453٠"}, ColUnknown},
+		{"Поле_контакта", []string{"@100000000074"}, ColAccount},
+		{"Поле_смешанное", []string{"@100000000074", "@ivan_petrov88"}, ColAccount},
+		{"Короткие_метки", []string{"@ab", "@xy"}, ColUnknown},
+		{"Логин", []string{"--", ".."}, ColEmail},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}

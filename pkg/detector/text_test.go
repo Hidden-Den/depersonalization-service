@@ -1,6 +1,7 @@
 package detector_test
 
 import (
+	"strings"
 	"testing"
 
 	"dep_service/pkg/detector"
@@ -371,5 +372,374 @@ func TestCubicReviewFixes_TextAndRoles(t *testing.T) {
 				t.Errorf("%q: got FIO %q, want %q (all=%+v)", tc.text, gotFIO, tc.want, matches)
 			}
 		})
+	}
+}
+
+func TestWRK164_OMSAndIDDoc(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"oms_plain", "полис ОМС 7754310891000465", detector.EntityOMS, "7754310891000465"},
+		{"oms_grouped", "единый номер полиса: 7754 3108 9100 0465", detector.EntityOMS, "7754 3108 9100 0465"},
+		{"oms_enp", "ЕНП № 7754-3108-9100-0465 оформлен", detector.EntityOMS, "7754-3108-9100-0465"},
+		{"oms_beats_card_luhn", "полис ОМС 4532015112830366 выдан", detector.EntityOMS, "4532015112830366"},
+		{"oms_beats_card_grouped", "ОМС 4276 3800 1234 5678", detector.EntityOMS, "4276 3800 1234 5678"},
+		{"card_without_oms_cue", "карта 4276 3800 1234 5678", detector.EntityCard, "4276 3800 1234 5678"},
+		{"foreign_passport", "загранпаспорт 75 1234567", detector.EntityIDDoc, "75 1234567"},
+		{"foreign_passport_full", "заграничный паспорт № 75 1234567", detector.EntityIDDoc, "75 1234567"},
+		{"foreign_passport_short", "загран 75 1234567 выдан", detector.EntityIDDoc, "75 1234567"},
+		{"birth_cert_prefixed", "свидетельство о рождении IV-МЮ № 123456", detector.EntityIDDoc, "IV-МЮ № 123456"},
+		{"birth_cert_bare", "предъявил II-АБ 654321 в кассе", detector.EntityIDDoc, "II-АБ 654321"},
+		{"birth_cert_cyr_lookalike", "выдано ІХ-СМ № 112233", detector.EntityIDDoc, "ІХ-СМ № 112233"},
+		{"birth_cert_cyr_l", "выдано Л-АБ 445566", detector.EntityIDDoc, "Л-АБ 445566"},
+		{"driver_license_digits", "ВУ 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"driver_license_full", "водительское удостоверение 77 АБ 123456", detector.EntityIDDoc, "77 АБ 123456"},
+		{"driver_license_abbr", "вод. уд. 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"driver_license_slash", "в/у 77 12 345678", detector.EntityIDDoc, "77 12 345678"},
+		{"military_id", "военный билет АБ 1234567", detector.EntityIDDoc, "АБ 1234567"},
+		{"residence_permit_full", "вид на жительство 82 1234567", detector.EntityIDDoc, "82 1234567"},
+		{"residence_permit_vnzh", "ВНЖ 821234567", detector.EntityIDDoc, "821234567"},
+		{"residence_permit_rvp", "РВП 77 1234567", detector.EntityIDDoc, "77 1234567"},
+		{"passport_unchanged", "паспорт 4510 123456", detector.EntityPassport, "4510 123456"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	// OSAGO 16 digits must not trigger OMS, and 17-digit policy numbers must be rejected.
+	negatives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+	}{
+		{"osago_not_oms", "полис ОСАГО 1234567890123456", detector.EntityOMS},
+		{"oms_too_long", "полис ОМС 77543108910004651", detector.EntityOMS},
+		{"military_too_short", "военный билет АБ 123456", detector.EntityIDDoc},
+		{"vuz_not_vu", "вуз 77 12 345678", detector.EntityIDDoc},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			for _, m := range detector.FindTextMatches(tc.text) {
+				if m.EntityType == tc.typ {
+					t.Errorf("%q: unexpected %s %q", tc.text, tc.typ, m.Value)
+				}
+			}
+		})
+	}
+
+	// Disabling OMS or ID_DOC via options skips them cleanly.
+	disText := "полис ОМС 7754310891000465, загранпаспорт 75 1234567"
+	noOMS := detector.FindTextMatchesWithOptions(disText, map[string]bool{"OMS": true})
+	if len(noOMS) != 1 || noOMS[0].EntityType != detector.EntityIDDoc {
+		t.Errorf("expected only ID_DOC when OMS disabled, got %+v", noOMS)
+	}
+	noID := detector.FindTextMatchesWithOptions(disText, map[string]bool{"ID_DOC": true})
+	if len(noID) != 1 || noID[0].EntityType != detector.EntityOMS {
+		t.Errorf("expected only OMS when ID_DOC disabled, got %+v", noID)
+	}
+}
+
+func TestWRK165_OGRNIPAndVehicle(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"ogrnip_prefixed", "ОГРНИП 319774600123453", detector.EntityOGRNIP, "319774600123453"},
+		{"ogrnip_prefixed_colon", "ИП зарегистрирован, ОГРНИП: 321784700543216", detector.EntityOGRNIP, "321784700543216"},
+		{"ogrnip_prefixed_unvalidated", "ОГРНИП № 319774600123450", detector.EntityOGRNIP, "319774600123450"},
+		{"ogrnip_bare_valid", "рег. номер 320508100987653 в реестре", detector.EntityOGRNIP, "320508100987653"},
+		{"plate_cyr_space_777", "госномер А123ВС 777", detector.EntityVehicle, "А123ВС 777"},
+		{"plate_lat_lower", "машина a123bc77 у подъезда", detector.EntityVehicle, "a123bc77"},
+		{"plate_cyr_lower", "автомобиль с номером а123вс77 припаркован", detector.EntityVehicle, "а123вс77"},
+		{"plate_cyr_space_77", "гос. знак Е456КХ 77", detector.EntityVehicle, "Е456КХ 77"},
+		{"vin_prefixed", "VIN XTA210990Y2765432", detector.EntityVehicle, "XTA210990Y2765432"},
+		{"vin_kod_colon", "VIN-код: XTA210990Y2765432", detector.EntityVehicle, "XTA210990Y2765432"},
+		{"vin_id_ts", "идентификационный номер ТС: Z94CB41BAGR123456", detector.EntityVehicle, "Z94CB41BAGR123456"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"ogrn_13_digits", "ОГРН 1027700132195"},
+		{"ogrnip_bare_bad_checksum", "номер заявки 319774600123450"},
+		{"ogrnip_16_digits", "номер 3197746001234530"},
+		{"hash_32_hex", "хэш 9F86D081884C7D659A2FEAA0C55AD015"},
+		{"model_a100", "модель А100 серии"},
+		{"bare_17_chars_no_cue", "идентификатор XTA210990Y2765432 в системе"},
+		{"inn_phrase_not_vin", "идентификационный номер налогоплательщика XTA210990Y2765432"},
+		{"vin_forbidden_letters", "VIN XTA210990I2765432"},
+		{"vin_all_digits", "VIN 12345678901234567"},
+		{"preposition_unit_trap", "проехать к 250 км 10 раз"},
+		{"plate_4_region_digits", "код А123ВС7777"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	disText := "ОГРНИП 319774600123453, госномер А123ВС 777"
+	noOGRNIP := detector.FindTextMatchesWithOptions(disText, map[string]bool{"OGRNIP": true})
+	if len(noOGRNIP) != 1 || noOGRNIP[0].EntityType != detector.EntityVehicle {
+		t.Errorf("expected only VEHICLE when OGRNIP disabled, got %+v", noOGRNIP)
+	}
+	noVehicle := detector.FindTextMatchesWithOptions(disText, map[string]bool{"VEHICLE": true})
+	if len(noVehicle) != 1 || noVehicle[0].EntityType != detector.EntityOGRNIP {
+		t.Errorf("expected only OGRNIP when VEHICLE disabled, got %+v", noVehicle)
+	}
+}
+
+func TestWRK166_NetIDAndAccount(t *testing.T) {
+	multi := detector.FindTextMatches("IP 192.168.10.25 и MAC 00:1A:2B:3C:4D:5E")
+	if len(multi) != 2 ||
+		multi[0].EntityType != detector.EntityNetID || multi[0].Value != "192.168.10.25" ||
+		multi[1].EntityType != detector.EntityNetID || multi[1].Value != "00:1A:2B:3C:4D:5E" {
+		t.Fatalf("expected two NET_ID matches, got %+v", multi)
+	}
+
+	splitClause := detector.FindTextMatches("IP-адрес 192.168.1.1, версия 1.2.3.4")
+	if len(splitClause) != 1 || splitClause[0].EntityType != detector.EntityNetID || splitClause[0].Value != "192.168.1.1" {
+		t.Fatalf("expected only 192.168.1.1 and rejected version 1.2.3.4, got %+v", splitClause)
+	}
+
+	ipSlashIP := detector.FindTextMatches("шлюз 192.168.1.1/10.0.0.1")
+	if len(ipSlashIP) != 2 || ipSlashIP[0].Value != "192.168.1.1" || ipSlashIP[1].Value != "10.0.0.1" {
+		t.Fatalf("expected two IPs around '/', got %+v", ipSlashIP)
+	}
+
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"ipv4_plain", "сервер 192.168.10.25 недоступен", detector.EntityNetID, "192.168.10.25"},
+		{"ipv4_cidr", "подсеть 10.20.30.0/24 разрешена", detector.EntityNetID, "10.20.30.0/24"},
+		{"ipv4_zero_octet", "маршрут 0.0.0.0/0 по умолчанию", detector.EntityNetID, "0.0.0.0/0"},
+		{"ipv4_sentence_end", "Адрес узла 172.16.5.4.", detector.EntityNetID, "172.16.5.4"},
+		{"ipv6_compressed", "хост 2001:db8::1 подключен", detector.EntityNetID, "2001:db8::1"},
+		{"ipv6_zone", "линк fe80::1%eth0 активен", detector.EntityNetID, "fe80::1%eth0"},
+		{"ipv6_full", "адрес 2001:0db8:85a3:0000:0000:8a2e:0370:7334", detector.EntityNetID, "2001:0db8:85a3:0000:0000:8a2e:0370:7334"},
+		{"mac_colon", "MAC 00:1A:2B:3C:4D:5E зарегистрирован", detector.EntityNetID, "00:1A:2B:3C:4D:5E"},
+		{"mac_hyphen", "порт 00-1A-2B-3C-4D-5E.", detector.EntityNetID, "00-1A-2B-3C-4D-5E"},
+		{"mac_cisco", "cisco 001A.2B3C.4D5E активен", detector.EntityNetID, "001A.2B3C.4D5E"},
+		{"acc_telegram", "telegram @ivan_petrov88", detector.EntityAccount, "@ivan_petrov88"},
+		{"acc_tg_cyr", "мой тг: @anna_k99", detector.EntityAccount, "@anna_k99"},
+		{"acc_nick", "ник: @sergey_v01", detector.EntityAccount, "@sergey_v01"},
+		{"acc_login_cue", "логин @elena_r_dev", detector.EntityAccount, "@elena_r_dev"},
+		{"acc_inst_cue", "инстаграм: @marina_photo", detector.EntityAccount, "@marina_photo"},
+		{"acc_vk_cue", "вк @alex_spb88", detector.EntityAccount, "@alex_spb88"},
+		{"acc_tme", "пишите t.me/ivan_petrov88", detector.EntityAccount, "t.me/ivan_petrov88"},
+		{"acc_https_tgme", "канал https://telegram.me/ivan_petrov88.", detector.EntityAccount, "https://telegram.me/ivan_petrov88"},
+		{"acc_vk_url", "страница https://vk.com/id1234567 открыта", detector.EntityAccount, "https://vk.com/id1234567"},
+		{"acc_ok_url_digits", "профиль ok.ru/profile/79001234567", detector.EntityAccount, "ok.ru/profile/79001234567"},
+		{"acc_inst_url", "блог instagram.com/ivan.petrov_88,", detector.EntityAccount, "instagram.com/ivan.petrov_88"},
+		{"email_beats_account", "ivan@mail.ru", detector.EntityEmail, "ivan@mail.ru"},
+		{"email_with_telegram_cue", "telegram: ivan_petrov88@mail.ru", detector.EntityEmail, "ivan_petrov88@mail.ru"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"version_ru", "версия 1.2.3.4"},
+		{"version_vdot", "v. 1.2.3.4"},
+		{"version_v_attached", "обновление v1.2.3.4"},
+		{"version_ver", "ver 1.2.3.4"},
+		{"version_build", "build 1.2.3.4"},
+		{"leading_zero_octet", "код 192.168.01.25"},
+		{"octet_over_255", "число 192.168.256.1"},
+		{"five_dot_oid", "идентификатор 1.2.3.4.5"},
+		{"time_hms", "в 12:30:45 начали"},
+		{"four_colons", "таймер 12:30:45:00"},
+		{"short_mention_no_cue", "@all посмотрите"},
+		{"long_mention_no_cue", "сообщение для @ivan_petrov88 без подсказки"},
+		{"mention_cue_too_far", "телеграм канал новостей нашей компании сегодня @ivan_petrov88"},
+		{"mention_short_with_cue", "ник: @ivan"},
+		{"substring_word_uchastnik", "участник @ivan_petrov88"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	disText := "IP 192.168.10.25, telegram @ivan_petrov88"
+	noNet := detector.FindTextMatchesWithOptions(disText, map[string]bool{"NET_ID": true})
+	if len(noNet) != 1 || noNet[0].EntityType != detector.EntityAccount {
+		t.Errorf("expected only ACCOUNT when NET_ID disabled, got %+v", noNet)
+	}
+	noAcc := detector.FindTextMatchesWithOptions(disText, map[string]bool{"ACCOUNT": true})
+	if len(noAcc) != 1 || noAcc[0].EntityType != detector.EntityNetID {
+		t.Errorf("expected only NET_ID when ACCOUNT disabled, got %+v", noAcc)
+	}
+}
+
+func TestWRK167_SpecialCategories(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"diag_colon_astma", "диагноз: бронхиальная астма, средней тяжести.", "бронхиальная астма, средней тяжести"},
+		{"diag_colon_abbr_st", "Диагноз: гипертоническая болезнь II ст.", "гипертоническая болезнь II ст"},
+		{"diag_dash", "диагноз — острый бронхит; пациент выписан", "острый бронхит"},
+		{"diag_ds", "DS: хронический гастрит. Рекомендации: диета.", "хронический гастрит"},
+		{"diag_icd_and_text_contiguous", "диагноз J45.0 бронхиальная астма", "J45.0 бронхиальная астма"},
+		{"icd_after_mkb", "код по МКБ-10 F32 подтвержден", "F32"},
+		{"icd_after_dz", "д-з: I10, контроль АД", "I10, контроль АД"},
+		{"icd_after_ds_no_colon", "Ds J45.0 без осложнений", "J45.0"},
+		{"icd_40_rune_window", "установлен предварительный диагноз по классификации МКБ I10", "I10"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != detector.EntitySpecial || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (SPECIAL, %q)", tc.text, m.EntityType, m.Value, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	// Sentence break after "II ст." + Capitalized next sentence stops diagnosis cleanly.
+	withNextSentence := detector.FindTextMatches("Диагноз: гипертоническая болезнь II ст. Назначено лечение.")
+	if len(withNextSentence) != 1 || withNextSentence[0].Value != "гипертоническая болезнь II ст" {
+		t.Errorf("sentence break failed: got %+v", withNextSentence)
+	}
+
+	// Multiple ICD-10 codes joined with "и" produce two separate matches.
+	twoCodes := detector.FindTextMatches("диагноз J45.0 и F32")
+	if len(twoCodes) != 2 || twoCodes[0].Value != "J45.0" || twoCodes[1].Value != "F32" {
+		t.Errorf("expected two ICD-10 matches [J45.0, F32], got %+v", twoCodes)
+	}
+
+	// Diagnosis > 120 chars caps cleanly at <= 120 runes on a word boundary.
+	longText := "Диагноз: " + strings.Repeat("хроническое заболевание дыхательных путей ", 5)
+	longMatches := detector.FindTextMatches(longText)
+	if len(longMatches) != 1 || longMatches[0].EntityType != detector.EntitySpecial {
+		t.Fatalf("expected 1 capped diagnosis match, got %+v", longMatches)
+	}
+	if runeLen := len([]rune(longMatches[0].Value)); runeLen > 120 {
+		t.Errorf("diagnosis length %d exceeds 120 runes: %q", runeLen, longMatches[0].Value)
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"flight_j45", "рейс J45 вылетел"},
+		{"model_f32", "модель F32 в наличии"},
+		{"u_code_excluded", "код МКБ U07.1 не учитывается правилом без U"},
+		{"icd_cue_too_far", "диагноз был описан в выписке ранее в амбулаторной карте пациента, затем указан код I10"},
+		{"complaints_no_colon_cue", "жалобы клиента на головную боль"},
+		{"hyphenated_word_diagnoz", "диагноз-исключение в справочнике"},
+		{"empty_dash_diag", "Диагноз: —"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	dis := detector.FindTextMatchesWithOptions("диагноз: бронхиальная астма", map[string]bool{"SPECIAL": true})
+	if len(dis) != 0 {
+		t.Errorf("expected empty matches when SPECIAL disabled, got %+v", dis)
+	}
+}
+
+func TestCubicReviewFixes_M8(t *testing.T) {
+	// 1. Birth certificate case-insensitivity and strict Roman numeral validation.
+	lowerBirth := detector.FindTextMatches("свидетельство о рождении iv-мю № 123456")
+	if len(lowerBirth) != 1 || lowerBirth[0].EntityType != detector.EntityIDDoc || lowerBirth[0].Value != "iv-мю № 123456" {
+		t.Errorf("lowercase birth cert failed: %+v", lowerBirth)
+	}
+	if badRoman := detector.FindTextMatches("серия XXXXXX-АБ 123456"); len(badRoman) != 0 {
+		t.Errorf("expected invalid Roman series XXXXXX rejected, got %+v", badRoman)
+	}
+
+	// 2. IPv4-embedded IPv6 addresses.
+	v4inV6 := detector.FindTextMatches("подключение с ::ffff:192.0.2.1")
+	if len(v4inV6) != 1 || v4inV6[0].EntityType != detector.EntityNetID || v4inV6[0].Value != "::ffff:192.0.2.1" {
+		t.Errorf("IPv4-embedded IPv6 failed: %+v", v4inV6)
+	}
+
+	// 3. Inflected version word after IPv4 candidate.
+	if verAfter := detector.FindTextMatches("1.2.3.4 версии ПО"); len(verAfter) != 0 {
+		t.Errorf("expected '1.2.3.4 версии ПО' rejected as IPv4, got %+v", verAfter)
+	}
+
+	// 4. Hyphenated/derived words are not ICD-10 cues, and mixed-case ", Инн" cuts SPECIAL diagnosis cleanly.
+	for _, neg := range []string{"диагноз-исключение I10", "диагнозирование I10"} {
+		if got := detector.FindTextMatches(neg); len(got) != 0 {
+			t.Errorf("%q: expected no matches, got %+v", neg, got)
+		}
+	}
+	diagNoINN := detector.FindTextMatchesWithOptions("Диагноз: астма, Инн 500100732259", map[string]bool{"INN": true})
+	if len(diagNoINN) != 1 || diagNoINN[0].EntityType != detector.EntitySpecial || diagNoINN[0].Value != "астма" {
+		t.Errorf("expected SPECIAL 'астма' trimmed at mixed-case ', Инн', got %+v", diagNoINN)
 	}
 }

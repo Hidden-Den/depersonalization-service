@@ -217,3 +217,51 @@
 {"id":"clean-cities","text":"Доставка в г. Екатеринбург и г. Новосибирск","expect":[],"forbid":["г. Екатеринбург","г. Новосибирск"]}
 {"id":"clean-versions","text":"Установлена версия ПО 2.4.18 (сборка 1042)","expect":[],"forbid":["2.4.18","1042"]}
 {"id":"clean-orders","text":"Отгрузка по накладной № 45-18/2026 со склада № 3","expect":[],"forbid":["45-18/2026"]}
+{"id":"oms-plain","text":"полис ОМС 7754310891000465","expect":[{"type":"OMS","value":"7754310891000465"}]}
+{"id":"oms-grouped","text":"единый номер полиса: 7754 3108 9100 0465","expect":[{"type":"OMS","value":"7754 3108 9100 0465"}]}
+{"id":"oms-enp","text":"ЕНП № 7754-3108-9100-0465 оформлен","expect":[{"type":"OMS","value":"7754-3108-9100-0465"}]}
+{"id":"oms-beats-card","text":"полис ОМС 4532015112830366 выдан","expect":[{"type":"OMS","value":"4532015112830366"}]}
+{"id":"oms-neg-osago","text":"полис ОСАГО 1234567890123456","expect":[],"forbid":["1234567890123456"]}
+{"id":"iddoc-zagran","text":"загранпаспорт 75 1234567","expect":[{"type":"ID_DOC","value":"75 1234567"}]}
+{"id":"iddoc-zagran-full","text":"заграничный паспорт № 75 1234567","expect":[{"type":"ID_DOC","value":"75 1234567"}]}
+{"id":"iddoc-birth-cert-prefixed","text":"свидетельство о рождении IV-МЮ № 123456","expect":[{"type":"ID_DOC","value":"IV-МЮ № 123456"}]}
+{"id":"iddoc-birth-cert-bare","text":"предъявил II-АБ 654321 в кассе","expect":[{"type":"ID_DOC","value":"II-АБ 654321"}]}
+{"id":"iddoc-birth-cert-cyr","text":"выдано ІХ-СМ № 112233","expect":[{"type":"ID_DOC","value":"ІХ-СМ № 112233"}]}
+{"id":"iddoc-vu-digits","text":"ВУ 77 12 345678","expect":[{"type":"ID_DOC","value":"77 12 345678"}]}
+{"id":"iddoc-vu-letters","text":"водительское удостоверение 77 АБ 123456","expect":[{"type":"ID_DOC","value":"77 АБ 123456"}]}
+{"id":"iddoc-military","text":"военный билет АБ 1234567","expect":[{"type":"ID_DOC","value":"АБ 1234567"}]}
+{"id":"iddoc-vnzh","text":"вид на жительство 82 1234567","expect":[{"type":"ID_DOC","value":"82 1234567"}]}
+{"id":"iddoc-rvp","text":"РВП 771234567","expect":[{"type":"ID_DOC","value":"771234567"}]}
+{"id":"iddoc-passport-stays","text":"паспорт 4510 123456","expect":[{"type":"PASSPORT","value":"4510 123456"}]}
+
+{"id":"ogrnip-prefixed","text":"ОГРНИП 319774600123453","expect":[{"type":"OGRNIP","value":"319774600123453"}]}
+{"id":"ogrnip-bare-valid","text":"зарегистрирован под номером 320508100987653","expect":[{"type":"OGRNIP","value":"320508100987653"}]}
+{"id":"ogrnip-neg-ogrn13","text":"ОГРН 1027700132195","expect":[],"forbid":["1027700132195"]}
+{"id":"vehicle-plate-cyr","text":"госномер А123ВС 777","expect":[{"type":"VEHICLE","value":"А123ВС 777"}]}
+{"id":"vehicle-plate-lat","text":"машина a123bc77 у подъезда","expect":[{"type":"VEHICLE","value":"a123bc77"}]}
+{"id":"vehicle-vin","text":"VIN XTA210990Y2765432","expect":[{"type":"VEHICLE","value":"XTA210990Y2765432"}]}
+{"id":"vehicle-vin-idts","text":"идентификационный номер ТС Z94CB41BAGR123456","expect":[{"type":"VEHICLE","value":"Z94CB41BAGR123456"}]}
+{"id":"vehicle-neg-hash","text":"хэш 9F86D081884C7D659A2FEAA0C55AD015","expect":[],"forbid":["9F86D081884C7D659A2FEAA0C55AD015"]}
+{"id":"vehicle-neg-model","text":"модель А100 серии","expect":[],"forbid":["А100"]}
+
+{"id":"netid-ip-and-mac","text":"IP 192.168.10.25 и MAC 00:1A:2B:3C:4D:5E","expect":[{"type":"NET_ID","value":"192.168.10.25"},{"type":"NET_ID","value":"00:1A:2B:3C:4D:5E"}]}
+{"id":"netid-ipv4-cidr","text":"подсеть 10.20.30.0/24 выдана","expect":[{"type":"NET_ID","value":"10.20.30.0/24"}]}
+{"id":"netid-ipv6-compressed","text":"адрес 2001:db8::1 активен","expect":[{"type":"NET_ID","value":"2001:db8::1"}]}
+{"id":"netid-ipv6-zone","text":"интерфейс fe80::1%eth0","expect":[{"type":"NET_ID","value":"fe80::1%eth0"}]}
+{"id":"netid-mac-hyphen-dot","text":"шлюз 00-1A-2B-3C-4D-5E и 001A.2B3C.4D5E","expect":[{"type":"NET_ID","value":"00-1A-2B-3C-4D-5E"},{"type":"NET_ID","value":"001A.2B3C.4D5E"}]}
+{"id":"netid-neg-version","text":"версия 1.2.3.4","expect":[],"forbid":["1.2.3.4"]}
+{"id":"netid-neg-v-prefix","text":"патч v1.2.3.4","expect":[],"forbid":["1.2.3.4"]}
+{"id":"netid-neg-time","text":"в 12:30:45 начали","expect":[],"forbid":["12:30:45"]}
+{"id":"account-telegram-at","text":"telegram @ivan_petrov88","expect":[{"type":"ACCOUNT","value":"@ivan_petrov88"}]}
+{"id":"account-tme-link","text":"пишите t.me/ivan_petrov88","expect":[{"type":"ACCOUNT","value":"t.me/ivan_petrov88"}]}
+{"id":"account-vk-ok-links","text":"профили https://vk.com/id123456 и ok.ru/profile/571234567890","expect":[{"type":"ACCOUNT","value":"https://vk.com/id123456"},{"type":"ACCOUNT","value":"ok.ru/profile/571234567890"}]}
+{"id":"account-email-priority","text":"почта ivan@mail.ru","expect":[{"type":"EMAIL","value":"ivan@mail.ru"}]}
+{"id":"account-neg-short","text":"@all посмотрите","expect":[],"forbid":["@all"]}
+
+{"id":"special-diag-colon","text":"диагноз: бронхиальная астма, средней тяжести.","expect":[{"type":"SPECIAL","value":"бронхиальная астма, средней тяжести"}]}
+{"id":"special-diag-abbr-st","text":"Диагноз: гипертоническая болезнь II ст.","expect":[{"type":"SPECIAL","value":"гипертоническая болезнь II ст"}]}
+{"id":"special-diag-ds","text":"DS: хронический гастрит; рекомендована диета","expect":[{"type":"SPECIAL","value":"хронический гастрит"}]}
+{"id":"special-diag-icd-text","text":"диагноз J45.0 бронхиальная астма","expect":[{"type":"SPECIAL","value":"J45.0 бронхиальная астма"}]}
+{"id":"special-icd-mkb","text":"код по МКБ-10: F32","expect":[{"type":"SPECIAL","value":"F32"}]}
+{"id":"special-neg-flight","text":"рейс J45 вылетел","expect":[],"forbid":["J45"]}
+{"id":"special-neg-model","text":"модель F32 в наличии","expect":[],"forbid":["F32"]}

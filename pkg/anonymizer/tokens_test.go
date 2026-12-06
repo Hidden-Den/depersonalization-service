@@ -56,4 +56,22 @@ func TestTokenSession_GenerateToken_FormattingAndDLPImmunity(t *testing.T) {
 		t.Fatalf("expected [Отчество_0001], got %s", patronymic)
 	}
 
+	m8Cases := []struct {
+		typ  TokenType
+		val  string
+		want string
+	}{
+		{TokenOMS, "7754310891000465", "[ОМС_0001]"},
+		{TokenIDDoc, "75 1234567", "[Документ_0001]"},
+		{TokenOGRNIP, "304500116000157", "[ОГРНИП_0001]"},
+		{TokenVehicle, "А123ВС 777", "[Авто_0001]"},
+		{TokenNetID, "192.168.10.25", "[Сеть_0001]"},
+		{TokenAccount, "@ivan_petrov88", "[Ник_0001]"},
+		{TokenSpecial, "J45.0", "[Спец_0001]"},
+	}
+	for _, tc := range m8Cases {
+		if got := ts.GenerateToken(tc.typ, tc.val); got != tc.want {
+			t.Fatalf("GenerateToken(%s, %q) = %q, want %q", tc.typ, tc.val, got, tc.want)
+		}
+	}
 }

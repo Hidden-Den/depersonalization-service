@@ -262,3 +262,45 @@ func TestInspectPDF_SubsetFontWithToUnicode(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectPDF_TechnicalVersionsDoNotTriggerNetID(t *testing.T) {
+	lines := []string{
+		"Технический отчет, версия 1.2.3.4, патч v2.10.20.1, build 10.0.19045.1",
+		"Подпись 12:30:45 в журнале @all не считать аккаунтом",
+		"IP 192.168.10.25, MAC 00:1A:2B:3C:4D:5E, профиль t.me/ivan_petrov88",
+	}
+	pdfPath := filepath.Join(t.TempDir(), "tech_netid.pdf")
+	if err := os.WriteFile(pdfPath, buildSubsetFontPDF(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := inspector.New().Inspect(context.Background(), pdfPath)
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+
+	forbidden := map[string]bool{
+		"1.2.3.4":      true,
+		"2.10.20.1":    true,
+		"10.0.19045.1": true,
+		"12:30:45":     true,
+		"@all":         true,
+	}
+	seen := map[string]string{}
+	for _, s := range info.TextSnippets {
+		if forbidden[s.Original] {
+			t.Errorf("technical value falsely matched in PDF as %s: %q", s.Type, s.Original)
+		}
+		seen[s.Original] = s.Type
+	}
+	want := map[string]string{
+		"192.168.10.25":      "NET_ID",
+		"00:1A:2B:3C:4D:5E":  "NET_ID",
+		"t.me/ivan_petrov88": "ACCOUNT",
+	}
+	for val, typ := range want {
+		if seen[val] != typ {
+			t.Errorf("expected PDF snippet %q -> %s, got %q (all=%+v)", val, typ, seen[val], info.TextSnippets)
+		}
+	}
+}

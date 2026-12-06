@@ -65,3 +65,38 @@
 {"id":"col-m9-contact-phone","header":"Контакт","samples":["79000000001","79000000002"],"expect":"PHONE"}
 {"id":"col-m9-mixed-data","header":"Данные","samples":["ИНН 500100732259","тел 89000000001"],"expect":"FREE_TEXT"}
 {"id":"col-m9-inn10-org","header":"ИНН организаций","samples":["7707083893","7700000016"],"expect":"INN"}
+{"id":"col-oms-header","header":"Полис ОМС","samples":["7754310891000465","7754000000000123"],"expect":"OMS"}
+{"id":"col-oms-enp","header":"ЕНП","samples":["7754310891000465"],"expect":"OMS"}
+{"id":"col-oms-policy-num","header":"Номер полиса","samples":["7754310891000465"],"expect":"OMS"}
+{"id":"col-iddoc-zagran","header":"Загранпаспорт","samples":["75 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vu","header":"Водительское удостоверение","samples":["77 12 345678"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vu-short","header":"ВУ","samples":["77 АБ 123456"],"expect":"ID_DOC"}
+{"id":"col-iddoc-birth-cert","header":"Свидетельство о рождении","samples":["IV-МЮ № 123456"],"expect":"ID_DOC"}
+{"id":"col-iddoc-military","header":"Военный билет","samples":["АБ 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-vnzh","header":"Вид на жительство","samples":["82 1234567"],"expect":"ID_DOC"}
+{"id":"col-iddoc-osago","header":"Полис ОСАГО","samples":["XXX 1234567890"],"expect":"ID_DOC"}
+{"id":"col-iddoc-kasko","header":"Полис КАСКО","samples":["КАС-123456"],"expect":"ID_DOC"}
+
+{"id":"col-ogrnip-header","header":"ОГРНИП","samples":["319774600123453"],"expect":"OGRNIP"}
+{"id":"col-ogrnip-samples","header":"Рег_код","samples":["319774600123453","320508100987653"],"expect":"OGRNIP"}
+{"id":"col-ogrn-neg","header":"ОГРН","samples":["1027700132195"],"expect":"UNKNOWN"}
+{"id":"col-vehicle-plate","header":"Госномер","samples":["А123ВС 777"],"expect":"VEHICLE"}
+{"id":"col-vehicle-regsign","header":"Регистрационный знак","samples":["Е456КХ77"],"expect":"VEHICLE"}
+{"id":"col-vehicle-vin","header":"VIN","samples":["XTA210990Y2765432"],"expect":"VEHICLE"}
+
+{"id":"col-netid-ip","header":"IP-адрес","samples":["192.168.10.25"],"expect":"NET_ID"}
+{"id":"col-netid-mac","header":"MAC-адрес","samples":["00:1A:2B:3C:4D:5E"],"expect":"NET_ID"}
+{"id":"col-netid-samples","header":"Узел","samples":["10.20.30.1","2001:db8::1"],"expect":"NET_ID"}
+{"id":"col-account-telegram","header":"Telegram","samples":["@ivan_petrov88"],"expect":"ACCOUNT"}
+{"id":"col-account-vk","header":"Профиль ВК","samples":["https://vk.com/id123456"],"expect":"ACCOUNT"}
+{"id":"col-account-login-handle","header":"Логин","samples":["@ivan_petrov88","ivan_petrov"],"expect":"ACCOUNT"}
+{"id":"col-account-samples","header":"Контакты_чат","samples":["t.me/ivan_petrov88","@anna_k99"],"expect":"ACCOUNT"}
+
+{"id":"col-special-diag","header":"Диагноз","samples":["J45.0","I10"],"expect":"SPECIAL"}
+{"id":"col-special-mkb","header":"Код МКБ","samples":["J45.0","F32"],"expect":"SPECIAL"}
+{"id":"col-special-disability","header":"Группа инвалидности","samples":["II группа","нет"],"expect":"SPECIAL"}
+{"id":"col-special-health","header":"Группа здоровья","samples":["I","II"],"expect":"SPECIAL"}
+{"id":"col-special-nationality","header":"Национальность","samples":["русский"],"expect":"SPECIAL"}
+{"id":"col-special-conviction","header":"Сведения о судимости","samples":["не имеется"],"expect":"SPECIAL"}
+{"id":"col-special-date-priority","header":"Дата установления инвалидности","samples":["01.03.2022"],"expect":"DATE"}
+{"id":"col-special-complaints-freetext","header":"Жалобы клиента","samples":["Длинное обращение клиента без диагноза и персональных данных по сервису"],"expect":"FREE_TEXT"}

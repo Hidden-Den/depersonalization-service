@@ -43,6 +43,13 @@ const (
 	ColGrade
 	ColEmployeeID
 	ColFreeText
+	ColOMS
+	ColIDDoc
+	ColOGRNIP
+	ColVehicle
+	ColNetID
+	ColAccount
+	ColSpecial
 )
 
 func isNonPerson(h string) bool {
@@ -72,6 +79,20 @@ func hasWord(s, word string) bool {
 	for _, f := range fields {
 		if f == word {
 			return true
+		}
+	}
+	return false
+}
+
+func hasAnyWord(s string, words ...string) bool {
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for _, f := range fields {
+		for _, w := range words {
+			if f == w {
+				return true
+			}
 		}
 	}
 	return false
@@ -108,6 +129,36 @@ func isNumericScoreOrRating(s string) bool {
 	return false
 }
 
+func isDigitsAndSeparatorsOnly(s string) bool {
+	hasDigit := false
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			hasDigit = true
+		} else if r != ' ' && r != '\t' && r != '-' {
+			return false
+		}
+	}
+	return hasDigit
+}
+
+func isVersionHeader(header string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
+	return strings.Contains(h, "верси") || strings.Contains(h, "сборк") ||
+		hasAnyWord(h, "ver", "version", "build")
+}
+
+func isSpecialCategoryHeader(h string) bool {
+	return (strings.Contains(h, "диагноз") && !strings.Contains(h, "диагностик")) ||
+		hasWord(h, "мкб") || strings.Contains(h, "мкб-10") || strings.Contains(h, "мкб10") ||
+		strings.Contains(h, "заболеван") || strings.Contains(h, "анамнез") ||
+		strings.Contains(h, "инвалидн") ||
+		strings.Contains(h, "группа здоровья") || strings.Contains(h, "группы здоровья") ||
+		strings.Contains(h, "национальност") ||
+		strings.Contains(h, "вероисповедан") ||
+		hasAnyWord(h, "религия", "религии", "религию") || strings.Contains(h, "религиозн") ||
+		strings.Contains(h, "судимост")
+}
+
 // DetectColumnType analyzes a column header string and returns the identified PII type.
 func DetectColumnType(header string) ColumnType {
 	ct := detectColumnTypeExact(header)
@@ -129,6 +180,24 @@ func detectColumnTypeExact(header string) ColumnType {
 	h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
 	if h == "" {
 		return ColUnknown
+	}
+
+	// 0. Birth certificate header contains "рождении", so classify it before date checks
+	// unless the header explicitly asks for a date or validity period.
+	if strings.Contains(h, "свидетельств") && strings.Contains(h, "рожден") &&
+		!strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
+		!strings.Contains(h, "срок") {
+		return ColIDDoc
+	}
+
+	// 0.5. Special categories (Art. 10 152-FZ: health, nationality, religion, criminal record).
+	// Checked before Date so "Врожденное заболевание" stays SPECIAL while date-qualified
+	// headers ("Дата установления инвалидности", "Срок инвалидности") stay DATE.
+	// Complaints ("жалобы") intentionally stay FREE_TEXT via freeTextHeaderStems.
+	if !strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
+		!strings.Contains(h, "срок") && !strings.Contains(h, "жалоб") &&
+		isSpecialCategoryHeader(h) {
+		return ColSpecial
 	}
 
 	// 1. Date / Period / Validity term (checked first so that composite headers like
@@ -160,6 +229,46 @@ func detectColumnTypeExact(header string) ColumnType {
 		strings.Contains(h, "инн физлица") || strings.Contains(h, "инн сотрудника") ||
 		strings.Contains(h, "инн клиента") || strings.Contains(h, "инн организации") {
 		return ColINN
+	}
+
+	// 3.2. OGRNIP (Individual Entrepreneur registration number; 13-digit OGRN is not included)
+	if strings.Contains(h, "огрнип") || strings.Contains(h, "ogrnip") {
+		return ColOGRNIP
+	}
+
+	// 3.5. Other identity documents (checked before OMS and Passport so "загранпаспорт",
+	// "полис ОСАГО", "полис КАСКО", "серия и номер ВУ" do not fall into Passport or OMS).
+	if strings.Contains(h, "загранпаспорт") ||
+		(strings.Contains(h, "заграничн") && strings.Contains(h, "паспорт")) ||
+		(strings.Contains(h, "водительск") && strings.Contains(h, "удостовер")) ||
+		strings.Contains(h, "вод. уд") || strings.Contains(h, "вод.уд") ||
+		strings.Contains(h, "в/у") || hasWord(h, "ву") ||
+		(strings.Contains(h, "свидетельств") && strings.Contains(h, "рожден")) ||
+		(strings.Contains(h, "военн") && strings.Contains(h, "билет")) ||
+		hasWord(h, "внж") || hasWord(h, "рвп") ||
+		strings.Contains(h, "вид на жительство") ||
+		strings.Contains(h, "осаго") || strings.Contains(h, "каско") {
+		return ColIDDoc
+	}
+
+	// 3.6. OMS policy (checked before Passport so "серия и номер полиса ОМС" is ColOMS, not ColPassport).
+	// Exclude other voluntary/unrelated insurance policies (ДМС, ОСАГО, КАСКО, жизнь, имущество) unless OMS/ЕНП is explicit.
+	hasExplicitOMSCue := hasAnyWord(h, "омс", "енп") || strings.Contains(h, "полисомс")
+	hasOtherPolicyType := strings.Contains(h, "осаго") || strings.Contains(h, "каско") ||
+		hasWord(h, "дмс") || strings.Contains(h, "жизн") || strings.Contains(h, "имуществ") ||
+		strings.Contains(h, "турист")
+	if !strings.Contains(h, "осаго") && !strings.Contains(h, "каско") &&
+		(hasExplicitOMSCue || (!hasOtherPolicyType && hasAnyWord(h, "полис", "полиса", "полису", "полисом", "полисе", "полисы", "полисов"))) {
+		return ColOMS
+	}
+
+	// 3.7. Vehicle identifiers (license plates, VIN)
+	if strings.Contains(h, "госномер") || strings.Contains(h, "гос. номер") ||
+		strings.Contains(h, "гос.номер") || strings.Contains(h, "гос номер") ||
+		(hasWord(h, "номер") && hasAnyWord(h, "авто", "автомобиля", "тс")) ||
+		strings.Contains(h, "рег. знак") || strings.Contains(h, "рег.знак") ||
+		strings.Contains(h, "регистрационный знак") || hasWord(h, "vin") {
+		return ColVehicle
 	}
 
 	// 4. Passport
@@ -204,6 +313,23 @@ func detectColumnTypeExact(header string) ColumnType {
 		h == "разряд" || strings.HasPrefix(h, "разряд ") || strings.HasSuffix(h, " разряд")) &&
 		!strings.Contains(h, "должност") && !strings.Contains(h, "професси") {
 		return ColGrade
+	}
+
+	// 9.5. Network Identifiers (IP, MAC — checked before Address because "IP-адрес"/"MAC-адрес" contain "адрес")
+	if hasWord(h, "ip") || hasWord(h, "mac") ||
+		strings.Contains(h, "ip-адрес") || strings.Contains(h, "ip адрес") ||
+		strings.Contains(h, "ipv4") || strings.Contains(h, "ipv6") ||
+		strings.Contains(h, "mac-адрес") || strings.Contains(h, "mac адрес") {
+		return ColNetID
+	}
+
+	// 9.6. Messenger & social accounts ("логин" stays ColEmail unless sample values point to handles/plain logins)
+	if hasAnyWord(h, "telegram", "tg", "телеграм", "тг", "ник", "ники", "никнейм", "никнеймы", "username", "аккаунт", "аккаунта", "аккаунты", "соцсети", "соцсеть") ||
+		strings.Contains(h, "telegram") || strings.Contains(h, "телеграм") ||
+		strings.Contains(h, "никнейм") || strings.Contains(h, "username") ||
+		strings.Contains(h, "аккаунт") || strings.Contains(h, "соцсет") ||
+		strings.Contains(h, "профиль вк") || strings.Contains(h, "профиль vk") {
+		return ColAccount
 	}
 
 	// 10. Address / Location (registration, living address, city, street, region)
@@ -342,6 +468,20 @@ func ParseColumnType(s string) ColumnType {
 		return ColEmployeeID
 	case "FREE_TEXT":
 		return ColFreeText
+	case "OMS":
+		return ColOMS
+	case "ID_DOC":
+		return ColIDDoc
+	case "OGRNIP":
+		return ColOGRNIP
+	case "VEHICLE":
+		return ColVehicle
+	case "NET_ID":
+		return ColNetID
+	case "ACCOUNT":
+		return ColAccount
+	case "SPECIAL":
+		return ColSpecial
 	default:
 		return ColUnknown
 	}
@@ -380,6 +520,20 @@ func (c ColumnType) String() string {
 		return "EMPLOYEE_ID"
 	case ColFreeText:
 		return "FREE_TEXT"
+	case ColOMS:
+		return "OMS"
+	case ColIDDoc:
+		return "ID_DOC"
+	case ColOGRNIP:
+		return "OGRNIP"
+	case ColVehicle:
+		return "VEHICLE"
+	case ColNetID:
+		return "NET_ID"
+	case ColAccount:
+		return "ACCOUNT"
+	case ColSpecial:
+		return "SPECIAL"
 	default:
 		return "UNKNOWN"
 	}
@@ -626,12 +780,18 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	// When strong patterns match the sample data, data takes priority over arbitrary header names
 	// (supporting SQL query aliases, DWH columns, custom ERP/CRM headers, etc.).
 	if len(samples) > 0 {
+		skipIPv4DataFirst := isVersionHeader(header)
+
 		emailCount := 0
 		phoneCount := 0
 		dateCount := 0
 		snilsCount := 0
 		passportCount := 0
 		innCount := 0
+		ogrnipCount := 0
+		vehicleCount := 0
+		netIDCount := 0
+		accountCount := 0
 		fioCount := 0
 		addressCount := 0
 		nonEmpty := 0
@@ -651,14 +811,26 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if reDatePattern.MatchString(v) {
 				dateCount++
 			}
-			if reSNILSPattern.MatchString(v) || detector.ValidateSNILS(v) {
+			if reSNILSPattern.MatchString(v) || (isDigitsAndSeparatorsOnly(v) && detector.ValidateSNILS(v)) {
 				snilsCount++
 			}
 			if rePassportPattern.MatchString(v) {
 				passportCount++
 			}
-			if detector.ValidateINN12(v) {
+			if isDigitsAndSeparatorsOnly(v) && detector.ValidateINN12(v) {
 				innCount++
+			}
+			if isDigitsAndSeparatorsOnly(v) && detector.ValidateOGRNIP(v) {
+				ogrnipCount++
+			}
+			if detector.IsVehiclePlate(v) {
+				vehicleCount++
+			}
+			if !skipIPv4DataFirst && detector.IsNetIDSample(v) {
+				netIDCount++
+			}
+			if detector.IsAccountSample(v) {
+				accountCount++
 			}
 			if isFIOCellSample(v) {
 				fioCount++
@@ -681,8 +853,20 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if matchesColumnThreshold(innCount, nonEmpty, samples, detector.EntityINN) {
 				return ColINN
 			}
+			if matchesColumnThreshold(ogrnipCount, nonEmpty, samples, detector.EntityOGRNIP) {
+				return ColOGRNIP
+			}
 			if matchesColumnThreshold(passportCount, nonEmpty, samples, detector.EntityPassport) {
 				return ColPassport
+			}
+			if matchesColumnThreshold(vehicleCount, nonEmpty, samples, detector.EntityVehicle) {
+				return ColVehicle
+			}
+			if matchesColumnThreshold(netIDCount, nonEmpty, samples, detector.EntityNetID) {
+				return ColNetID
+			}
+			if matchesColumnThreshold(accountCount, nonEmpty, samples, detector.EntityAccount) {
+				return ColAccount
 			}
 			if matchesColumnThreshold(fioCount, nonEmpty, samples, detector.EntityFIO) {
 				return ColFIO
@@ -699,6 +883,32 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	// 2. Header-Based Analysis: If data samples didn't match structured patterns (e.g. single-word names,
 	// employee IDs, grades, or empty samples), analyze the column header.
 	ct := DetectColumnType(header)
+
+	// Reclassify "Логин"/"Login" from ColEmail to ColAccount when non-empty samples contain no emails
+	// and instead look like @handles or simple usernames. Empty samples stay ColEmail.
+	if ct == ColEmail && len(samples) > 0 {
+		hLower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
+		if strings.Contains(hLower, "логин") || strings.Contains(hLower, "login") {
+			nonEmpty := 0
+			emailSampleCount := 0
+			simpleLoginCount := 0
+			for _, s := range samples {
+				v := strings.TrimSpace(s)
+				if v == "" {
+					continue
+				}
+				nonEmpty++
+				if reEmailPattern.MatchString(v) {
+					emailSampleCount++
+				} else if detector.IsSimpleLoginSample(v) {
+					simpleLoginCount++
+				}
+			}
+			if nonEmpty > 0 && emailSampleCount == 0 && simpleLoginCount*2 >= nonEmpty {
+				ct = ColAccount
+			}
+		}
+	}
 
 	// If header heuristic identified a person name (First/Last/Patronymic/FIO), validate against samples.
 	// Columns like "Имя штатной единицы" or "Имя структурного подразделения" contain digits or org words.
@@ -775,8 +985,10 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		}) {
 			return ColFIO
 		}
-		if fb := detectFallbackColumnType(samples); fb != ColUnknown {
-			return fb
+		if !isVersionHeader(header) {
+			if fb := detectFallbackColumnType(samples); fb != ColUnknown {
+				return fb
+			}
 		}
 		if isFreeTextByContent(samples) {
 			return ColFreeText
@@ -868,6 +1080,20 @@ func ColumnTypeToTokenType(ct ColumnType) (anonymizer.TokenType, bool) {
 		return anonymizer.TokenGrade, true
 	case ColEmployeeID:
 		return anonymizer.TokenEmployeeID, true
+	case ColOMS:
+		return anonymizer.TokenOMS, true
+	case ColIDDoc:
+		return anonymizer.TokenIDDoc, true
+	case ColOGRNIP:
+		return anonymizer.TokenOGRNIP, true
+	case ColVehicle:
+		return anonymizer.TokenVehicle, true
+	case ColNetID:
+		return anonymizer.TokenNetID, true
+	case ColAccount:
+		return anonymizer.TokenAccount, true
+	case ColSpecial:
+		return anonymizer.TokenSpecial, true
 	default:
 		return "", false
 	}
@@ -904,6 +1130,20 @@ func EntityTypeToTokenType(entityType string) anonymizer.TokenType {
 		return anonymizer.TokenEmployeeID
 	case string(detector.EntityGrade):
 		return anonymizer.TokenGrade
+	case string(detector.EntityOMS):
+		return anonymizer.TokenOMS
+	case string(detector.EntityIDDoc):
+		return anonymizer.TokenIDDoc
+	case string(detector.EntityOGRNIP):
+		return anonymizer.TokenOGRNIP
+	case string(detector.EntityVehicle):
+		return anonymizer.TokenVehicle
+	case string(detector.EntityNetID):
+		return anonymizer.TokenNetID
+	case string(detector.EntityAccount):
+		return anonymizer.TokenAccount
+	case string(detector.EntitySpecial):
+		return anonymizer.TokenSpecial
 	default:
 		return anonymizer.TokenFIO
 	}

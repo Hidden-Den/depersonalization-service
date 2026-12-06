@@ -1,5 +1,12 @@
 {
   "text": {
+    "ACCOUNT": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
     "ADDRESS": {
       "precision": 1,
       "recall": 1,
@@ -24,7 +31,7 @@
     "EMAIL": {
       "precision": 1,
       "recall": 1,
-      "tp": 13,
+      "tp": 14,
       "fp": 0,
       "fn": 0
     },
@@ -35,6 +42,13 @@
       "fp": 1,
       "fn": 3
     },
+    "ID_DOC": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 10,
+      "fp": 0,
+      "fn": 0
+    },
     "INN": {
       "precision": 1,
       "recall": 1,
@@ -42,10 +56,31 @@
       "fp": 0,
       "fn": 0
     },
-    "PASSPORT": {
-      "precision": 0.6,
+    "NET_ID": {
+      "precision": 1,
       "recall": 1,
-      "tp": 6,
+      "tp": 7,
+      "fp": 0,
+      "fn": 0
+    },
+    "OGRNIP": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    "OMS": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    "PASSPORT": {
+      "precision": 0.6363636363636364,
+      "recall": 1,
+      "tp": 7,
       "fp": 4,
       "fn": 0
     },
@@ -62,9 +97,28 @@
       "tp": 5,
       "fp": 0,
       "fn": 0
+    },
+    "SPECIAL": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "VEHICLE": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
     }
   },
   "text_passing_ids": [
+    "account-email-priority",
+    "account-neg-short",
+    "account-telegram-at",
+    "account-tme-link",
+    "account-vk-ok-links",
     "addr-neg-city-dots",
     "addr-neg-city-nodots",
     "addr-neg-pr-num",
@@ -259,6 +313,33 @@
     "fio-turkic-3",
     "fio-turkic-4",
     "fio-turkic-5",
+    "iddoc-birth-cert-bare",
+    "iddoc-birth-cert-cyr",
+    "iddoc-birth-cert-prefixed",
+    "iddoc-military",
+    "iddoc-passport-stays",
+    "iddoc-rvp",
+    "iddoc-vnzh",
+    "iddoc-vu-digits",
+    "iddoc-vu-letters",
+    "iddoc-zagran",
+    "iddoc-zagran-full",
+    "netid-ip-and-mac",
+    "netid-ipv4-cidr",
+    "netid-ipv6-compressed",
+    "netid-ipv6-zone",
+    "netid-mac-hyphen-dot",
+    "netid-neg-time",
+    "netid-neg-v-prefix",
+    "netid-neg-version",
+    "ogrnip-bare-valid",
+    "ogrnip-neg-ogrn13",
+    "ogrnip-prefixed",
+    "oms-beats-card",
+    "oms-enp",
+    "oms-grouped",
+    "oms-neg-osago",
+    "oms-plain",
     "part2-ooo-fio",
     "part2-org-fio",
     "part3-moroz",
@@ -275,7 +356,20 @@
     "phone-neg-sum",
     "phone-short-prefixed-1",
     "phone-short-prefixed-2",
-    "phone-short-prefixed-3"
+    "phone-short-prefixed-3",
+    "special-diag-abbr-st",
+    "special-diag-colon",
+    "special-diag-ds",
+    "special-diag-icd-text",
+    "special-icd-mkb",
+    "special-neg-flight",
+    "special-neg-model",
+    "vehicle-neg-hash",
+    "vehicle-neg-model",
+    "vehicle-plate-cyr",
+    "vehicle-plate-lat",
+    "vehicle-vin",
+    "vehicle-vin-idts"
   ],
   "text_forbid_ids": [
     "part2-code-not-passport",
@@ -285,10 +379,14 @@
     "part2-sku-not-passport"
   ],
   "columns": {
-    "accuracy": 0.9552238805970149,
-    "correct": 64,
-    "total": 67,
+    "accuracy": 0.9696969696969697,
+    "correct": 96,
+    "total": 99,
     "passing_ids": [
+      "col-account-login-handle",
+      "col-account-samples",
+      "col-account-telegram",
+      "col-account-vk",
       "col-addr-header",
       "col-addr-samples",
       "col-author-emails",
@@ -319,12 +417,29 @@
       "col-generic-name-patr",
       "col-generic-twoword-fio",
       "col-grade",
+      "col-iddoc-birth-cert",
+      "col-iddoc-kasko",
+      "col-iddoc-military",
+      "col-iddoc-osago",
+      "col-iddoc-vnzh",
+      "col-iddoc-vu",
+      "col-iddoc-vu-short",
+      "col-iddoc-zagran",
       "col-innovator-scores",
       "col-long-nonpii",
       "col-m9-mixed-data",
+      "col-netid-ip",
+      "col-netid-mac",
+      "col-netid-samples",
       "col-nonperson-dept-sysname",
       "col-nonperson-job-title",
       "col-nonperson-staff-name",
+      "col-ogrn-neg",
+      "col-ogrnip-header",
+      "col-ogrnip-samples",
+      "col-oms-enp",
+      "col-oms-header",
+      "col-oms-policy-num",
       "col-org-dept-code",
       "col-participant",
       "col-passport-dept-code",
@@ -352,7 +467,18 @@
       "col-sep-lastname",
       "col-sep-lastname-emp",
       "col-sep-patronymic",
-      "col-status"
+      "col-special-complaints-freetext",
+      "col-special-conviction",
+      "col-special-date-priority",
+      "col-special-diag",
+      "col-special-disability",
+      "col-special-health",
+      "col-special-mkb",
+      "col-special-nationality",
+      "col-status",
+      "col-vehicle-plate",
+      "col-vehicle-regsign",
+      "col-vehicle-vin"
     ]
   }
 }
