@@ -19,6 +19,8 @@ var (
 	rePostalPattern   = regexp.MustCompile(`\b\d{6}\b`)
 	reFIOPattern      = regexp.MustCompile(`^[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:ович|евич|ич|овна|евна|ична|оглы|кызы)$`)
 	reMockFIOPattern  = regexp.MustCompile(`^(?i:фио|fio)\s*\d+$`)
+	reDeptCodeSample  = regexp.MustCompile(`^\d{3}-\d{3}$`)
+	reLatinFIOPattern = regexp.MustCompile(`^[A-Z][a-z]+(?:-[A-Z][a-z]+)?(?:\s+[A-Z][a-z]+(?:-[A-Z][a-z]+)?){1,2}$`)
 )
 
 // ColumnType defines the detected or specified PII type for a column.
@@ -51,14 +53,16 @@ func isNonPerson(h string) bool {
 		"систем", "объект", "тип", "вид", "категор", "статус",
 		"код", "номер", "id", "файла", "документ", "сервер",
 		"папк", "учетн", "обособлен", "узел", "маркер",
-		"семейств", "уровен",
+		"семейств", "уровен", "количеств", "число",
+		"company", "organization", "organisation", "department",
+		"position", "status", "category", "system", "device",
 	}
 	for _, kw := range nonPersonKeywords {
 		if strings.Contains(h, kw) {
 			return true
 		}
 	}
-	return false
+	return hasWord(h, "type") || hasWord(h, "code") || hasWord(h, "number")
 }
 
 func hasWord(s, word string) bool {
@@ -161,7 +165,8 @@ func detectColumnTypeExact(header string) ColumnType {
 	// 4. Passport
 	if strings.Contains(h, "паспорт") || strings.Contains(h, "passport") ||
 		strings.Contains(h, "серия и номер") || strings.Contains(h, "серия номер") ||
-		strings.Contains(h, "дул") {
+		strings.Contains(h, "дул") ||
+		strings.Contains(h, "кем выдан") || strings.Contains(h, "выдавший документ") {
 		return ColPassport
 	}
 
@@ -229,11 +234,11 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColPatronymic
 	}
 
-	// Full FIO (checked before First Name so "полное имя" or "full name" is classified as ColFIO)
+	// Full FIO (checked before First Name so "полное имя", "full name", "contact name" classify as ColFIO)
 	if strings.Contains(h, "фио") || strings.Contains(h, "ф.и.о") || strings.Contains(h, "fio") {
 		return ColFIO
 	}
-	if (strings.Contains(h, "полное имя") || strings.Contains(h, "full name")) && !isNonPerson(h) {
+	if (strings.Contains(h, "полное имя") || strings.Contains(h, "full name") || strings.Contains(h, "contact name")) && !isNonPerson(h) {
 		return ColFIO
 	}
 
@@ -245,23 +250,12 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColFirstName
 	}
 
-	// Role/Person nouns: check they are not job titles, statuses, departments, IDs, categories, or competency sentences
-	leaf := h
-	if idx := strings.LastIndex(h, " / "); idx >= 0 {
-		leaf = strings.TrimSpace(h[idx+3:])
-	}
-
-	if strings.Contains(leaf, "клиент") || strings.Contains(leaf, "сотрудник") ||
-		strings.Contains(leaf, "пациент") || strings.Contains(leaf, "работник") ||
-		strings.Contains(leaf, "физлицо") || strings.Contains(leaf, "физ. лицо") ||
-		strings.Contains(leaf, "учащ") || strings.Contains(leaf, "пользовател") ||
-		strings.Contains(leaf, "автор") || strings.Contains(leaf, "создател") ||
-		strings.Contains(leaf, "куратор") || strings.Contains(leaf, "инициатор") ||
-		strings.Contains(leaf, "владелец") || strings.Contains(leaf, "участник") ||
-		strings.Contains(leaf, "участниц") || strings.Contains(leaf, "кандидат") ||
-		strings.Contains(leaf, "респондент") || strings.Contains(leaf, "тестируем") ||
-		strings.Contains(leaf, "обучающ") || strings.Contains(leaf, "слушател") ||
-		((hasWord(leaf, "персона") || hasWord(leaf, "персоны")) && !strings.Contains(leaf, "персонал") && !strings.Contains(leaf, "персональн")) {
+	// Role/Person nouns: check they are not job titles, statuses, departments, IDs, categories, or competency sentences.
+	// Note: bare "name" without qualifier stays ColUnknown here so "Product name" never triggers FIO;
+	// DetectColumnTypeWithSamples promotes bare "name" to ColFIO when samples look like person names.
+	leaf := headerLeafLower(header)
+	hasRole := hasPersonRoleHeader(leaf)
+	if hasRole {
 		if !isNonPerson(leaf) && !isCompetencySentence(leaf) {
 			return ColFIO
 		}
@@ -275,6 +269,37 @@ func detectColumnTypeExact(header string) ColumnType {
 	}
 
 	return ColUnknown
+}
+
+func headerLeafLower(header string) string {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
+	if idx := strings.LastIndex(h, " / "); idx >= 0 {
+		if tail := strings.TrimSpace(h[idx+3:]); tail != "" {
+			return tail
+		}
+	}
+	return h
+}
+
+func hasPersonRoleHeader(leaf string) bool {
+	for _, stem := range detector.PersonRoleStems {
+		if strings.Contains(leaf, stem) {
+			if stem == "ответственн" && strings.Contains(leaf, "ответственност") {
+				continue
+			}
+			return true
+		}
+	}
+	if (hasWord(leaf, "персона") || hasWord(leaf, "персоны")) &&
+		!strings.Contains(leaf, "персонал") && !strings.Contains(leaf, "персональн") {
+		return true
+	}
+	for _, rw := range []string{"customer", "employee", "person", "owner", "assignee", "manager"} {
+		if hasWord(leaf, rw) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseColumnType converts string representation to ColumnType.
@@ -432,6 +457,84 @@ func isAddressSample(v string) bool {
 	return false
 }
 
+func isFIOCellSample(v string) bool {
+	if reFIOPattern.MatchString(v) || reMockFIOPattern.MatchString(v) {
+		return true
+	}
+	if isSampleObviouslyNotPersonName(v) {
+		return false
+	}
+	if detector.IsNameSurnameValid(v) || detector.IsNamePatronymicValid(v) {
+		return true
+	}
+	matches := detector.FindTextMatches(v)
+	return len(matches) == 1 && matches[0].EntityType == detector.EntityFIO &&
+		matches[0].Start == 0 && matches[0].End == len(v)
+}
+
+func isLatinPersonName(v string) bool {
+	if isSampleObviouslyNotPersonName(v) {
+		return false
+	}
+	return reLatinFIOPattern.MatchString(v)
+}
+
+func samplesContainCompetingPII(samples []string, primary detector.EntityType) bool {
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		matches := detector.FindTextMatches(v)
+		if len(matches) == 0 {
+			continue
+		}
+		hasPrimary := false
+		for _, m := range matches {
+			if normalizeEntityCategory(m.EntityType) == primary {
+				hasPrimary = true
+				break
+			}
+		}
+		if !hasPrimary {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesColumnThreshold(count, nonEmpty int, samples []string, category detector.EntityType) bool {
+	if count == 0 || nonEmpty == 0 {
+		return false
+	}
+	if count >= 3 {
+		return true
+	}
+	if count*2 < nonEmpty {
+		return false
+	}
+	if count < nonEmpty && samplesContainCompetingPII(samples, category) {
+		return false
+	}
+	return true
+}
+
+func hasMatchingSampleRatio(samples []string, matchFn func(string) bool) bool {
+	nonEmpty := 0
+	matched := 0
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		nonEmpty++
+		if matchFn(v) {
+			matched++
+		}
+	}
+	return nonEmpty > 0 && matched > 0 && (matched*2 >= nonEmpty || matched >= 3)
+}
+
 // DetectColumnTypeWithSamples checks sample cell values (data-first) and header string to classify the column.
 func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	if IsFreeTextHeader(header) {
@@ -477,7 +580,7 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if detector.ValidateINN12(v) {
 				innCount++
 			}
-			if reFIOPattern.MatchString(v) || reMockFIOPattern.MatchString(v) {
+			if isFIOCellSample(v) {
 				fioCount++
 			}
 			if isAddressSample(v) {
@@ -486,28 +589,28 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		}
 
 		if nonEmpty > 0 {
-			if emailCount > 0 && (emailCount*2 >= nonEmpty || emailCount >= 3) {
+			if matchesColumnThreshold(emailCount, nonEmpty, samples, detector.EntityEmail) {
 				return ColEmail
 			}
-			if phoneCount > 0 && (phoneCount*2 >= nonEmpty || phoneCount >= 3) {
+			if matchesColumnThreshold(phoneCount, nonEmpty, samples, detector.EntityPhone) {
 				return ColPhone
 			}
-			if snilsCount > 0 && (snilsCount*2 >= nonEmpty || snilsCount >= 3) {
+			if matchesColumnThreshold(snilsCount, nonEmpty, samples, detector.EntitySNILS) {
 				return ColSNILS
 			}
-			if innCount > 0 && (innCount*2 >= nonEmpty || innCount >= 3) {
+			if matchesColumnThreshold(innCount, nonEmpty, samples, detector.EntityINN) {
 				return ColINN
 			}
-			if passportCount > 0 && (passportCount*2 >= nonEmpty || passportCount >= 3) {
+			if matchesColumnThreshold(passportCount, nonEmpty, samples, detector.EntityPassport) {
 				return ColPassport
 			}
-			if fioCount > 0 && (fioCount*2 >= nonEmpty || fioCount >= 3) {
+			if matchesColumnThreshold(fioCount, nonEmpty, samples, detector.EntityFIO) {
 				return ColFIO
 			}
-			if addressCount > 0 && (addressCount*2 >= nonEmpty || addressCount >= 3) {
+			if matchesColumnThreshold(addressCount, nonEmpty, samples, detector.EntityAddress) {
 				return ColAddress
 			}
-			if dateCount > 0 && (dateCount*2 >= nonEmpty || dateCount >= 3) {
+			if matchesColumnThreshold(dateCount, nonEmpty, samples, detector.EntityDate) {
 				return ColDate
 			}
 		}
@@ -581,8 +684,23 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		}
 	}
 
-	if ct == ColUnknown && isFreeTextByContent(samples) {
-		return ColFreeText
+	if ct == ColUnknown {
+		leaf := headerLeafLower(header)
+		if (strings.Contains(strings.ToLower(header), "код подразделения") || strings.Contains(leaf, "код подразделения")) &&
+			hasMatchingSampleRatio(samples, reDeptCodeSample.MatchString) {
+			return ColPassport
+		}
+		if leaf == "name" && hasMatchingSampleRatio(samples, func(v string) bool {
+			return isFIOCellSample(v) || isLatinPersonName(v)
+		}) {
+			return ColFIO
+		}
+		if fb := detectFallbackColumnType(samples); fb != ColUnknown {
+			return fb
+		}
+		if isFreeTextByContent(samples) {
+			return ColFreeText
+		}
 	}
 
 	return ct

@@ -262,3 +262,79 @@ func TestDetectColumnType_ParticipantAndCompetencies(t *testing.T) {
 		t.Errorf("expected ColDate for date header with serials, got %v", got)
 	}
 }
+
+func TestWRK162_TablesAndFallbackPass(t *testing.T) {
+	tests := []struct {
+		name    string
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"role_responsible_initials", "Ответственный", []string{"Петров И.С.", "Сидорова А.А."}, ColFIO},
+		{"role_executor_twoword", "Исполнитель", []string{"Петров Иван", "Сидорова Анна"}, ColFIO},
+		{"role_manager_with_fio", "Менеджер", []string{"Волков Дмитрий", "Орлова Мария"}, ColFIO},
+		{"role_manager_single_surname", "Менеджер", []string{"Волков", "Орлова"}, ColFIO},
+		{"role_manager_disqualified_nonperson", "Менеджер", []string{"Менеджер по продажам", "Руководитель отдела"}, ColUnknown},
+		{"role_guard_responsibility_zone", "Зона ответственности", []string{"Москва", "Тверь"}, ColUnknown},
+		{"role_en_name_persons", "Name", []string{"Ivan Petrov", "Anna Smirnova"}, ColFIO},
+		{"role_en_name_3words", "Name", []string{"John Fitzgerald Kennedy", "Mary Jane Watson"}, ColFIO},
+		{"role_en_name_empty_safe", "Name", nil, ColUnknown},
+		{"role_en_product_name", "Product name", []string{"Чайник Bosch", "Утюг Philips"}, ColUnknown},
+		{"role_en_full_name", "Full name", []string{"Ivan Petrov", "Anna Smirnova"}, ColFIO},
+		{"role_en_contact_name", "Contact name", []string{"Dmitry Sokolov", "Elena Morozova"}, ColFIO},
+		{"role_en_customer", "Customer", []string{"ООО Ромашка"}, ColUnknown},
+		{"role_en_customer_header_only", "Customer", nil, ColFIO},
+		{"role_en_employee", "Employee", nil, ColFIO},
+		{"role_en_person", "Person", nil, ColFIO},
+		{"role_en_owner", "Owner", nil, ColFIO},
+		{"role_en_assignee", "Assignee", []string{"Petr Sidorov", "Olga Orlova"}, ColFIO},
+		{"generic_caps_fio", "col1", []string{"ИВАНОВ ИВАН ИВАНОВИЧ", "ПЕТРОВА АННА СЕРГЕЕВНА"}, ColFIO},
+		{"generic_mixed_caps_fio", "col1b", []string{"ИВАНОВ Иван Иванович", "ПЕТРОВА Анна Сергеевна"}, ColFIO},
+		{"generic_twoword_fio", "col2", []string{"Иванов Иван", "Петрова Анна"}, ColFIO},
+		{"generic_initials_after", "col3", []string{"Петров И.С.", "Иванова Е.А."}, ColFIO},
+		{"generic_initials_before", "col3b", []string{"И.С. Петров", "Е.А. Иванова"}, ColFIO},
+		{"generic_name_patronymic", "col4", []string{"Анна Сергеевна", "Иван Петрович"}, ColFIO},
+		{"generic_turkic_fio", "col5", []string{"Мамедов Рашид Али оглы", "Алиева Лейла Гасан кызы"}, ColFIO},
+		{"fallback_contacts_mixed", "Контакты", []string{"тел. +7 (900) 000-00-01", "ivan@example.ru"}, ColFreeText},
+		{"fallback_single_cat_birthyear", "Поле_Д", []string{"1985 г.р.", "1990 г. р."}, ColDate},
+		{"fallback_single_cat_city_phone", "Поле_Т", []string{"(495) 123-45-67", "(8352) 12-34-56"}, ColPhone},
+		{"fallback_single_cat_village_addr", "Поле_А", []string{"с. Ивановка, ул. Новая, д. 5", "д. Березовка, ул. Садовая, д. 12"}, ColAddress},
+		{"fallback_low_coverage_freetext", "Запись", []string{"Доставить клиенту Иванов Иван завтра", "Получатель Петрова Анна ждёт звонка"}, ColFreeText},
+		{"passport_issued_by", "Кем выдан", []string{"ОУФМС России по г. Москве"}, ColPassport},
+		{"passport_issuing_org", "Орган, выдавший документ", []string{"ГУ МВД России по Московской области"}, ColPassport},
+		{"passport_dept_code_ok", "Код подразделения", []string{"770-001", "500-112"}, ColPassport},
+		{"passport_dept_code_org", "Код подразделения", []string{"D-12", "ОТД-5"}, ColUnknown},
+		{"status_nonpii", "Статус", []string{"Активен", "Закрыт"}, ColUnknown},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DetectColumnTypeWithSamples(tc.header, tc.samples)
+			if got != tc.want {
+				t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want %v", tc.header, tc.samples, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWRK162_ExplicitOverrideWinsOverFallback(t *testing.T) {
+	headers := []string{"Контакты", "Исполнитель", "Поле"}
+	sampleRows := [][]string{
+		{"тел. +7 (900) 000-00-01", "Петров Иван", "1985 г.р."},
+		{"ivan@example.ru", "Сидорова Анна", "1990 г. р."},
+	}
+	opts := map[string]interface{}{
+		"columns": map[string]string{
+			"Контакты":    "UNKNOWN",
+			"Исполнитель": "NONE",
+			"Поле":        "FREE_TEXT",
+		},
+	}
+	got := ResolveColumnTypesWithSamples(headers, sampleRows, opts)
+	want := []ColumnType{ColUnknown, ColUnknown, ColFreeText}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("col %d (%q): got %v, want %v", i, headers[i], got[i], want[i])
+		}
+	}
+}
