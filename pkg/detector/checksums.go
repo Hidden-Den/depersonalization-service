@@ -3,7 +3,10 @@ package detector
 import (
 	"strconv"
 	"strings"
+	"time"
 )
+
+var nowFunc = time.Now
 
 // CleanDigits extracts only ASCII decimal digit characters from s.
 func CleanDigits(s string) string {
@@ -148,4 +151,30 @@ func ValidateOGRNIP(ogrnip string) bool {
 		rem = (rem*10 + int64(digits[i]-'0')) % 13
 	}
 	return int64(digits[14]-'0') == rem%10
+}
+
+// ValidatePassportSeries checks a 4-digit Russian internal passport series:
+// the first two digits (OKATO region code) must not be "00", and the last two
+// digits (blank issue year) must be 97..current for 1997-1999, or 97..99 or 00..current from 2000 on.
+func ValidatePassportSeries(series string) bool {
+	digits := cleanDigits(series)
+	if len(digits) != 4 {
+		return false
+	}
+	if digits[:2] == "00" {
+		return false
+	}
+	yy, err := strconv.Atoi(digits[2:])
+	if err != nil {
+		return false
+	}
+	year := nowFunc().Year()
+	if year < 1997 {
+		return false
+	}
+	curYY := year % 100
+	if year < 2000 {
+		return yy >= 97 && yy <= curYY
+	}
+	return (yy >= 97 && yy <= 99) || (yy >= 0 && yy <= curYY)
 }

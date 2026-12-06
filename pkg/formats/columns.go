@@ -12,10 +12,11 @@ import (
 
 var (
 	reEmailPattern    = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
-	rePhonePattern    = regexp.MustCompile(`^(?:\+7|8)?[\s\-\(]*\d{3}[\s\-\)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}$`)
+	rePhonePattern    = regexp.MustCompile(`^(?:\+?7|8)[\s\-\.]*(?:\(\d{3}\)|\d{3})[\s\-\.]*\d{3}[\s\-\.]*\d{2}[\s\-\.]*\d{2}$`)
 	reDatePattern     = regexp.MustCompile(`^\d{2}[./-]\d{2}[./-]\d{4}(?:[\sT]\d{2}:\d{2}(?::\d{2})?)?$|^\d{4}[./-]\d{2}[./-]\d{2}(?:[\sT]\d{2}:\d{2}(?::\d{2})?)?$`)
-	reSNILSPattern    = regexp.MustCompile(`^\d{3}[-\s]\d{3}[-\s]\d{3}[-\s]\d{2}$|^\d{11}$`)
-	rePassportPattern = regexp.MustCompile(`^\d{4}\s+\d{6}$|^\d{10}$`)
+	reSNILSPattern    = regexp.MustCompile(`^\d{3}[-\s]\d{3}[-\s]\d{3}[-\s]\d{2}$`)
+	rePassportPattern = regexp.MustCompile(`^\d{4}[\s\-]+(?:№\s*)?\d{6}$`)
+	reBare10Digits    = regexp.MustCompile(`^\d{10}$`)
 	rePostalPattern   = regexp.MustCompile(`\b\d{6}\b`)
 	reFIOPattern      = regexp.MustCompile(`^[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:ович|евич|ич|овна|евна|ична|оглы|кызы)$`)
 	reMockFIOPattern  = regexp.MustCompile(`^(?i:фио|fio)\s*\d+$`)
@@ -129,12 +130,12 @@ func isNumericScoreOrRating(s string) bool {
 	return false
 }
 
-func isDigitsAndSeparatorsOnly(s string) bool {
+func isPureNumber(s string) bool {
 	hasDigit := false
 	for _, r := range s {
 		if r >= '0' && r <= '9' {
 			hasDigit = true
-		} else if r != ' ' && r != '\t' && r != '-' {
+		} else if r != ' ' && r != '\t' && r != '-' && r != '№' && r != '(' && r != ')' && r != '+' {
 			return false
 		}
 	}
@@ -188,6 +189,13 @@ func detectColumnTypeExact(header string) ColumnType {
 		!strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
 		!strings.Contains(h, "срок") {
 		return ColIDDoc
+	}
+
+	// 0.2. Birthplace header contains "рожд", so classify it as Address before date checks
+	// unless the header explicitly asks for a date.
+	if strings.Contains(h, "место") && strings.Contains(h, "рожд") &&
+		!strings.Contains(h, "дата") && !strings.Contains(h, "date") {
+		return ColAddress
 	}
 
 	// 0.5. Special categories (Art. 10 152-FZ: health, nationality, religion, criminal record).
@@ -737,11 +745,40 @@ func samplesContainCompetingPII(samples []string, primary detector.EntityType) b
 	return false
 }
 
+func hasSignificantCompetingPII(samples []string, primary detector.EntityType, nonEmpty int) bool {
+	competing := make(map[detector.EntityType]int)
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		matches := detector.FindTextMatches(v)
+		if len(matches) == 0 {
+			continue
+		}
+		seenInCell := make(map[detector.EntityType]bool)
+		for _, m := range matches {
+			cat := normalizeEntityCategory(m.EntityType)
+			if cat != primary && !seenInCell[cat] {
+				seenInCell[cat] = true
+				competing[cat]++
+				if competing[cat]*5 >= nonEmpty {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func matchesColumnThreshold(count, nonEmpty int, samples []string, category detector.EntityType) bool {
 	if count == 0 || nonEmpty == 0 {
 		return false
 	}
 	if count >= 3 {
+		if count < nonEmpty && hasSignificantCompetingPII(samples, category, nonEmpty) {
+			return false
+		}
 		return true
 	}
 	if count*2 < nonEmpty {
@@ -805,22 +842,36 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if reEmailPattern.MatchString(v) {
 				emailCount++
 			}
-			if rePhonePattern.MatchString(v) {
+			isBare11ValidSNILS := len(v) == 11 && isPureNumber(v) && detector.ValidateSNILS(v) &&
+				!strings.HasPrefix(v, "79") && !strings.HasPrefix(v, "89")
+			if rePhonePattern.MatchString(v) && !isBare11ValidSNILS {
 				phoneCount++
 			}
 			if reDatePattern.MatchString(v) {
 				dateCount++
 			}
-			if reSNILSPattern.MatchString(v) || (isDigitsAndSeparatorsOnly(v) && detector.ValidateSNILS(v)) {
+			pure := isPureNumber(v)
+			digits := ""
+			if pure {
+				digits = detector.CleanDigits(v)
+			}
+			if reSNILSPattern.MatchString(v) || (pure && len(digits) == 11 && detector.ValidateSNILS(v)) {
 				snilsCount++
 			}
-			if rePassportPattern.MatchString(v) {
+			if reBare10Digits.MatchString(v) {
+				if detector.ValidateINN10(v) {
+					innCount++
+				}
+				if detector.ValidatePassportSeries(v[:4]) {
+					passportCount++
+				}
+			} else if pure && rePassportPattern.MatchString(v) && len(digits) == 10 && detector.ValidatePassportSeries(digits[:4]) {
 				passportCount++
 			}
-			if isDigitsAndSeparatorsOnly(v) && detector.ValidateINN12(v) {
+			if pure && detector.ValidateINN12(v) {
 				innCount++
 			}
-			if isDigitsAndSeparatorsOnly(v) && detector.ValidateOGRNIP(v) {
+			if pure && detector.ValidateOGRNIP(v) {
 				ogrnipCount++
 			}
 			if detector.IsVehiclePlate(v) {
@@ -850,13 +901,30 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if matchesColumnThreshold(snilsCount, nonEmpty, samples, detector.EntitySNILS) {
 				return ColSNILS
 			}
-			if matchesColumnThreshold(innCount, nonEmpty, samples, detector.EntityINN) {
+			innOK := matchesColumnThreshold(innCount, nonEmpty, samples, detector.EntityINN)
+			passOK := matchesColumnThreshold(passportCount, nonEmpty, samples, detector.EntityPassport)
+			if innOK && passOK {
+				if passportCount > innCount {
+					return ColPassport
+				}
+				if innCount > passportCount {
+					return ColINN
+				}
+				switch DetectColumnType(header) {
+				case ColPassport:
+					return ColPassport
+				case ColPhone:
+					return ColPhone
+				}
+				return ColINN
+			}
+			if innOK {
 				return ColINN
 			}
 			if matchesColumnThreshold(ogrnipCount, nonEmpty, samples, detector.EntityOGRNIP) {
 				return ColOGRNIP
 			}
-			if matchesColumnThreshold(passportCount, nonEmpty, samples, detector.EntityPassport) {
+			if passOK {
 				return ColPassport
 			}
 			if matchesColumnThreshold(vehicleCount, nonEmpty, samples, detector.EntityVehicle) {
@@ -941,9 +1009,11 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 				continue
 			}
 			nonEmpty++
-			digits := detector.CleanDigits(v)
-			if (len(digits) == 10 || len(digits) == 12) && (detector.ValidateINN12(v) || len(digits) == 10) {
-				validINNCount++
+			if isPureNumber(v) {
+				digits := detector.CleanDigits(v)
+				if (len(digits) == 10 || len(digits) == 12) && (detector.ValidateINN12(v) || len(digits) == 10) {
+					validINNCount++
+				}
 			}
 		}
 		if nonEmpty > 0 && validINNCount == 0 {

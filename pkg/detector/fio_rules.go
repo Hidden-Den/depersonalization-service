@@ -181,20 +181,99 @@ func hasFirstNameOrPatronymic(s string) bool {
 	return false
 }
 
+var salutationWords = map[string]bool{
+	"уважаемый": true, "уважаемая": true, "уважаемое": true, "уважаемые": true,
+	"уважаемого": true, "уважаемому": true, "уважаемым": true, "уважаемом": true,
+	"уважаемой": true, "уважаемую": true, "уважаемою": true,
+	"уважаемых": true, "уважаемыми": true,
+	"многоуважаемый": true, "многоуважаемая": true, "многоуважаемое": true, "многоуважаемые": true,
+	"многоуважаемого": true, "многоуважаемому": true, "многоуважаемым": true, "многоуважаемом": true,
+	"многоуважаемой": true, "многоуважаемую": true, "многоуважаемою": true,
+	"многоуважаемых": true, "многоуважаемыми": true,
+	"дорогой": true, "дорогая": true, "дорогое": true, "дорогие": true,
+	"дорогого": true, "дорогому": true, "дорогим": true, "дорогом": true,
+	"дорогую": true, "дорогою": true, "дорогих": true, "дорогими": true,
+	"господин": true, "господина": true, "господину": true, "господином": true, "господине": true,
+	"господа": true, "господ": true, "господам": true, "господами": true, "господах": true,
+	"госпожа": true, "госпожи": true, "госпоже": true, "госпожу": true, "госпожой": true, "госпожою": true,
+	"госпожей": true, "госпожею": true,
+	"г-н": true, "г-на": true, "г-ну": true, "г-ном": true, "г-не": true,
+	"г-жа": true, "г-жи": true, "г-же": true, "г-жу": true, "г-жой": true, "г-жою": true,
+}
+
+func isSalutationWord(word string) bool {
+	norm := normalizeYo(strings.Trim(word, ".,:;!?\"'()[]{} \t\u00a0"))
+	return salutationWords[norm]
+}
+
+// stripLeadingSalutations removes leading salutation words ("Уважаемый", "Г-н", ...)
+// separated by horizontal whitespace, returning the remaining substring and its byte offset.
+func stripLeadingSalutations(val string) (string, int) {
+	offset := 0
+	for offset < len(val) {
+		rest := val[offset:]
+		wordEnd := len(rest)
+		for i, r := range rest {
+			if r == ' ' || r == '\t' || r == '\u00a0' {
+				wordEnd = i
+				break
+			}
+		}
+		word := rest[:wordEnd]
+		if !isSalutationWord(word) {
+			break
+		}
+		if wordEnd == len(rest) {
+			return "", offset + wordEnd
+		}
+		nextStart := wordEnd
+		for nextStart < len(rest) {
+			r, size := utf8.DecodeRuneInString(rest[nextStart:])
+			if r != ' ' && r != '\t' && r != '\u00a0' {
+				break
+			}
+			nextStart += size
+		}
+		offset += nextStart
+	}
+	return val[offset:], offset
+}
+
+func fioHasInitialsOrPatronymic(val string) bool {
+	if _, _, dotCount, _, ok := splitInitialsMatch(val); ok && dotCount > 0 {
+		return true
+	}
+	tc := titleCaseCyrillicText(val)
+	for _, w := range strings.Fields(tc) {
+		if IsPatronymicForm(w) {
+			return true
+		}
+		switch strings.ToLower(w) {
+		case "оглы", "кызы", "уулу", "улы", "гызы":
+			return true
+		}
+	}
+	return false
+}
+
 // IsRolePrefixedFIOValid checks 2-3 capitalized words after a role prefix,
 // allowing non-morphological surnames when paired with a dictionary given name or patronymic.
+// A 3-word match requires a patronymic so "роль + Организация + Имя Фамилия" is not fused.
 func IsRolePrefixedFIOValid(s string) bool {
 	parts := strings.Fields(s)
 	if len(parts) < 2 || len(parts) > 3 {
 		return false
 	}
 	for _, p := range parts {
-		if isPersonRoleWord(p) {
+		if isPersonRoleWord(p) || isSalutationWord(p) || (!IsFirstNameForm(p) && nonFIOKeywords[strings.ToUpper(p)]) {
 			return false
 		}
 	}
 	if !IsFIOValid(s) {
 		return false
+	}
+	if len(parts) == 3 {
+		return IsPatronymicForm(parts[1]) || IsPatronymicForm(parts[2])
 	}
 	return hasFirstNameOrPatronymic(s)
 }
@@ -211,7 +290,7 @@ func IsRolePrefixedInitialsValid(s string) bool {
 			return false
 		}
 	}
-	if isPersonRoleWord(surname) {
+	if isPersonRoleWord(surname) || isSalutationWord(surname) {
 		return false
 	}
 	surUpper := strings.ToUpper(surname)
@@ -238,7 +317,7 @@ func IsTurkicFIOValid(s string) bool {
 	default:
 		return false
 	}
-	if isPersonRoleWord(parts[0]) {
+	if isPersonRoleWord(parts[0]) || isSalutationWord(parts[0]) {
 		return false
 	}
 	return IsFIOValid(strings.Join(parts[:3], " "))

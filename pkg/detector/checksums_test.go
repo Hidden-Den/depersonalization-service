@@ -1,6 +1,9 @@
 package detector
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSNILSValidation(t *testing.T) {
 	// Valid SNILS with correct modulo 101 checksum
@@ -123,5 +126,64 @@ func TestOGRNIPValidation(t *testing.T) {
 		if ValidateOGRNIP(inv) {
 			t.Fatalf("expected %q to be invalid OGRNIP", inv)
 		}
+	}
+}
+
+func TestValidatePassportSeries(t *testing.T) {
+	origNow := nowFunc
+	t.Cleanup(func() { nowFunc = origNow })
+	nowFunc = func() time.Time {
+		return time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	}
+
+	valid := []string{"4510", "45 10", "4597", "4599", "4500", "4526", "0105"}
+	for _, s := range valid {
+		if !ValidatePassportSeries(s) {
+			t.Errorf("ValidatePassportSeries(%q) = false, want true", s)
+		}
+	}
+
+	invalid := []string{"", "451", "45101", "0099", "0010", "4527", "1234", "4596", "4534"}
+	for _, s := range invalid {
+		if ValidatePassportSeries(s) {
+			t.Errorf("ValidatePassportSeries(%q) = true, want false", s)
+		}
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(2030, 1, 15, 0, 0, 0, 0, time.UTC)
+	}
+	if !ValidatePassportSeries("4529") {
+		t.Errorf("expected 4529 valid in 2030")
+	}
+	if ValidatePassportSeries("4531") {
+		t.Errorf("expected 4531 invalid in 2030")
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(1998, 6, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if !ValidatePassportSeries("4597") || !ValidatePassportSeries("4598") {
+		t.Errorf("expected 4597 and 4598 valid in 1998")
+	}
+	if ValidatePassportSeries("4599") || ValidatePassportSeries("4500") {
+		t.Errorf("expected 4599 and 4500 invalid in 1998")
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if !ValidatePassportSeries("4599") || !ValidatePassportSeries("4500") {
+		t.Errorf("expected 4599 and 4500 valid in 2000")
+	}
+	if ValidatePassportSeries("4501") {
+		t.Errorf("expected 4501 invalid in 2000")
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(1996, 12, 31, 0, 0, 0, 0, time.UTC)
+	}
+	if ValidatePassportSeries("4597") {
+		t.Errorf("expected 4597 invalid in 1996")
 	}
 }

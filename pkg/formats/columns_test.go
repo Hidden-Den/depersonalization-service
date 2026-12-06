@@ -564,3 +564,39 @@ func TestCubicReviewFixes_ColumnsM8(t *testing.T) {
 		}
 	}
 }
+
+func TestWRK171_ColumnTypesAndMixed(t *testing.T) {
+	tests := []struct {
+		name    string
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"phone_7_no_plus", "Контакт", []string{"79000000001", "79000000002"}, ColPhone},
+		{"phone_7_dotted", "Контакт", []string{"7.900.000.00.01", "8.900.000.00.02"}, ColPhone},
+		{"birthplace_address", "Место рождения", []string{"г. Москва", "г. Тула"}, ColAddress},
+		{"birth_cert_id_doc", "Свидетельство о рождении", []string{"IV-МЮ 123456"}, ColIDDoc},
+		{"mixed_inn_and_phone_text", "Данные", []string{"ИНН 500100732259", "тел 89000000001"}, ColFreeText},
+		{"mixed_20pct_threshold", "Данные", []string{"ИНН 500100732259", "тел 89000000001", "договор", "оплата", "акт"}, ColFreeText},
+		{"mixed_3_email_3_phone", "Контакты", []string{"a@example.ru", "b@example.ru", "c@example.ru", "79000000001", "79000000002", "79000000003"}, ColFreeText},
+		{"inn10_org_header", "ИНН организации", []string{"7707083893", "7700000016"}, ColINN},
+		{"inn10_bare_no_header", "col", []string{"7707083893", "7700000016"}, ColINN},
+		{"passport10_bare_valid_series", "col", []string{"4510123456", "4511654321"}, ColPassport},
+		{"digits10_invalid_both", "col", []string{"1234567890", "0099123456"}, ColUnknown},
+		{"snils11_valid_checksum", "col", []string{"11223344595"}, ColSNILS},
+		{"snils11_invalid_checksum", "col", []string{"12345678901"}, ColUnknown},
+		{"snils_formatted_no_checksum", "col", []string{"123-456-789 01"}, ColSNILS},
+		{"snils11_starts_with_7_valid", "col", []string{"70000000063"}, ColSNILS},
+		{"phone_header_tiebreak_10_digits", "Телефон", []string{"9010000006", "9010000013", "9010000020"}, ColPhone},
+		{"inn_header_synthetic_10_digits", "ИНН", []string{"1234567890", "0987654321"}, ColINN},
+		{"passport_formatted", "Паспорт", []string{"4510 123456", "45 11 654321"}, ColPassport},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+				t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want %v", tc.header, tc.samples, got, tc.want)
+			}
+		})
+	}
+}

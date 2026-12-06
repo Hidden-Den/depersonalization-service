@@ -24,7 +24,7 @@
     "DATE": {
       "precision": 1,
       "recall": 1,
-      "tp": 20,
+      "tp": 21,
       "fp": 0,
       "fn": 0
     },
@@ -36,11 +36,11 @@
       "fn": 0
     },
     "FIO": {
-      "precision": 0.9838709677419355,
-      "recall": 0.953125,
-      "tp": 61,
-      "fp": 1,
-      "fn": 3
+      "precision": 1,
+      "recall": 0.9705882352941176,
+      "tp": 66,
+      "fp": 0,
+      "fn": 2
     },
     "ID_DOC": {
       "precision": 1,
@@ -78,10 +78,10 @@
       "fn": 0
     },
     "PASSPORT": {
-      "precision": 0.6363636363636364,
+      "precision": 1,
       "recall": 1,
-      "tp": 7,
-      "fp": 4,
+      "tp": 9,
+      "fp": 0,
       "fn": 0
     },
     "PHONE": {
@@ -340,8 +340,22 @@
     "oms-grouped",
     "oms-neg-osago",
     "oms-plain",
+    "part2-code-not-passport",
+    "part2-fio-overlap-initials",
+    "part2-inn10-neg-bik",
+    "part2-inn10-neg-contract",
+    "part2-inv-not-passport",
     "part2-ooo-fio",
+    "part2-order-not-passport",
     "part2-org-fio",
+    "part2-passport-bare-valid",
+    "part2-passport-cued-any-year",
+    "part2-role-dept-neg",
+    "part2-role-direct-fio",
+    "part2-salutation",
+    "part2-salutation-full",
+    "part2-salutation-gospodin",
+    "part2-sku-not-passport",
     "part3-moroz",
     "phone-city-5digit",
     "phone-city-msk",
@@ -371,17 +385,10 @@
     "vehicle-vin",
     "vehicle-vin-idts"
   ],
-  "text_forbid_ids": [
-    "part2-code-not-passport",
-    "part2-inv-not-passport",
-    "part2-order-not-passport",
-    "part2-salutation",
-    "part2-sku-not-passport"
-  ],
   "columns": {
-    "accuracy": 0.9696969696969697,
-    "correct": 96,
-    "total": 99,
+    "accuracy": 1,
+    "correct": 104,
+    "total": 104,
     "passing_ids": [
       "col-account-login-handle",
       "col-account-samples",
@@ -427,7 +434,15 @@
       "col-iddoc-zagran",
       "col-innovator-scores",
       "col-long-nonpii",
+      "col-m9-birthplace",
+      "col-m9-contact-phone",
+      "col-m9-digits10-invalid",
+      "col-m9-inn10-org",
+      "col-m9-mixed-20pct",
       "col-m9-mixed-data",
+      "col-m9-passport-bare-10",
+      "col-m9-snils-invalid-11",
+      "col-m9-snils-valid-11",
       "col-netid-ip",
       "col-netid-mac",
       "col-netid-samples",

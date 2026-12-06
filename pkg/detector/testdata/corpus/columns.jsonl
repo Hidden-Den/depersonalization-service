@@ -100,3 +100,9 @@
 {"id":"col-special-conviction","header":"Сведения о судимости","samples":["не имеется"],"expect":"SPECIAL"}
 {"id":"col-special-date-priority","header":"Дата установления инвалидности","samples":["01.03.2022"],"expect":"DATE"}
 {"id":"col-special-complaints-freetext","header":"Жалобы клиента","samples":["Длинное обращение клиента без диагноза и персональных данных по сервису"],"expect":"FREE_TEXT"}
+
+{"id":"col-m9-snils-valid-11","header":"col","samples":["11223344595"],"expect":"SNILS"}
+{"id":"col-m9-snils-invalid-11","header":"col","samples":["12345678901"],"expect":"UNKNOWN"}
+{"id":"col-m9-passport-bare-10","header":"col","samples":["4510123456","4511654321"],"expect":"PASSPORT"}
+{"id":"col-m9-digits10-invalid","header":"col","samples":["1234567890","0099123456"],"expect":"UNKNOWN"}
+{"id":"col-m9-mixed-20pct","header":"Данные","samples":["ИНН 500100732259","тел 89000000001","договор","оплата","акт"],"expect":"FREE_TEXT"}

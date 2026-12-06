@@ -743,3 +743,121 @@ func TestCubicReviewFixes_M8(t *testing.T) {
 		t.Errorf("expected SPECIAL 'астма' trimmed at mixed-case ', Инн', got %+v", diagNoINN)
 	}
 }
+
+func TestWRK169_PassportSeriesAndExclusionWords(t *testing.T) {
+	// Negative cases: invalid series or exclusion word within 40 chars on same line.
+	negCases := []string{
+		"Заказ 1234 567890 оплачен",
+		"Артикул 2023-123456 на складе",
+		"инв. № 4501 123456",
+		"код 0099 123456",
+		"накладная 4510 123456",
+		"ТТН 4510 123456",
+		"счёт 4510 123456",
+		"счет-фактура 4510 123456",
+		"инвентарный 4510 123456",
+		"договор № 4510 123456",
+		"заявка 4510 123456",
+		"тикет 4510 123456",
+		"партия 4510 123456",
+		"лот 4510 123456",
+		"штрихкод 4510 123456",
+		"серийный номер 4510 123456",
+		"S/N 4510 123456",
+		"ОКПО 4510 123456",
+		"КПП 4510 123456",
+		"БИК 4510 123456",
+		// Bare INN-10 must also be suppressed by exclusion words.
+		"договор № 7707083893",
+		"счёт 7707083893",
+		"КПП 7707083893",
+		"БИК 7707083893",
+		"ОКПО 7707083893",
+	}
+	for _, input := range negCases {
+		if got := detector.FindTextMatches(input); len(got) != 0 {
+			t.Errorf("%q: expected no matches, got %+v", input, got)
+		}
+	}
+
+	// Positive cases: valid bare passport, cued passport (even with bad year or exclusion word),
+	// "Заказчик" (not "заказ"), and newline boundary resetting the 40-char exclusion window.
+	posCases := []struct {
+		input string
+		want  string
+	}{
+		{"4510 123456", "4510 123456"},
+		{"паспорт 1234 567890", "1234 567890"},
+		{"Паспорт представителя 45 10 654321", "45 10 654321"},
+		{"серия 4014 номер 382910", "4014 номер 382910"},
+		{"Заказчик 4510 123456", "4510 123456"},
+		{"Заказ 12\n4510 123456", "4510 123456"},
+	}
+	for _, tc := range posCases {
+		got := detector.FindTextMatches(tc.input)
+		if len(got) != 1 || got[0].EntityType != detector.EntityPassport || got[0].Value != tc.want {
+			t.Errorf("%q: expected PASSPORT %q, got %+v", tc.input, tc.want, got)
+		}
+	}
+
+	// Exclusion word > 40 chars before number does not suppress bare passport.
+	far := "Заказ оформлен для нового офиса компании, документы: 4510 123456"
+	if got := detector.FindTextMatches(far); len(got) != 1 || got[0].EntityType != detector.EntityPassport {
+		t.Errorf("expected PASSPORT when exclusion word > 40 chars before, got %+v", got)
+	}
+
+	// Every word in exported NonPIINumberExclusionWords must suppress bare passport.
+	for _, w := range detector.NonPIINumberExclusionWords {
+		input := w + " 4510 123456"
+		if got := detector.FindTextMatches(input); len(got) != 0 {
+			t.Errorf("NonPIINumberExclusionWords[%q]: expected no matches for %q, got %+v", w, input, got)
+		}
+	}
+
+	// Explicit INN cue overrides nearby exclusion word (e.g. "ИНН/КПП 7707083893").
+	innKpp := detector.FindTextMatches("ИНН/КПП 7707083893/770701001")
+	if len(innKpp) != 1 || innKpp[0].EntityType != detector.EntityINN || innKpp[0].Value != "7707083893" {
+		t.Errorf("expected INN 7707083893 for ИНН/КПП, got %+v", innKpp)
+	}
+}
+
+func TestWRK170_FIORoleOrgPriorityAndSalutations(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{"role_org_initials", "Генеральный директор Сбербанка Краснов Г.О.", []string{"Краснов Г.О."}},
+		{"role_ooo_initials", "директор ООО «Ромашка» Петров П.П.", []string{"Петров П.П."}},
+		{"role_direct_fio", "клиент Иванов Иван", []string{"Иванов Иван"}},
+		{"role_org_only_no_match", "руководитель Отдела Продаж", nil},
+		{"role_org_then_name", "директор Сбербанка Иванов Иван", []string{"Иванов Иван"}},
+		{"overlap_prefer_initials", "Директор Виктории Смирнов А.В.", []string{"Смирнов А.В."}},
+		{"overlap_prefer_patronymic", "Директор Виктории Смирнова Анна Сергеевна", []string{"Смирнова Анна Сергеевна"}},
+		{"salutation_name_patr", "Уважаемый Иван Петрович, сообщаем", []string{"Иван Петрович"}},
+		{"salutation_full_fio", "Уважаемая Анна Сергеевна Петрова!", []string{"Анна Сергеевна Петрова"}},
+		{"salutation_gospodin_initials", "Господину Сидорову П.П.", []string{"Сидорову П.П."}},
+		{"salutation_mnogouvazh", "Многоуважаемая Елена Ивановна, просим", []string{"Елена Ивановна"}},
+		{"salutation_dorogoy", "Дорогой Алексей Смирнов!", []string{"Алексей Смирнов"}},
+		{"salutation_gospozha", "Госпожа Соколова Мария подтвердила", []string{"Соколова Мария"}},
+		{"salutation_g_n", "Г-н Петров И.С. подписал", []string{"Петров И.С."}},
+		{"salutation_g_zha", "Г-жа Иванова Е.А. согласовала", []string{"Иванова Е.А."}},
+		{"salutation_chain", "Уважаемый Г-н Иван Петрович,", []string{"Иван Петрович"}},
+		{"salutation_alone_no_match", "Господин П.П.", nil},
+		{"role_first_name_in_keywords_kim", "Ответственный Владимир Ким", []string{"Владимир Ким"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := detector.FindTextMatches(tc.input)
+			if len(got) != len(tc.want) {
+				t.Fatalf("%q: got %d matches %+v, want %d %v", tc.input, len(got), got, len(tc.want), tc.want)
+			}
+			for i, w := range tc.want {
+				if got[i].EntityType != detector.EntityFIO || got[i].Value != w {
+					t.Errorf("%q[%d]: got (%s, %q), want (FIO, %q)", tc.input, i, got[i].EntityType, got[i].Value, w)
+				}
+			}
+		})
+	}
+}

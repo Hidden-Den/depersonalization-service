@@ -176,9 +176,10 @@ func entityTypeToColumnType(et detector.EntityType) ColumnType {
 
 // detectFallbackColumnType runs as a safety pass for columns still classified as
 // ColUnknown after structured sample checks and header rules. Using detector.FindTextMatches
-// on sample cells, it upgrades columns with >=50% (or >=3) PII-bearing cells either to a
-// single structured ColumnType (when one category covers >=80% of non-whitespace runes in
-// each matched cell) or to ColFreeText.
+// on sample cells, it returns ColFreeText immediately if 2+ distinct categories each appear
+// in >=20% of non-empty cells, and otherwise upgrades columns with >=50% (or >=3) PII-bearing
+// cells either to a single structured ColumnType (one category covering >=80% of non-whitespace
+// runes in each matched cell) or to ColFreeText.
 func detectFallbackColumnType(samples []string) ColumnType {
 	if len(samples) == 0 {
 		return ColUnknown
@@ -187,6 +188,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	hitCount := 0
 	allSingleCovered80 := true
 	categories := make(map[detector.EntityType]int)
+	categoryCells := make(map[detector.EntityType]int)
 
 	for _, s := range samples {
 		v := strings.TrimSpace(s)
@@ -200,15 +202,33 @@ func detectFallbackColumnType(samples []string) ColumnType {
 			continue
 		}
 		hitCount++
+		seenInCell := make(map[detector.EntityType]bool)
 		for _, m := range matches {
-			categories[normalizeEntityCategory(m.EntityType)]++
+			cat := normalizeEntityCategory(m.EntityType)
+			categories[cat]++
+			if !seenInCell[cat] {
+				seenInCell[cat] = true
+				categoryCells[cat]++
+			}
 		}
 		if len(matches) != 1 || nonSpaceRuneCount(matches[0].Value)*5 < nonSpaceRuneCount(v)*4 {
 			allSingleCovered80 = false
 		}
 	}
 
-	if nonEmpty == 0 || hitCount == 0 || (hitCount*2 < nonEmpty && hitCount < 3) {
+	if nonEmpty == 0 || hitCount == 0 {
+		return ColUnknown
+	}
+	significantCategories := 0
+	for _, cellCount := range categoryCells {
+		if cellCount*5 >= nonEmpty {
+			significantCategories++
+		}
+	}
+	if significantCategories >= 2 {
+		return ColFreeText
+	}
+	if hitCount*2 < nonEmpty && hitCount < 3 {
 		return ColUnknown
 	}
 	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {
