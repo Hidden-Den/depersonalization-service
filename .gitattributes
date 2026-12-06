@@ -5,3 +5,6 @@
 
 # Generated standard 14 PDF font metrics (build/tools/gen_pdf_std_metrics.py).
 pkg/formats/pdf_std_metrics.go linguist-generated
+
+# Embedded frequency dictionaries from Wikidata CC0 / open M7 lists (pkg/detector/dict/*.txt).
+pkg/detector/dict/*.txt linguist-generated
