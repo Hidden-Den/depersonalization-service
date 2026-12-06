@@ -98,6 +98,13 @@
       "fp": 0,
       "fn": 0
     },
+    "SPECIAL": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
     "VEHICLE": {
       "precision": 1,
       "recall": 1,
@@ -350,6 +357,13 @@
     "phone-short-prefixed-1",
     "phone-short-prefixed-2",
     "phone-short-prefixed-3",
+    "special-diag-abbr-st",
+    "special-diag-colon",
+    "special-diag-ds",
+    "special-diag-icd-text",
+    "special-icd-mkb",
+    "special-neg-flight",
+    "special-neg-model",
     "vehicle-neg-hash",
     "vehicle-neg-model",
     "vehicle-plate-cyr",
@@ -365,9 +379,9 @@
     "part2-sku-not-passport"
   ],
   "columns": {
-    "accuracy": 0.967032967032967,
-    "correct": 88,
-    "total": 91,
+    "accuracy": 0.9696969696969697,
+    "correct": 96,
+    "total": 99,
     "passing_ids": [
       "col-account-login-handle",
       "col-account-samples",
@@ -453,6 +467,14 @@
       "col-sep-lastname",
       "col-sep-lastname-emp",
       "col-sep-patronymic",
+      "col-special-complaints-freetext",
+      "col-special-conviction",
+      "col-special-date-priority",
+      "col-special-diag",
+      "col-special-disability",
+      "col-special-health",
+      "col-special-mkb",
+      "col-special-nationality",
       "col-status",
       "col-vehicle-plate",
       "col-vehicle-regsign",

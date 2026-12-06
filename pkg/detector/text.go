@@ -616,6 +616,12 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReAddressPrefixed, 1, EntityAddress, IsAddressValid)
 	hasCue = false
 
+	// 7.5. Special categories (Art. 10 152-FZ health: ICD-10 codes and delimited diagnoses)
+	hasCue = true
+	addIndexMatches(findDiagnosisIndexes(text), EntitySpecial, nil)
+	addIndexMatches(findICD10Indexes(text), EntitySpecial, nil)
+	hasCue = false
+
 	// 8. FIO (Full names, Turkic patronymics, role prefixes, initials, Name+Surname / Name+Patronymic, ALL CAPS)
 	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid)
 	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid)

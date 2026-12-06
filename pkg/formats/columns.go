@@ -135,6 +135,18 @@ func isVersionHeader(header string) bool {
 		hasAnyWord(h, "ver", "version", "build")
 }
 
+func isSpecialCategoryHeader(h string) bool {
+	return (strings.Contains(h, "диагноз") && !strings.Contains(h, "диагностик")) ||
+		hasWord(h, "мкб") || strings.Contains(h, "мкб-10") || strings.Contains(h, "мкб10") ||
+		strings.Contains(h, "заболеван") || strings.Contains(h, "анамнез") ||
+		strings.Contains(h, "инвалидн") ||
+		strings.Contains(h, "группа здоровья") || strings.Contains(h, "группы здоровья") ||
+		strings.Contains(h, "национальност") ||
+		strings.Contains(h, "вероисповедан") ||
+		hasAnyWord(h, "религия", "религии", "религию") || strings.Contains(h, "религиозн") ||
+		strings.Contains(h, "судимост")
+}
+
 // DetectColumnType analyzes a column header string and returns the identified PII type.
 func DetectColumnType(header string) ColumnType {
 	ct := detectColumnTypeExact(header)
@@ -164,6 +176,16 @@ func detectColumnTypeExact(header string) ColumnType {
 		!strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
 		!strings.Contains(h, "срок") {
 		return ColIDDoc
+	}
+
+	// 0.5. Special categories (Art. 10 152-FZ: health, nationality, religion, criminal record).
+	// Checked before Date so "Врожденное заболевание" stays SPECIAL while date-qualified
+	// headers ("Дата установления инвалидности", "Срок инвалидности") stay DATE.
+	// Complaints ("жалобы") intentionally stay FREE_TEXT via freeTextHeaderStems.
+	if !strings.Contains(h, "дата") && !strings.Contains(h, "date") &&
+		!strings.Contains(h, "срок") && !strings.Contains(h, "жалоб") &&
+		isSpecialCategoryHeader(h) {
+		return ColSpecial
 	}
 
 	// 1. Date / Period / Validity term (checked first so that composite headers like

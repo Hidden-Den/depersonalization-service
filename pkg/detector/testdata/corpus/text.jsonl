@@ -257,3 +257,11 @@
 {"id":"account-vk-ok-links","text":"профили https://vk.com/id123456 и ok.ru/profile/571234567890","expect":[{"type":"ACCOUNT","value":"https://vk.com/id123456"},{"type":"ACCOUNT","value":"ok.ru/profile/571234567890"}]}
 {"id":"account-email-priority","text":"почта ivan@mail.ru","expect":[{"type":"EMAIL","value":"ivan@mail.ru"}]}
 {"id":"account-neg-short","text":"@all посмотрите","expect":[],"forbid":["@all"]}
+
+{"id":"special-diag-colon","text":"диагноз: бронхиальная астма, средней тяжести.","expect":[{"type":"SPECIAL","value":"бронхиальная астма, средней тяжести"}]}
+{"id":"special-diag-abbr-st","text":"Диагноз: гипертоническая болезнь II ст.","expect":[{"type":"SPECIAL","value":"гипертоническая болезнь II ст"}]}
+{"id":"special-diag-ds","text":"DS: хронический гастрит; рекомендована диета","expect":[{"type":"SPECIAL","value":"хронический гастрит"}]}
+{"id":"special-diag-icd-text","text":"диагноз J45.0 бронхиальная астма","expect":[{"type":"SPECIAL","value":"J45.0 бронхиальная астма"}]}
+{"id":"special-icd-mkb","text":"код по МКБ-10: F32","expect":[{"type":"SPECIAL","value":"F32"}]}
+{"id":"special-neg-flight","text":"рейс J45 вылетел","expect":[],"forbid":["J45"]}
+{"id":"special-neg-model","text":"модель F32 в наличии","expect":[],"forbid":["F32"]}

@@ -1,6 +1,7 @@
 package detector_test
 
 import (
+	"strings"
 	"testing"
 
 	"dep_service/pkg/detector"
@@ -626,5 +627,86 @@ func TestWRK166_NetIDAndAccount(t *testing.T) {
 	noAcc := detector.FindTextMatchesWithOptions(disText, map[string]bool{"ACCOUNT": true})
 	if len(noAcc) != 1 || noAcc[0].EntityType != detector.EntityNetID {
 		t.Errorf("expected only NET_ID when ACCOUNT disabled, got %+v", noAcc)
+	}
+}
+
+func TestWRK167_SpecialCategories(t *testing.T) {
+	positives := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"diag_colon_astma", "диагноз: бронхиальная астма, средней тяжести.", "бронхиальная астма, средней тяжести"},
+		{"diag_colon_abbr_st", "Диагноз: гипертоническая болезнь II ст.", "гипертоническая болезнь II ст"},
+		{"diag_dash", "диагноз — острый бронхит; пациент выписан", "острый бронхит"},
+		{"diag_ds", "DS: хронический гастрит. Рекомендации: диета.", "хронический гастрит"},
+		{"diag_icd_and_text_contiguous", "диагноз J45.0 бронхиальная астма", "J45.0 бронхиальная астма"},
+		{"icd_after_mkb", "код по МКБ-10 F32 подтвержден", "F32"},
+		{"icd_after_dz", "д-з: I10, контроль АД", "I10, контроль АД"},
+		{"icd_after_ds_no_colon", "Ds J45.0 без осложнений", "J45.0"},
+		{"icd_40_rune_window", "установлен предварительный диагноз по классификации МКБ I10", "I10"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != detector.EntitySpecial || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (SPECIAL, %q)", tc.text, m.EntityType, m.Value, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	// Sentence break after "II ст." + Capitalized next sentence stops diagnosis cleanly.
+	withNextSentence := detector.FindTextMatches("Диагноз: гипертоническая болезнь II ст. Назначено лечение.")
+	if len(withNextSentence) != 1 || withNextSentence[0].Value != "гипертоническая болезнь II ст" {
+		t.Errorf("sentence break failed: got %+v", withNextSentence)
+	}
+
+	// Multiple ICD-10 codes joined with "и" produce two separate matches.
+	twoCodes := detector.FindTextMatches("диагноз J45.0 и F32")
+	if len(twoCodes) != 2 || twoCodes[0].Value != "J45.0" || twoCodes[1].Value != "F32" {
+		t.Errorf("expected two ICD-10 matches [J45.0, F32], got %+v", twoCodes)
+	}
+
+	// Diagnosis > 120 chars caps cleanly at <= 120 runes on a word boundary.
+	longText := "Диагноз: " + strings.Repeat("хроническое заболевание дыхательных путей ", 5)
+	longMatches := detector.FindTextMatches(longText)
+	if len(longMatches) != 1 || longMatches[0].EntityType != detector.EntitySpecial {
+		t.Fatalf("expected 1 capped diagnosis match, got %+v", longMatches)
+	}
+	if runeLen := len([]rune(longMatches[0].Value)); runeLen > 120 {
+		t.Errorf("diagnosis length %d exceeds 120 runes: %q", runeLen, longMatches[0].Value)
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"flight_j45", "рейс J45 вылетел"},
+		{"model_f32", "модель F32 в наличии"},
+		{"u_code_excluded", "код МКБ U07.1 не учитывается правилом без U"},
+		{"icd_cue_too_far", "диагноз был описан в выписке ранее в амбулаторной карте пациента, затем указан код I10"},
+		{"complaints_no_colon_cue", "жалобы клиента на головную боль"},
+		{"hyphenated_word_diagnoz", "диагноз-исключение в справочнике"},
+		{"empty_dash_diag", "Диагноз: —"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	dis := detector.FindTextMatchesWithOptions("диагноз: бронхиальная астма", map[string]bool{"SPECIAL": true})
+	if len(dis) != 0 {
+		t.Errorf("expected empty matches when SPECIAL disabled, got %+v", dis)
 	}
 }

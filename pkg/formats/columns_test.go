@@ -506,3 +506,38 @@ func TestWRK166_NetIDAndAccountHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestWRK167_SpecialHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"Диагноз", []string{"J45.0", "I10"}, ColSpecial},
+		{"МКБ", []string{"J45.0"}, ColSpecial},
+		{"Код МКБ", []string{"F32"}, ColSpecial},
+		{"МКБ-10", nil, ColSpecial},
+		{"Заболевание", []string{"бронхиальная астма"}, ColSpecial},
+		{"Врожденное заболевание", []string{"нет"}, ColSpecial},
+		{"Анамнез", []string{"отягощен"}, ColSpecial},
+		{"Инвалидность", []string{"нет"}, ColSpecial},
+		{"Группа инвалидности", []string{"II"}, ColSpecial},
+		{"Группа здоровья", []string{"II"}, ColSpecial},
+		{"Национальность", []string{"русский"}, ColSpecial},
+		{"Вероисповедание", []string{"православие"}, ColSpecial},
+		{"Религия", []string{"ислам"}, ColSpecial},
+		{"Судимость", []string{"не имеется"}, ColSpecial},
+		{"Сведения о судимости", []string{"отсутствуют"}, ColSpecial},
+		{"Дата установления инвалидности", []string{"01.03.2022"}, ColDate},
+		{"Срок инвалидности", []string{"31.12.2028"}, ColDate},
+		{"Жалобы клиента", []string{"Клиент просит уточнить статус заказа по договору"}, ColFreeText},
+		{"Медицинские показания", []string{"отсутствуют"}, ColUnknown},
+		{"Диагностика оборудования", []string{"пройдена"}, ColUnknown},
+		{"Национальный проект", []string{"Цифровая экономика"}, ColUnknown},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}

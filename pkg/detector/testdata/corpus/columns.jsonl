@@ -91,3 +91,12 @@
 {"id":"col-account-vk","header":"Профиль ВК","samples":["https://vk.com/id123456"],"expect":"ACCOUNT"}
 {"id":"col-account-login-handle","header":"Логин","samples":["@ivan_petrov88","ivan_petrov"],"expect":"ACCOUNT"}
 {"id":"col-account-samples","header":"Контакты_чат","samples":["t.me/ivan_petrov88","@anna_k99"],"expect":"ACCOUNT"}
+
+{"id":"col-special-diag","header":"Диагноз","samples":["J45.0","I10"],"expect":"SPECIAL"}
+{"id":"col-special-mkb","header":"Код МКБ","samples":["J45.0","F32"],"expect":"SPECIAL"}
+{"id":"col-special-disability","header":"Группа инвалидности","samples":["II группа","нет"],"expect":"SPECIAL"}
+{"id":"col-special-health","header":"Группа здоровья","samples":["I","II"],"expect":"SPECIAL"}
+{"id":"col-special-nationality","header":"Национальность","samples":["русский"],"expect":"SPECIAL"}
+{"id":"col-special-conviction","header":"Сведения о судимости","samples":["не имеется"],"expect":"SPECIAL"}
+{"id":"col-special-date-priority","header":"Дата установления инвалидности","samples":["01.03.2022"],"expect":"DATE"}
+{"id":"col-special-complaints-freetext","header":"Жалобы клиента","samples":["Длинное обращение клиента без диагноза и персональных данных по сервису"],"expect":"FREE_TEXT"}
