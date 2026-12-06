@@ -1,5 +1,12 @@
 {
   "text": {
+    "ACCOUNT": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
     "ADDRESS": {
       "precision": 1,
       "recall": 1,
@@ -24,7 +31,7 @@
     "EMAIL": {
       "precision": 1,
       "recall": 1,
-      "tp": 13,
+      "tp": 14,
       "fp": 0,
       "fn": 0
     },
@@ -46,6 +53,13 @@
       "precision": 1,
       "recall": 1,
       "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "NET_ID": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 7,
       "fp": 0,
       "fn": 0
     },
@@ -93,6 +107,11 @@
     }
   },
   "text_passing_ids": [
+    "account-email-priority",
+    "account-neg-short",
+    "account-telegram-at",
+    "account-tme-link",
+    "account-vk-ok-links",
     "addr-neg-city-dots",
     "addr-neg-city-nodots",
     "addr-neg-pr-num",
@@ -298,6 +317,14 @@
     "iddoc-vu-letters",
     "iddoc-zagran",
     "iddoc-zagran-full",
+    "netid-ip-and-mac",
+    "netid-ipv4-cidr",
+    "netid-ipv6-compressed",
+    "netid-ipv6-zone",
+    "netid-mac-hyphen-dot",
+    "netid-neg-time",
+    "netid-neg-v-prefix",
+    "netid-neg-version",
     "ogrnip-bare-valid",
     "ogrnip-neg-ogrn13",
     "ogrnip-prefixed",
@@ -338,10 +365,14 @@
     "part2-sku-not-passport"
   ],
   "columns": {
-    "accuracy": 0.9642857142857143,
-    "correct": 81,
-    "total": 84,
+    "accuracy": 0.967032967032967,
+    "correct": 88,
+    "total": 91,
     "passing_ids": [
+      "col-account-login-handle",
+      "col-account-samples",
+      "col-account-telegram",
+      "col-account-vk",
       "col-addr-header",
       "col-addr-samples",
       "col-author-emails",
@@ -383,6 +414,9 @@
       "col-innovator-scores",
       "col-long-nonpii",
       "col-m9-mixed-data",
+      "col-netid-ip",
+      "col-netid-mac",
+      "col-netid-samples",
       "col-nonperson-dept-sysname",
       "col-nonperson-job-title",
       "col-nonperson-staff-name",

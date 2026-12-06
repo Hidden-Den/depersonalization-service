@@ -524,3 +524,107 @@ func TestWRK165_OGRNIPAndVehicle(t *testing.T) {
 		t.Errorf("expected only OGRNIP when VEHICLE disabled, got %+v", noVehicle)
 	}
 }
+
+func TestWRK166_NetIDAndAccount(t *testing.T) {
+	multi := detector.FindTextMatches("IP 192.168.10.25 и MAC 00:1A:2B:3C:4D:5E")
+	if len(multi) != 2 ||
+		multi[0].EntityType != detector.EntityNetID || multi[0].Value != "192.168.10.25" ||
+		multi[1].EntityType != detector.EntityNetID || multi[1].Value != "00:1A:2B:3C:4D:5E" {
+		t.Fatalf("expected two NET_ID matches, got %+v", multi)
+	}
+
+	splitClause := detector.FindTextMatches("IP-адрес 192.168.1.1, версия 1.2.3.4")
+	if len(splitClause) != 1 || splitClause[0].EntityType != detector.EntityNetID || splitClause[0].Value != "192.168.1.1" {
+		t.Fatalf("expected only 192.168.1.1 and rejected version 1.2.3.4, got %+v", splitClause)
+	}
+
+	ipSlashIP := detector.FindTextMatches("шлюз 192.168.1.1/10.0.0.1")
+	if len(ipSlashIP) != 2 || ipSlashIP[0].Value != "192.168.1.1" || ipSlashIP[1].Value != "10.0.0.1" {
+		t.Fatalf("expected two IPs around '/', got %+v", ipSlashIP)
+	}
+
+	positives := []struct {
+		name string
+		text string
+		typ  detector.EntityType
+		want string
+	}{
+		{"ipv4_plain", "сервер 192.168.10.25 недоступен", detector.EntityNetID, "192.168.10.25"},
+		{"ipv4_cidr", "подсеть 10.20.30.0/24 разрешена", detector.EntityNetID, "10.20.30.0/24"},
+		{"ipv4_zero_octet", "маршрут 0.0.0.0/0 по умолчанию", detector.EntityNetID, "0.0.0.0/0"},
+		{"ipv4_sentence_end", "Адрес узла 172.16.5.4.", detector.EntityNetID, "172.16.5.4"},
+		{"ipv6_compressed", "хост 2001:db8::1 подключен", detector.EntityNetID, "2001:db8::1"},
+		{"ipv6_zone", "линк fe80::1%eth0 активен", detector.EntityNetID, "fe80::1%eth0"},
+		{"ipv6_full", "адрес 2001:0db8:85a3:0000:0000:8a2e:0370:7334", detector.EntityNetID, "2001:0db8:85a3:0000:0000:8a2e:0370:7334"},
+		{"mac_colon", "MAC 00:1A:2B:3C:4D:5E зарегистрирован", detector.EntityNetID, "00:1A:2B:3C:4D:5E"},
+		{"mac_hyphen", "порт 00-1A-2B-3C-4D-5E.", detector.EntityNetID, "00-1A-2B-3C-4D-5E"},
+		{"mac_cisco", "cisco 001A.2B3C.4D5E активен", detector.EntityNetID, "001A.2B3C.4D5E"},
+		{"acc_telegram", "telegram @ivan_petrov88", detector.EntityAccount, "@ivan_petrov88"},
+		{"acc_tg_cyr", "мой тг: @anna_k99", detector.EntityAccount, "@anna_k99"},
+		{"acc_nick", "ник: @sergey_v01", detector.EntityAccount, "@sergey_v01"},
+		{"acc_login_cue", "логин @elena_r_dev", detector.EntityAccount, "@elena_r_dev"},
+		{"acc_inst_cue", "инстаграм: @marina_photo", detector.EntityAccount, "@marina_photo"},
+		{"acc_vk_cue", "вк @alex_spb88", detector.EntityAccount, "@alex_spb88"},
+		{"acc_tme", "пишите t.me/ivan_petrov88", detector.EntityAccount, "t.me/ivan_petrov88"},
+		{"acc_https_tgme", "канал https://telegram.me/ivan_petrov88.", detector.EntityAccount, "https://telegram.me/ivan_petrov88"},
+		{"acc_vk_url", "страница https://vk.com/id1234567 открыта", detector.EntityAccount, "https://vk.com/id1234567"},
+		{"acc_ok_url_digits", "профиль ok.ru/profile/79001234567", detector.EntityAccount, "ok.ru/profile/79001234567"},
+		{"acc_inst_url", "блог instagram.com/ivan.petrov_88,", detector.EntityAccount, "instagram.com/ivan.petrov_88"},
+		{"email_beats_account", "ivan@mail.ru", detector.EntityEmail, "ivan@mail.ru"},
+		{"email_with_telegram_cue", "telegram: ivan_petrov88@mail.ru", detector.EntityEmail, "ivan_petrov88@mail.ru"},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := detector.FindTextMatches(tc.text)
+			if len(matches) != 1 {
+				t.Fatalf("%q: expected 1 match, got %+v", tc.text, matches)
+			}
+			m := matches[0]
+			if m.EntityType != tc.typ || m.Value != tc.want {
+				t.Errorf("%q: got (%s, %q), want (%s, %q)", tc.text, m.EntityType, m.Value, tc.typ, tc.want)
+			}
+			if tc.text[m.Start:m.End] != m.Value {
+				t.Fatalf("%q: offsets %d..%d -> %q != %q", tc.text, m.Start, m.End, tc.text[m.Start:m.End], m.Value)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		text string
+	}{
+		{"version_ru", "версия 1.2.3.4"},
+		{"version_vdot", "v. 1.2.3.4"},
+		{"version_v_attached", "обновление v1.2.3.4"},
+		{"version_ver", "ver 1.2.3.4"},
+		{"version_build", "build 1.2.3.4"},
+		{"leading_zero_octet", "код 192.168.01.25"},
+		{"octet_over_255", "число 192.168.256.1"},
+		{"five_dot_oid", "идентификатор 1.2.3.4.5"},
+		{"time_hms", "в 12:30:45 начали"},
+		{"four_colons", "таймер 12:30:45:00"},
+		{"short_mention_no_cue", "@all посмотрите"},
+		{"long_mention_no_cue", "сообщение для @ivan_petrov88 без подсказки"},
+		{"mention_cue_too_far", "телеграм канал новостей нашей компании сегодня @ivan_petrov88"},
+		{"mention_short_with_cue", "ник: @ivan"},
+		{"substring_word_uchastnik", "участник @ivan_petrov88"},
+	}
+	for _, tc := range negatives {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if got := detector.FindTextMatches(tc.text); len(got) != 0 {
+				t.Errorf("%q: expected no matches, got %+v", tc.text, got)
+			}
+		})
+	}
+
+	disText := "IP 192.168.10.25, telegram @ivan_petrov88"
+	noNet := detector.FindTextMatchesWithOptions(disText, map[string]bool{"NET_ID": true})
+	if len(noNet) != 1 || noNet[0].EntityType != detector.EntityAccount {
+		t.Errorf("expected only ACCOUNT when NET_ID disabled, got %+v", noNet)
+	}
+	noAcc := detector.FindTextMatchesWithOptions(disText, map[string]bool{"ACCOUNT": true})
+	if len(noAcc) != 1 || noAcc[0].EntityType != detector.EntityNetID {
+		t.Errorf("expected only NET_ID when ACCOUNT disabled, got %+v", noAcc)
+	}
+}

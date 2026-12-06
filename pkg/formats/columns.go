@@ -129,6 +129,12 @@ func isNumericScoreOrRating(s string) bool {
 	return false
 }
 
+func isVersionHeader(header string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
+	return strings.Contains(h, "верси") || strings.Contains(h, "сборк") ||
+		hasAnyWord(h, "ver", "version", "build")
+}
+
 // DetectColumnType analyzes a column header string and returns the identified PII type.
 func DetectColumnType(header string) ColumnType {
 	ct := detectColumnTypeExact(header)
@@ -269,6 +275,23 @@ func detectColumnTypeExact(header string) ColumnType {
 		h == "разряд" || strings.HasPrefix(h, "разряд ") || strings.HasSuffix(h, " разряд")) &&
 		!strings.Contains(h, "должност") && !strings.Contains(h, "професси") {
 		return ColGrade
+	}
+
+	// 9.5. Network Identifiers (IP, MAC — checked before Address because "IP-адрес"/"MAC-адрес" contain "адрес")
+	if hasWord(h, "ip") || hasWord(h, "mac") ||
+		strings.Contains(h, "ip-адрес") || strings.Contains(h, "ip адрес") ||
+		strings.Contains(h, "ipv4") || strings.Contains(h, "ipv6") ||
+		strings.Contains(h, "mac-адрес") || strings.Contains(h, "mac адрес") {
+		return ColNetID
+	}
+
+	// 9.6. Messenger & social accounts ("логин" stays ColEmail unless sample values point to handles/plain logins)
+	if hasAnyWord(h, "telegram", "tg", "телеграм", "тг", "ник", "ники", "никнейм", "никнеймы", "username", "аккаунт", "аккаунта", "аккаунты", "соцсети", "соцсеть") ||
+		strings.Contains(h, "telegram") || strings.Contains(h, "телеграм") ||
+		strings.Contains(h, "никнейм") || strings.Contains(h, "username") ||
+		strings.Contains(h, "аккаунт") || strings.Contains(h, "соцсет") ||
+		strings.Contains(h, "профиль вк") || strings.Contains(h, "профиль vk") {
+		return ColAccount
 	}
 
 	// 10. Address / Location (registration, living address, city, street, region)
@@ -719,6 +742,8 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	// When strong patterns match the sample data, data takes priority over arbitrary header names
 	// (supporting SQL query aliases, DWH columns, custom ERP/CRM headers, etc.).
 	if len(samples) > 0 {
+		skipIPv4DataFirst := isVersionHeader(header)
+
 		emailCount := 0
 		phoneCount := 0
 		dateCount := 0
@@ -727,6 +752,8 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		innCount := 0
 		ogrnipCount := 0
 		vehicleCount := 0
+		netIDCount := 0
+		accountCount := 0
 		fioCount := 0
 		addressCount := 0
 		nonEmpty := 0
@@ -761,6 +788,12 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if detector.IsVehiclePlate(v) {
 				vehicleCount++
 			}
+			if !skipIPv4DataFirst && detector.IsNetIDSample(v) {
+				netIDCount++
+			}
+			if detector.IsAccountSample(v) {
+				accountCount++
+			}
 			if isFIOCellSample(v) {
 				fioCount++
 			}
@@ -791,6 +824,12 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if matchesColumnThreshold(vehicleCount, nonEmpty, samples, detector.EntityVehicle) {
 				return ColVehicle
 			}
+			if matchesColumnThreshold(netIDCount, nonEmpty, samples, detector.EntityNetID) {
+				return ColNetID
+			}
+			if matchesColumnThreshold(accountCount, nonEmpty, samples, detector.EntityAccount) {
+				return ColAccount
+			}
 			if matchesColumnThreshold(fioCount, nonEmpty, samples, detector.EntityFIO) {
 				return ColFIO
 			}
@@ -806,6 +845,32 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	// 2. Header-Based Analysis: If data samples didn't match structured patterns (e.g. single-word names,
 	// employee IDs, grades, or empty samples), analyze the column header.
 	ct := DetectColumnType(header)
+
+	// Reclassify "Логин"/"Login" from ColEmail to ColAccount when non-empty samples contain no emails
+	// and instead look like @handles or simple usernames. Empty samples stay ColEmail.
+	if ct == ColEmail && len(samples) > 0 {
+		hLower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(header, "\ufeff")))
+		if strings.Contains(hLower, "логин") || strings.Contains(hLower, "login") {
+			nonEmpty := 0
+			emailSampleCount := 0
+			simpleLoginCount := 0
+			for _, s := range samples {
+				v := strings.TrimSpace(s)
+				if v == "" {
+					continue
+				}
+				nonEmpty++
+				if reEmailPattern.MatchString(v) {
+					emailSampleCount++
+				} else if detector.IsSimpleLoginSample(v) {
+					simpleLoginCount++
+				}
+			}
+			if nonEmpty > 0 && emailSampleCount == 0 && simpleLoginCount*2 >= nonEmpty {
+				ct = ColAccount
+			}
+		}
+	}
 
 	// If header heuristic identified a person name (First/Last/Patronymic/FIO), validate against samples.
 	// Columns like "Имя штатной единицы" or "Имя структурного подразделения" contain digits or org words.
@@ -882,8 +947,10 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		}) {
 			return ColFIO
 		}
-		if fb := detectFallbackColumnType(samples); fb != ColUnknown {
-			return fb
+		if !isVersionHeader(header) {
+			if fb := detectFallbackColumnType(samples); fb != ColUnknown {
+				return fb
+			}
 		}
 		if isFreeTextByContent(samples) {
 			return ColFreeText

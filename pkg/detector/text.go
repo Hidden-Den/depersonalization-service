@@ -598,6 +598,17 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 	addRegexMatches(ReVehicleVINPrefixed, 1, EntityVehicle, IsVehicleVINValid)
 	hasCue = false
 
+	// 6.6. Network identifiers (IPv4, IPv6, MAC)
+	addIndexMatches(findIPv4Indexes(text), EntityNetID, nil)
+	addIndexMatches(findIPv6Indexes(text), EntityNetID, nil)
+	addIndexMatches(findMACIndexes(text), EntityNetID, nil)
+
+	// 6.7. Messenger & social network accounts (profile URLs and cued @mentions; email has higher priority)
+	addRegexMatches(ReAccountURL, 1, EntityAccount, nil)
+	hasCue = true
+	addIndexMatches(findAccountAtIndexes(text), EntityAccount, nil)
+	hasCue = false
+
 	// 7. Address
 	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid)
 	addRegexMatches(ReAddressStreet, 1, EntityAddress, IsAddressValid)

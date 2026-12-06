@@ -243,3 +243,17 @@
 {"id":"vehicle-vin-idts","text":"идентификационный номер ТС Z94CB41BAGR123456","expect":[{"type":"VEHICLE","value":"Z94CB41BAGR123456"}]}
 {"id":"vehicle-neg-hash","text":"хэш 9F86D081884C7D659A2FEAA0C55AD015","expect":[],"forbid":["9F86D081884C7D659A2FEAA0C55AD015"]}
 {"id":"vehicle-neg-model","text":"модель А100 серии","expect":[],"forbid":["А100"]}
+
+{"id":"netid-ip-and-mac","text":"IP 192.168.10.25 и MAC 00:1A:2B:3C:4D:5E","expect":[{"type":"NET_ID","value":"192.168.10.25"},{"type":"NET_ID","value":"00:1A:2B:3C:4D:5E"}]}
+{"id":"netid-ipv4-cidr","text":"подсеть 10.20.30.0/24 выдана","expect":[{"type":"NET_ID","value":"10.20.30.0/24"}]}
+{"id":"netid-ipv6-compressed","text":"адрес 2001:db8::1 активен","expect":[{"type":"NET_ID","value":"2001:db8::1"}]}
+{"id":"netid-ipv6-zone","text":"интерфейс fe80::1%eth0","expect":[{"type":"NET_ID","value":"fe80::1%eth0"}]}
+{"id":"netid-mac-hyphen-dot","text":"шлюз 00-1A-2B-3C-4D-5E и 001A.2B3C.4D5E","expect":[{"type":"NET_ID","value":"00-1A-2B-3C-4D-5E"},{"type":"NET_ID","value":"001A.2B3C.4D5E"}]}
+{"id":"netid-neg-version","text":"версия 1.2.3.4","expect":[],"forbid":["1.2.3.4"]}
+{"id":"netid-neg-v-prefix","text":"патч v1.2.3.4","expect":[],"forbid":["1.2.3.4"]}
+{"id":"netid-neg-time","text":"в 12:30:45 начали","expect":[],"forbid":["12:30:45"]}
+{"id":"account-telegram-at","text":"telegram @ivan_petrov88","expect":[{"type":"ACCOUNT","value":"@ivan_petrov88"}]}
+{"id":"account-tme-link","text":"пишите t.me/ivan_petrov88","expect":[{"type":"ACCOUNT","value":"t.me/ivan_petrov88"}]}
+{"id":"account-vk-ok-links","text":"профили https://vk.com/id123456 и ok.ru/profile/571234567890","expect":[{"type":"ACCOUNT","value":"https://vk.com/id123456"},{"type":"ACCOUNT","value":"ok.ru/profile/571234567890"}]}
+{"id":"account-email-priority","text":"почта ivan@mail.ru","expect":[{"type":"EMAIL","value":"ivan@mail.ru"}]}
+{"id":"account-neg-short","text":"@all посмотрите","expect":[],"forbid":["@all"]}

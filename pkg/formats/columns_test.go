@@ -465,3 +465,44 @@ func TestWRK165_OGRNIPAndVehicleHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestWRK166_NetIDAndAccountHeaders(t *testing.T) {
+	tests := []struct {
+		header  string
+		samples []string
+		want    ColumnType
+	}{
+		{"IP", []string{"192.168.10.25"}, ColNetID},
+		{"IP-адрес", []string{"192.168.10.25"}, ColNetID},
+		{"IP адрес", nil, ColNetID},
+		{"MAC", []string{"00:1A:2B:3C:4D:5E"}, ColNetID},
+		{"MAC-адрес", nil, ColNetID},
+		{"Узел", []string{"192.168.10.25", "10.0.0.1/24"}, ColNetID},
+		{"Оборудование", []string{"00:1A:2B:3C:4D:5E", "001A.2B3C.4D5E"}, ColNetID},
+		{"IPv6_host", []string{"2001:db8::1", "fe80::1%eth0"}, ColNetID},
+		{"Версия ПО", []string{"1.2.3.4", "2.0.1.5"}, ColUnknown},
+		{"ZIP code", []string{"101000"}, ColUnknown},
+		{"MacBook", []string{"Pro 14"}, ColUnknown},
+		{"Telegram", []string{"@ivan_petrov88"}, ColAccount},
+		{"Телеграм", nil, ColAccount},
+		{"Ник", nil, ColAccount},
+		{"Никнейм", nil, ColAccount},
+		{"Username", []string{"ivan_petrov"}, ColAccount},
+		{"Аккаунт", nil, ColAccount},
+		{"Профиль ВК", []string{"https://vk.com/id123456"}, ColAccount},
+		{"Соцсети", nil, ColAccount},
+		{"Участник", []string{"Иванов Иван"}, ColFIO},
+		{"Связь", []string{"@ivan_petrov88", "@anna_k99"}, ColAccount},
+		{"Мессенджер", []string{"t.me/ivan_petrov88", "нет"}, ColAccount},
+		{"Логин", nil, ColEmail},
+		{"Логин", []string{"ivan@example.ru", "anna@example.com"}, ColEmail},
+		{"Логин", []string{"@ivan_petrov88", "@anna_k99"}, ColAccount},
+		{"Логин", []string{"ivan_petrov88", "anna_k99"}, ColAccount},
+		{"Адрес", []string{"г. Москва, ул. Ленина, д. 1"}, ColAddress},
+	}
+	for _, tc := range tests {
+		if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+			t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v, want %v", tc.header, tc.samples, got, tc.want)
+		}
+	}
+}

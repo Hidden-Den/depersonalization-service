@@ -83,3 +83,11 @@
 {"id":"col-vehicle-plate","header":"Госномер","samples":["А123ВС 777"],"expect":"VEHICLE"}
 {"id":"col-vehicle-regsign","header":"Регистрационный знак","samples":["Е456КХ77"],"expect":"VEHICLE"}
 {"id":"col-vehicle-vin","header":"VIN","samples":["XTA210990Y2765432"],"expect":"VEHICLE"}
+
+{"id":"col-netid-ip","header":"IP-адрес","samples":["192.168.10.25"],"expect":"NET_ID"}
+{"id":"col-netid-mac","header":"MAC-адрес","samples":["00:1A:2B:3C:4D:5E"],"expect":"NET_ID"}
+{"id":"col-netid-samples","header":"Узел","samples":["10.20.30.1","2001:db8::1"],"expect":"NET_ID"}
+{"id":"col-account-telegram","header":"Telegram","samples":["@ivan_petrov88"],"expect":"ACCOUNT"}
+{"id":"col-account-vk","header":"Профиль ВК","samples":["https://vk.com/id123456"],"expect":"ACCOUNT"}
+{"id":"col-account-login-handle","header":"Логин","samples":["@ivan_petrov88","ivan_petrov"],"expect":"ACCOUNT"}
+{"id":"col-account-samples","header":"Контакты_чат","samples":["t.me/ivan_petrov88","@anna_k99"],"expect":"ACCOUNT"}
