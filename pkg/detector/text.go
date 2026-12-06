@@ -465,8 +465,10 @@ type ruleScoreSpec struct {
 	checkBonus float64
 	scoreFn    func(string) float64
 	useCtx     bool
+	useCtxFn   func(string) bool
 	posBonus   float64
 	negPenalty float64
+	isFIO      bool
 }
 
 func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
@@ -535,6 +537,10 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 			}
 
 			score := spec.base
+			var dictName, dictSur, ambigSur bool
+			if spec.isFIO && (spec.scoreFn != nil || collectSignals) {
+				dictName, dictSur, ambigSur = analyzeFIOCandidateSignals(val)
+			}
 			if spec.scoreFn != nil {
 				score = spec.scoreFn(val)
 			}
@@ -544,10 +550,11 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 				score += spec.checkBonus
 			}
 
+			useCtx := spec.useCtx || (spec.useCtxFn != nil && spec.useCtxFn(val))
 			var posCtx, negCtx string
-			if spec.useCtx || collectSignals {
+			if useCtx || collectSignals {
 				posCtx, negCtx = evaluateContextForEntity(entityType, text, start)
-				if spec.useCtx {
+				if useCtx {
 					if posCtx != "" {
 						score += spec.posBonus
 					}
@@ -567,6 +574,9 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 				posCtx:      posCtx,
 				negCtx:      negCtx,
 				hasChecksum: hasCheck,
+				dictName:    dictName,
+				dictSur:     dictSur,
+				ambigSur:    ambigSur,
 			})
 		}
 	}
@@ -623,7 +633,21 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 	addRegexMatches(ReEmailObfuscated, 1, EntityEmail, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:email_obfuscated"})
 
 	// 4. Phone (RU, international E.164, city landlines, prefixed/short local)
-	phoneFmtSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:phone_format"}
+	isBareDigitsPhone := func(s string) bool {
+		return !strings.ContainsAny(s, "+()- \t")
+	}
+	phoneFmtSpec := ruleScoreSpec{
+		ruleSig: "rule:phone_format",
+		scoreFn: func(s string) float64 {
+			if isBareDigitsPhone(s) {
+				return 0.55
+			}
+			return 0.80
+		},
+		useCtxFn:   isBareDigitsPhone,
+		posBonus:   0.35,
+		negPenalty: 0.40,
+	}
 	phonePreSpec := ruleScoreSpec{base: 0.92, ruleSig: "rule:phone_prefixed"}
 	addRegexMatches(RePhone, 1, EntityPhone, isRuPhoneValid, phoneFmtSpec)
 	addRegexMatches(RePhoneIntl, 1, EntityPhone, isIntlOrPrefixedPhoneValid, phoneFmtSpec)
@@ -722,10 +746,42 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 	addIndexMatches(findICD10Indexes(text), EntitySpecial, nil, specialSpec)
 
 	// 8. FIO
-	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_turkic"})
-	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_patronymic"})
+	scoreFIOWindow := func(val string) float64 {
+		dictName, dictSur, ambigSur := analyzeFIOCandidateSignals(val)
+		if fioHasInitialsOrPatronymic(val) {
+			if len(strings.Fields(val)) >= 3 {
+				s := 0.85
+				if dictName && dictSur {
+					s = 0.95
+				}
+				return s
+			}
+			// 2-word "Имя Отчество": passes threshold, below 0.8 PersonIndex anchor floor.
+			s := 0.50
+			if dictName {
+				s += 0.20
+			}
+			return s
+		}
+		s := 0.40
+		if dictName {
+			s += 0.20
+		}
+		if dictSur {
+			s += 0.20
+		} else if !ambigSur {
+			s += 0.15
+		}
+		if ambigSur && !dictName {
+			s -= 0.30
+		}
+		return s
+	}
+	addRegexMatches(ReFIOTurkic, 1, EntityFIO, IsTurkicFIOValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_turkic", isFIO: true})
+	addRegexMatches(ReFIOPatronymic, 1, EntityFIO, IsFullFIOPatronymicValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_patronymic", isFIO: true})
 	addRegexMatches(ReFIOPrefixed, 1, EntityFIO, IsRolePrefixedFIOValid, ruleScoreSpec{
 		ruleSig: "rule:fio_prefixed",
+		isFIO:   true,
 		scoreFn: func(val string) float64 {
 			if fioHasInitialsOrPatronymic(val) {
 				return 0.92
@@ -733,34 +789,35 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 			return 0.80
 		},
 	})
-	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:fio_prefixed_initials"})
-	fioInitSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:fio_initials"}
+	addRegexMatches(ReFIOPrefixedInitials, 1, EntityFIO, IsRolePrefixedInitialsValid, ruleScoreSpec{base: 0.92, ruleSig: "rule:fio_prefixed_initials", isFIO: true})
+	fioInitSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:fio_initials", isFIO: true}
 	addRegexMatches(ReFIOInitials1, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addRegexMatches(ReFIOInitials2, 1, EntityFIO, IsFIOInitialsValid, fioInitSpec)
 	addIndexMatches(findCapsFIOMatches(text), EntityFIO, nil, ruleScoreSpec{
 		ruleSig: "rule:fio_caps",
+		isFIO:   true,
 		scoreFn: func(val string) float64 {
 			if fioHasInitialsOrPatronymic(val) {
 				return 0.85
 			}
-			return 0.65
+			return scoreFIOWindow(val)
 		},
 	})
-	fioCapsInitSpec := ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_caps_initials"}
+	fioCapsInitSpec := ruleScoreSpec{base: 0.85, ruleSig: "rule:fio_caps_initials", isFIO: true}
 	addRegexMatches(ReFIOInitialsCaps1, 1, EntityFIO, IsCapsFIOInitialsValid, fioCapsInitSpec)
 	addRegexMatches(ReFIOInitialsCaps2, 1, EntityFIO, IsCapsFIOInitialsValid, fioCapsInitSpec)
 	addIndexMatches(findNameSurnameWindows(text, 3), EntityFIO, IsNameSurnameValid, ruleScoreSpec{
 		ruleSig: "rule:fio_window3",
-		scoreFn: func(val string) float64 {
-			if fioHasInitialsOrPatronymic(val) {
-				return 0.85
-			}
-			return 0.65
-		},
+		isFIO:   true,
+		scoreFn: scoreFIOWindow,
 	})
 	addIndexMatches(findNameSurnameWindows(text, 2), EntityFIO, func(s string) bool {
 		return IsNameSurnameValid(s) || IsNamePatronymicValid(s)
-	}, ruleScoreSpec{base: 0.65, ruleSig: "rule:fio_window2"})
+	}, ruleScoreSpec{
+		ruleSig: "rule:fio_window2",
+		isFIO:   true,
+		scoreFn: scoreFIOWindow,
+	})
 
 	// 9. Dates
 	dateFmtSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:date_format"}

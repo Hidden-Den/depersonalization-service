@@ -61,6 +61,7 @@ var contextWords = map[EntityType]ContextWordSet{
 	},
 	EntityPhone: {
 		Positive: []string{"тел", "телефон", "моб", "факс", "сот", "phone", "tel"},
+		Negative: NonPIINumberExclusionWords,
 	},
 	EntityDate: {
 		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р."},
@@ -73,6 +74,7 @@ var contextWords = map[EntityType]ContextWordSet{
 var (
 	reINNPosCue      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(инн|inn)(?:$|[^\p{L}\p{N}_])`)
 	rePassportPosCue = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(паспорт[а-я]*|удостовер[а-я]*|сери[яию]|выдан[а-я]*)(?:$|[^\p{L}\p{N}_])`)
+	rePhonePosCue    = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(тел(?:ефон)?|моб(?:ильный)?|факс|сот(?:овый)?|phone|tel)(?:$|[^\p{L}\p{N}_])`)
 )
 
 type scoredCandidate struct {
@@ -163,7 +165,7 @@ func matchContextWordBefore(win string, re *regexp.Regexp, group, maxRunesAfter 
 			s, e = loc[group*2], loc[group*2+1]
 		}
 		if utf8.RuneCountInString(win[s:]) <= maxRunesAfter {
-			return win[s:e]
+			return strings.TrimSpace(win[s:e])
 		}
 	}
 	return ""
@@ -180,6 +182,9 @@ func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, neg
 		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
 	case EntityINN:
 		posCtx = matchContextWordBefore(win, reINNPosCue, 1, 40)
+		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+	case EntityPhone:
+		posCtx = matchContextWordBefore(win, rePhonePosCue, 1, 40)
 		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
 	default:
 		if cw, ok := contextWords[t]; ok {
@@ -273,6 +278,48 @@ func resolveCandidateOverlaps(cands []scoredCandidate) []scoredCandidate {
 	}
 	flushCluster(len(cands))
 	return out
+}
+
+func analyzeFIOCandidateSignals(val string) (dictName, dictSur, ambigSur bool) {
+	var dualCount int
+	var hasExclusiveAmbig bool
+	for _, p := range strings.Fields(val) {
+		clean := strings.Trim(p, ".,:;!?\"'()[]{}")
+		if clean == "" || strings.Contains(clean, ".") {
+			continue
+		}
+		if hasAllCapsCyrillicWord(clean) {
+			clean = titleCaseCyrillicText(clean)
+		}
+		isName := IsFirstNameForm(clean)
+		isSur := IsDictSurnameForm(clean)
+		isAmb := !isSur && IsAmbiguousSurnameForm(clean)
+		switch {
+		case isName && isSur:
+			dualCount++
+		case isName:
+			dictName = true
+		case isSur:
+			dictSur = true
+		case isAmb:
+			hasExclusiveAmbig = true
+		}
+	}
+	for i := 0; i < dualCount; i++ {
+		if !dictSur && dictName {
+			dictSur = true
+		} else if !dictName && dictSur {
+			dictName = true
+		} else if !dictName {
+			dictName = true
+		} else {
+			dictSur = true
+		}
+	}
+	if hasExclusiveAmbig && !dictSur {
+		ambigSur = true
+	}
+	return dictName, dictSur, ambigSur
 }
 
 // FindTextCandidates returns all raw PII candidates with confidence scores and signal breakdowns,

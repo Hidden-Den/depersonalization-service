@@ -85,10 +85,10 @@
       "fn": 0
     },
     "PHONE": {
-      "precision": 0.9545454545454546,
+      "precision": 1,
       "recall": 1,
       "tp": 21,
-      "fp": 1,
+      "fp": 0,
       "fn": 0
     },
     "SNILS": {
@@ -231,6 +231,7 @@
     "existing-neg-city-alone",
     "existing-neg-contract-inn",
     "existing-neg-date-not-phone",
+    "existing-neg-long-inn",
     "existing-neg-name-benzin",
     "existing-neg-name-daleko",
     "existing-neg-name-dogovor",
