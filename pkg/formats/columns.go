@@ -842,7 +842,9 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if reEmailPattern.MatchString(v) {
 				emailCount++
 			}
-			if rePhonePattern.MatchString(v) {
+			isBare11ValidSNILS := len(v) == 11 && isPureNumber(v) && detector.ValidateSNILS(v) &&
+				!strings.HasPrefix(v, "79") && !strings.HasPrefix(v, "89")
+			if rePhonePattern.MatchString(v) && !isBare11ValidSNILS {
 				phoneCount++
 			}
 			if reDatePattern.MatchString(v) {
@@ -908,8 +910,11 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 				if innCount > passportCount {
 					return ColINN
 				}
-				if DetectColumnType(header) == ColPassport {
+				switch DetectColumnType(header) {
+				case ColPassport:
 					return ColPassport
+				case ColPhone:
+					return ColPhone
 				}
 				return ColINN
 			}
@@ -1006,7 +1011,7 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			nonEmpty++
 			if isPureNumber(v) {
 				digits := detector.CleanDigits(v)
-				if (len(digits) == 10 || len(digits) == 12) && (detector.ValidateINN12(v) || detector.ValidateINN10(v)) {
+				if (len(digits) == 10 || len(digits) == 12) && (detector.ValidateINN12(v) || len(digits) == 10) {
 					validINNCount++
 				}
 			}

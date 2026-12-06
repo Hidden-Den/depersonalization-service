@@ -155,7 +155,7 @@ func ValidateOGRNIP(ogrnip string) bool {
 
 // ValidatePassportSeries checks a 4-digit Russian internal passport series:
 // the first two digits (OKATO region code) must not be "00", and the last two
-// digits (blank issue year) must be 97..99 or 00..current two-digit year inclusive.
+// digits (blank issue year) must be 97..current for 1997-1999, or 97..99 or 00..current from 2000 on.
 func ValidatePassportSeries(series string) bool {
 	digits := cleanDigits(series)
 	if len(digits) != 4 {

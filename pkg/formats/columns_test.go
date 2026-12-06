@@ -586,6 +586,9 @@ func TestWRK171_ColumnTypesAndMixed(t *testing.T) {
 		{"snils11_valid_checksum", "col", []string{"11223344595"}, ColSNILS},
 		{"snils11_invalid_checksum", "col", []string{"12345678901"}, ColUnknown},
 		{"snils_formatted_no_checksum", "col", []string{"123-456-789 01"}, ColSNILS},
+		{"snils11_starts_with_7_valid", "col", []string{"70000000063"}, ColSNILS},
+		{"phone_header_tiebreak_10_digits", "Телефон", []string{"9010000006", "9010000013", "9010000020"}, ColPhone},
+		{"inn_header_synthetic_10_digits", "ИНН", []string{"1234567890", "0987654321"}, ColINN},
 		{"passport_formatted", "Паспорт", []string{"4510 123456", "45 11 654321"}, ColPassport},
 	}
 

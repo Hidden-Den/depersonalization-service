@@ -265,7 +265,7 @@ func IsRolePrefixedFIOValid(s string) bool {
 		return false
 	}
 	for _, p := range parts {
-		if isPersonRoleWord(p) || isSalutationWord(p) || nonFIOKeywords[strings.ToUpper(p)] {
+		if isPersonRoleWord(p) || isSalutationWord(p) || (!IsFirstNameForm(p) && nonFIOKeywords[strings.ToUpper(p)]) {
 			return false
 		}
 	}

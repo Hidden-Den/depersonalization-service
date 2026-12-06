@@ -96,6 +96,22 @@ var reNonPIINumberExclusion = regexp.MustCompile(
 		`)`,
 )
 
+var reINNLabelCue = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(?:инн|inn)(?:$|[^\p{L}\p{N}_])`)
+
+func hasINNCueInWindow(text string, start int) bool {
+	win, _ := lastRunesBefore(text, start, 60)
+	if idx := strings.LastIndexAny(win, "\n\r"); idx >= 0 {
+		win = win[idx+1:]
+	}
+	norm := normalizeYo(win)
+	for _, loc := range reINNLabelCue.FindAllStringIndex(norm, -1) {
+		if utf8.RuneCountInString(norm[loc[0]:]) <= 40 {
+			return true
+		}
+	}
+	return false
+}
+
 func hasNonPIINumberExclusionBefore(text string, start int) bool {
 	win, _ := lastRunesBefore(text, start, 60)
 	if idx := strings.LastIndexAny(win, "\n\r"); idx >= 0 {
@@ -749,9 +765,13 @@ func FindTextMatchesWithOptions(text string, disabled map[string]bool) []TextMat
 
 	// 10. Weak rules: a bare 10-digit number is an INN only if its checksum holds
 	// and no stronger rule (phone, account, passport) already claimed it.
+	// An explicit INN cue (e.g. "ИНН/КПП 7707083893/...") overrides exclusion words like "КПП".
 	weak = true
 	addRegexMatchesCtx(ReINN10, 1, EntityINN, func(text string, start, _ int, s string) bool {
-		return ValidateINN10(s) && !hasNonPIINumberExclusionBefore(text, start)
+		if !ValidateINN10(s) {
+			return false
+		}
+		return hasINNCueInWindow(text, start) || !hasNonPIINumberExclusionBefore(text, start)
 	})
 	weak = false
 

@@ -159,4 +159,31 @@ func TestValidatePassportSeries(t *testing.T) {
 	if ValidatePassportSeries("4531") {
 		t.Errorf("expected 4531 invalid in 2030")
 	}
+
+	nowFunc = func() time.Time {
+		return time.Date(1998, 6, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if !ValidatePassportSeries("4597") || !ValidatePassportSeries("4598") {
+		t.Errorf("expected 4597 and 4598 valid in 1998")
+	}
+	if ValidatePassportSeries("4599") || ValidatePassportSeries("4500") {
+		t.Errorf("expected 4599 and 4500 invalid in 1998")
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if !ValidatePassportSeries("4599") || !ValidatePassportSeries("4500") {
+		t.Errorf("expected 4599 and 4500 valid in 2000")
+	}
+	if ValidatePassportSeries("4501") {
+		t.Errorf("expected 4501 invalid in 2000")
+	}
+
+	nowFunc = func() time.Time {
+		return time.Date(1996, 12, 31, 0, 0, 0, 0, time.UTC)
+	}
+	if ValidatePassportSeries("4597") {
+		t.Errorf("expected 4597 invalid in 1996")
+	}
 }

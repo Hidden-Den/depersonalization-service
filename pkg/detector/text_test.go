@@ -805,6 +805,20 @@ func TestWRK169_PassportSeriesAndExclusionWords(t *testing.T) {
 	if got := detector.FindTextMatches(far); len(got) != 1 || got[0].EntityType != detector.EntityPassport {
 		t.Errorf("expected PASSPORT when exclusion word > 40 chars before, got %+v", got)
 	}
+
+	// Every word in exported NonPIINumberExclusionWords must suppress bare passport.
+	for _, w := range detector.NonPIINumberExclusionWords {
+		input := w + " 4510 123456"
+		if got := detector.FindTextMatches(input); len(got) != 0 {
+			t.Errorf("NonPIINumberExclusionWords[%q]: expected no matches for %q, got %+v", w, input, got)
+		}
+	}
+
+	// Explicit INN cue overrides nearby exclusion word (e.g. "ИНН/КПП 7707083893").
+	innKpp := detector.FindTextMatches("ИНН/КПП 7707083893/770701001")
+	if len(innKpp) != 1 || innKpp[0].EntityType != detector.EntityINN || innKpp[0].Value != "7707083893" {
+		t.Errorf("expected INN 7707083893 for ИНН/КПП, got %+v", innKpp)
+	}
 }
 
 func TestWRK170_FIORoleOrgPriorityAndSalutations(t *testing.T) {
@@ -830,6 +844,7 @@ func TestWRK170_FIORoleOrgPriorityAndSalutations(t *testing.T) {
 		{"salutation_g_zha", "Г-жа Иванова Е.А. согласовала", []string{"Иванова Е.А."}},
 		{"salutation_chain", "Уважаемый Г-н Иван Петрович,", []string{"Иван Петрович"}},
 		{"salutation_alone_no_match", "Господин П.П.", nil},
+		{"role_first_name_in_keywords_kim", "Ответственный Владимир Ким", []string{"Владимир Ким"}},
 	}
 
 	for _, tc := range cases {

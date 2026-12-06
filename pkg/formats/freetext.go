@@ -176,9 +176,10 @@ func entityTypeToColumnType(et detector.EntityType) ColumnType {
 
 // detectFallbackColumnType runs as a safety pass for columns still classified as
 // ColUnknown after structured sample checks and header rules. Using detector.FindTextMatches
-// on sample cells, it upgrades columns with >=50% (or >=3) PII-bearing cells either to a
-// single structured ColumnType (when one category covers >=80% of non-whitespace runes in
-// each matched cell) or to ColFreeText.
+// on sample cells, it returns ColFreeText immediately if 2+ distinct categories each appear
+// in >=20% of non-empty cells, and otherwise upgrades columns with >=50% (or >=3) PII-bearing
+// cells either to a single structured ColumnType (one category covering >=80% of non-whitespace
+// runes in each matched cell) or to ColFreeText.
 func detectFallbackColumnType(samples []string) ColumnType {
 	if len(samples) == 0 {
 		return ColUnknown
