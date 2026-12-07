@@ -35,11 +35,14 @@ var (
 			`)`,
 	)
 
-	// Two-digit year dotted dates (DD.MM.YY) and birth-year notations ("1985 г.р.", "род. 1975").
+	// Two-digit year dotted dates (DD.MM.YY), dash dates (DD-MM-YYYY), and birth-year notations ("1985 г.р.", "род. 1975").
 	ReDateDMY2            = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_\.])(\d{2}\.\d{2}\.\d{2})`)
+	ReDateDMY2Short       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_\.])(\d{1,2}\.\d{1,2}\.\d{2})`)
+	ReDateDMYDash         = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_\-])(\d{1,2}-\d{1,2}-\d{4})`)
 	ReDateBirthYearSuffix = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])((?:19\d{2}|20[0-2]\d)(?:[ \t]*г\.?[ \t]*р\.|[ \t]+(?:года[ \t]+рождения|г\.?[ \t]*рожд\.)))`)
 	ReDateBirthYearPrefix = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])((?:г\.?[ \t]*р\.|род\.|года?[ \t]+рождения)[: \t]*(?:19\d{2}|20[0-2]\d))`)
 
+	reDateYearSuffix       = regexp.MustCompile(`(?i)^г\.(?:[ \t]*р\.)?`)
 	rePhoneExtensionSuffix = regexp.MustCompile(`(?i)` + phoneExtPattern + `$`)
 )
 
@@ -117,13 +120,34 @@ func isDateDMY2Valid(s string) bool {
 	return err == nil
 }
 
+func isDateDMY2ShortValid(s string) bool {
+	_, err := time.Parse("2.1.06", s)
+	return err == nil
+}
+
+func isDateDMYDashValid(s string) bool {
+	_, err := time.Parse("2-1-2006", s)
+	return err == nil
+}
+
+func isDateYearSuffixAfter(text string, end int) bool {
+	if end >= len(text) {
+		return false
+	}
+	loc := reDateYearSuffix.FindStringIndex(text[end:])
+	if loc == nil {
+		return false
+	}
+	return IsBoundaryAfter(text, end+loc[1])
+}
+
 func isDateContextValid(text string, start, end int, val string) bool {
-	// Reject dotted version/section sequences such as "1.12.10.20" or "12.05.24.1".
-	if len(val) > 0 && val[0] >= '0' && val[0] <= '9' && strings.Contains(val, ".") {
-		if start > 0 && text[start-1] == '.' {
+	// Reject dotted version/section sequences such as "1.12.10.20", "12.05.24.1", or "12-05-2024.1".
+	if len(val) > 0 && val[0] >= '0' && val[0] <= '9' && (strings.Contains(val, ".") || strings.Contains(val, "-")) {
+		if start > 0 && (text[start-1] == '.' || text[start-1] == '-') {
 			return false
 		}
-		if end < len(text) && text[end] == '.' && end+1 < len(text) && text[end+1] >= '0' && text[end+1] <= '9' {
+		if end < len(text) && (text[end] == '.' || text[end] == '-') && end+1 < len(text) && text[end+1] >= '0' && text[end+1] <= '9' {
 			return false
 		}
 	}

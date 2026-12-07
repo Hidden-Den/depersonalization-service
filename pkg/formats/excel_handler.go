@@ -182,9 +182,6 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		if headerBounds.DataStartIdx < len(sample) {
 			sampleData = sample[headerBounds.DataStartIdx:]
 		}
-		colTypes := ResolveColumnTypesWithSamples(headers, sampleData, options)
-		ApplyColumnModes(sheetName, colTypes, options)
-		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Build map of disabled columns (1-based index)
 		disabledMap := make(map[int]bool)
@@ -232,6 +229,36 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 				}
 			}
 		}
+
+		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
+			if len(sample) < 40 {
+				return nil
+			}
+			scanIter, scanErr := srcFile.Rows(sheetName)
+			if scanErr != nil {
+				return fmt.Errorf("failed to scan rows for sheet %s: %w", sheetName, scanErr)
+			}
+			defer scanIter.Close()
+			rIdx := 0
+			for scanIter.Next() {
+				rIdx++
+				if rIdx <= len(sample) {
+					continue
+				}
+				cols, colErr := scanIter.Columns()
+				if colErr != nil {
+					break
+				}
+				if !yield(cols) {
+					break
+				}
+			}
+			return nil
+		}, options, disabledMap)
+		if err != nil {
+			return err
+		}
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		// Check for optional progress callback
 		var progressFn func(int)

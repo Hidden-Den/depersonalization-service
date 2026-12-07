@@ -2,7 +2,6 @@ package formats
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,35 +40,30 @@ func indexTXTReader(ctx context.Context, r io.Reader) (*detector.PersonIndex, er
 }
 
 func buildTXTPersonIndexAndReset(ctx context.Context, r io.Reader, buildIdx bool) (io.Reader, *detector.PersonIndex, error) {
-	if !buildIdx {
-		return r, nil, nil
-	}
-	if rs, ok := r.(io.ReadSeeker); ok {
-		startPos, err := rs.Seek(0, io.SeekCurrent)
-		if err == nil {
-			idx, scanErr := indexTXTReader(ctx, rs)
-			if scanErr != nil {
-				return nil, nil, scanErr
-			}
-			if _, seekErr := rs.Seek(startPos, io.SeekStart); seekErr != nil {
-				return nil, nil, fmt.Errorf("error rewinding text stream: %w", seekErr)
-			}
-			return rs, idx, nil
-		}
-	}
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, io.LimitReader(r, maxTXTIndexBufferBytes+1)); err != nil {
-		return nil, nil, fmt.Errorf("error buffering text stream: %w", err)
-	}
-	data := buf.Bytes()
-	if int64(len(data)) > maxTXTIndexBufferBytes {
-		return nil, nil, fmt.Errorf("non-seekable text stream exceeds %d-byte limit for person indexing", maxTXTIndexBufferBytes)
-	}
-	idx, err := indexTXTReader(ctx, bytes.NewReader(data))
+	src, err := newTXTStreamSourceWithMode(r, buildIdx)
 	if err != nil {
 		return nil, nil, err
 	}
-	return bytes.NewReader(data), idx, nil
+	if !buildIdx {
+		reader, err := src.openReader()
+		if err != nil {
+			return nil, nil, err
+		}
+		return reader, nil, nil
+	}
+	idxReader, err := src.openReader()
+	if err != nil {
+		return nil, nil, err
+	}
+	idx, err := indexTXTReader(ctx, idxReader)
+	if err != nil {
+		return nil, nil, err
+	}
+	passReader, err := src.openReader()
+	if err != nil {
+		return nil, nil, err
+	}
+	return passReader, idx, nil
 }
 
 // TXTHandler processes plain text (.txt) files with DLP-safe semantic tokenization.

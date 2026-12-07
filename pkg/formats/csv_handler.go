@@ -135,9 +135,6 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	if len(headers) > 0 {
 		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 	}
-	colTypes := ResolveColumnTypesWithSamples(headers, initialRows[headerIdx+1:], options)
-	ApplyColumnModes("", colTypes, options)
-	exclusions := FreeTextExclusions("", options)
 
 	// Build map of disabled columns (1-based index)
 	disabledMap := make(map[int]bool)
@@ -156,6 +153,55 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 			}
 		}
 	}
+
+	var extraScannedRows [][]string
+	var extraScannedBytes int64
+	usedIter := false
+	colTypes, err := ResolveSheetColumnTypes(ctx, "", headers, initialRows[headerIdx+1:], func(yield func([]string) bool) error {
+		usedIter = true
+		for {
+			rec, readErr := csvReader.Read()
+			if readErr != nil {
+				if errors.Is(readErr, io.EOF) {
+					return nil
+				}
+				return fmt.Errorf("failed to read csv rows: %w", readErr)
+			}
+			if rs == nil {
+				for _, cell := range rec {
+					extraScannedBytes += int64(len(cell))
+				}
+				if extraScannedBytes > maxTXTIndexBufferBytes {
+					return fmt.Errorf("non-seekable csv stream exceeds %d-byte limit during column scan", maxTXTIndexBufferBytes)
+				}
+				extraScannedRows = append(extraScannedRows, rec)
+			}
+			if !yield(rec) {
+				return nil
+			}
+		}
+	}, options, disabledMap)
+	if err != nil {
+		return err
+	}
+	if usedIter && rs != nil {
+		if _, seekErr := rs.Seek(startPos, io.SeekStart); seekErr != nil {
+			return fmt.Errorf("failed rewinding csv stream: %w", seekErr)
+		}
+		csvReader, _, err = NewEncodingAwareCSVReader(rs, comma)
+		if err != nil {
+			return fmt.Errorf("failed to reinitialize csv reader: %w", err)
+		}
+		for i := 0; i < len(initialRows); i++ {
+			if _, skipErr := csvReader.Read(); skipErr != nil {
+				if errors.Is(skipErr, io.EOF) {
+					break
+				}
+				return fmt.Errorf("failed skipping initial csv rows: %w", skipErr)
+			}
+		}
+	}
+	exclusions := FreeTextExclusions("", options)
 
 	// Write any preamble rows before the header
 	for i := 0; i < headerIdx; i++ {
@@ -260,8 +306,19 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		var rawDataRows [][]string
 		var bufferedBytes int64
 		for i := headerIdx + 1; i < len(initialRows); i++ {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
 			rawDataRows = append(rawDataRows, initialRows[i])
 			for _, cell := range initialRows[i] {
+				bufferedBytes += int64(len(cell))
+			}
+		}
+		for _, record := range extraScannedRows {
+			rawDataRows = append(rawDataRows, record)
+			for _, cell := range record {
 				bufferedBytes += int64(len(cell))
 			}
 		}
@@ -341,6 +398,20 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		for i := headerIdx + 1; i < len(initialRows); i++ {
 			outRow := transformRow(initialRows[i], nil)
 			if err := csvWriter.Write(outRow); err != nil {
+				return fmt.Errorf("failed writing csv row: %w", err)
+			}
+			rowCount++
+			if progressFn != nil && rowCount%50 == 0 {
+				progressFn(rowCount)
+			}
+		}
+		for _, record := range extraScannedRows {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			if err := csvWriter.Write(transformRow(record, nil)); err != nil {
 				return fmt.Errorf("failed writing csv row: %w", err)
 			}
 			rowCount++

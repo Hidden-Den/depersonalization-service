@@ -106,3 +106,8 @@
 {"id":"col-m9-passport-bare-10","header":"col","samples":["4510123456","4511654321"],"expect":"PASSPORT"}
 {"id":"col-m9-digits10-invalid","header":"col","samples":["1234567890","0099123456"],"expect":"UNKNOWN"}
 {"id":"col-m9-mixed-20pct","header":"Данные","samples":["ИНН 500100732259","тел 89000000001","договор","оплата","акт"],"expect":"FREE_TEXT"}
+{"id":"col-m10_1-wrk191-1","header":"Клиент","samples":["Иванов","Петров","ООО Ромашка"],"expect":"FIO"}
+{"id":"col-m10_1-wrk191-2","header":"Фамилия","samples":["Блок","Иванов","Чехов"],"expect":"LAST_NAME"}
+{"id":"col-m10_1-wrk191-3","header":"Фамилия","samples":["Паолини","Иванов"],"expect":"LAST_NAME"}
+{"id":"col-m10_1-wrk191-4","header":"ФИО","samples":["иванов иван","петров петр","12"],"expect":"FIO"}
+{"id":"col-m10_1-wrk191-5","header":"Клиент","samples":["ООО Ромашка","АО Вектор","ПАО Завод"],"expect":"UNKNOWN"}

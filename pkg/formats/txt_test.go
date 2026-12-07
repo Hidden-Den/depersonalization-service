@@ -3,8 +3,15 @@ package formats
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
@@ -189,4 +196,179 @@ func TestTXTHandler_WRK164_OMSIDDocRoundTripAndDisable(t *testing.T) {
 	if !strings.Contains(disOut.String(), "7754310891000465") || !strings.Contains(disOut.String(), "[Документ_0001]") {
 		t.Fatalf("expected OMS intact and ID_DOC tokenized, got %q", disOut.String())
 	}
+}
+
+func encodeTXTTestBytes(t *testing.T, s string, enc string) []byte {
+	t.Helper()
+	switch enc {
+	case "utf8":
+		return []byte(s)
+	case "utf8-bom":
+		return append([]byte{0xEF, 0xBB, 0xBF}, []byte(s)...)
+	case "utf16le-bom":
+		out, _, err := transform.Bytes(unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder(), []byte(s))
+		if err != nil {
+			t.Fatalf("encode utf16le: %v", err)
+		}
+		return out
+	case "utf16be-bom":
+		out, _, err := transform.Bytes(unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewEncoder(), []byte(s))
+		if err != nil {
+			t.Fatalf("encode utf16be: %v", err)
+		}
+		return out
+	case "cp1251":
+		out, _, err := transform.Bytes(charmap.Windows1251.NewEncoder(), []byte(s))
+		if err != nil {
+			t.Fatalf("encode cp1251: %v", err)
+		}
+		return out
+	default:
+		t.Fatalf("unknown encoding %s", enc)
+		return nil
+	}
+}
+
+func TestTXTHandler_WRK190_EncodingsAndRoundTrip(t *testing.T) {
+	const sampleText = "Клиент Иванов Иван Иванович, тел. 89161234567\nПовторный визит Иванов завтра"
+	encodings := []string{"utf8", "utf8-bom", "utf16le-bom", "utf16be-bom", "cp1251"}
+	dir := t.TempDir()
+	h := NewTXTHandler(anonymizer.New("salt-wrk190"))
+
+	for _, enc := range encodings {
+		t.Run(enc, func(t *testing.T) {
+			inPath := filepath.Join(dir, "in_"+enc+".txt")
+			outPath := filepath.Join(dir, "out_"+enc+".txt")
+			restPath := filepath.Join(dir, "rest_"+enc+".txt")
+			if err := os.WriteFile(inPath, encodeTXTTestBytes(t, sampleText, enc), 0644); err != nil {
+				t.Fatalf("write input: %v", err)
+			}
+
+			// 1. Inspect real file
+			inF, err := os.Open(inPath)
+			if err != nil {
+				t.Fatalf("open input for inspect: %v", err)
+			}
+			lines, counts, _, previews, _, err := h.Inspect(inF)
+			_ = inF.Close()
+			if err != nil {
+				t.Fatalf("Inspect(%s) failed: %v", enc, err)
+			}
+			if lines != 2 {
+				t.Fatalf("Inspect(%s) lines = %d, want 2", enc, lines)
+			}
+			hasFIO, hasPhone := false, false
+			for _, c := range counts {
+				if c.Type == "FIO" && c.Count >= 1 {
+					hasFIO = true
+				}
+				if c.Type == "PHONE" && c.Count >= 1 {
+					hasPhone = true
+				}
+			}
+			if !hasFIO || !hasPhone {
+				t.Fatalf("Inspect(%s) missing FIO/PHONE in counts: %+v", enc, counts)
+			}
+			var previewText strings.Builder
+			for _, p := range previews {
+				for _, seg := range p.Segments {
+					previewText.WriteString(seg.Text)
+				}
+				previewText.WriteString("\n")
+			}
+			if !strings.Contains(previewText.String(), "Клиент") {
+				t.Fatalf("Inspect(%s) preview has garbled text: %q", enc, previewText.String())
+			}
+
+			// 2. Process real file -> UTF-8 output
+			inF2, err := os.Open(inPath)
+			if err != nil {
+				t.Fatalf("open input for process: %v", err)
+			}
+			outF, err := os.Create(outPath)
+			if err != nil {
+				_ = inF2.Close()
+				t.Fatalf("create output: %v", err)
+			}
+			dm := depmap.New("in.txt")
+			procErr := h.Process(context.Background(), inF2, outF, map[string]interface{}{"depmap": dm})
+			_ = inF2.Close()
+			_ = outF.Close()
+			if procErr != nil {
+				t.Fatalf("Process(%s) failed: %v", enc, procErr)
+			}
+
+			outBytes, err := os.ReadFile(outPath)
+			if err != nil {
+				t.Fatalf("read output: %v", err)
+			}
+			if !utf8.Valid(outBytes) {
+				t.Fatalf("Process(%s) output is not valid UTF-8", enc)
+			}
+			outStr := string(outBytes)
+			if strings.Contains(outStr, "Иванов") || strings.Contains(outStr, "89161234567") {
+				t.Fatalf("Process(%s) leaked PII into output: %q", enc, outStr)
+			}
+			if !strings.Contains(outStr, "Клиент") {
+				t.Fatalf("Process(%s) output is not readable UTF-8 Russian: %q", enc, outStr)
+			}
+
+			// 3. Restore real file -> UTF-8 original text
+			anonF, err := os.Open(outPath)
+			if err != nil {
+				t.Fatalf("open anon output: %v", err)
+			}
+			restF, err := os.Create(restPath)
+			if err != nil {
+				_ = anonF.Close()
+				t.Fatalf("create restored: %v", err)
+			}
+			cnt, restErr := RestoreTXT(context.Background(), anonF, restF, dm)
+			_ = anonF.Close()
+			_ = restF.Close()
+			if restErr != nil {
+				t.Fatalf("RestoreTXT(%s) failed: %v", enc, restErr)
+			}
+			if cnt < 2 {
+				t.Fatalf("RestoreTXT(%s) restored count = %d, want >= 2", enc, cnt)
+			}
+			restBytes, err := os.ReadFile(restPath)
+			if err != nil {
+				t.Fatalf("read restored: %v", err)
+			}
+			if !utf8.Valid(restBytes) || string(restBytes) != sampleText {
+				t.Fatalf("RestoreTXT(%s) mismatch: got %q, want %q", enc, string(restBytes), sampleText)
+			}
+		})
+	}
+
+	t.Run("undetectable_binary_returns_error", func(t *testing.T) {
+		binPath := filepath.Join(dir, "binary.txt")
+		// Contains NUL bytes and undefined CP1251 byte 0x98 without UTF-16 BOM
+		raw := []byte{0x00, 0x98, 0x01, 0x02, 0xFF, 0x98, 0x00, 0x80}
+		if err := os.WriteFile(binPath, raw, 0644); err != nil {
+			t.Fatalf("write binary: %v", err)
+		}
+
+		f1, err := os.Open(binPath)
+		if err != nil {
+			t.Fatalf("open binary: %v", err)
+		}
+		_, _, _, _, _, inspErr := h.Inspect(f1)
+		_ = f1.Close()
+		if inspErr == nil {
+			t.Fatalf("expected Inspect error on undetectable binary file, got nil")
+		}
+
+		f2, err := os.Open(binPath)
+		if err != nil {
+			t.Fatalf("open binary: %v", err)
+		}
+		var out bytes.Buffer
+		procErr := h.Process(context.Background(), f2, &out, nil)
+		_ = f2.Close()
+		if procErr == nil {
+			t.Fatalf("expected Process error on undetectable binary file, got nil")
+		}
+	})
 }

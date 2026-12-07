@@ -528,7 +528,10 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 				}
 			}
 
-			if !IsBoundaryAfter(text, end) {
+			if entityType == EntitySNILS && start > 0 && text[start-1] == '+' {
+				continue
+			}
+			if !(IsBoundaryAfter(text, end) || (entityType == EntityDate && isDateYearSuffixAfter(text, end))) {
 				continue
 			}
 			if entityType == EntityAddress && !isAddressContextValid(text, start, end, val) {
@@ -837,8 +840,11 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 	// 9. Dates
 	dateFmtSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:date_format"}
 	datePreSpec := ruleScoreSpec{base: 0.90, ruleSig: "rule:date_prefixed"}
+	dateShortBirthSpec := ruleScoreSpec{base: 0.20, ruleSig: "rule:date_short_birth", useCtx: true, posBonus: 0.70}
 	addRegexMatches(ReDateDMY, 1, EntityDate, isDateDMYValid, dateFmtSpec)
 	addRegexMatches(ReDateDMY2, 1, EntityDate, isDateDMY2Valid, dateFmtSpec)
+	addRegexMatches(ReDateDMY2Short, 1, EntityDate, isDateDMY2ShortValid, dateShortBirthSpec)
+	addRegexMatches(ReDateDMYDash, 1, EntityDate, isDateDMYDashValid, dateFmtSpec)
 	addRegexMatches(ReDateYMD, 1, EntityDate, func(s string) bool {
 		_, err := time.Parse("2006-01-02", s)
 		return err == nil

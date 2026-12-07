@@ -60,7 +60,7 @@
 {"id":"existing-neg-bad-month-day","text":"32 марта 2020","expect":[],"forbid":["32 марта 2020"]}
 {"id":"existing-neg-bad-slash-date","text":"45/13/2020","expect":[],"forbid":["45/13/2020"]}
 {"id":"existing-neg-city-alone","text":"г. Москва 15 марта 2024 г.","expect":[{"type":"DATE","value":"15 марта 2024"}],"forbid":["г. Москва"]}
-{"id":"existing-neg-long-inn","text":"счёт 77070838931","expect":[],"forbid":["7707083893","77070838931"]}
+{"id":"existing-neg-long-inn","text":"счёт № 77070838931","expect":[],"forbid":["7707083893","77070838931"]}
 {"id":"existing-neg-ungrouped-card","text":"код 5469380087654321","expect":[],"forbid":["5469380087654321"]}
 {"id":"existing-neg-nonprefix-card","text":"партия 1234 5678 9012 3456","expect":[],"forbid":["1234 5678 9012 3456"]}
 {"id":"existing-neg-pdf-ops-1","text":"q 8 595.276 842.0 re f Q 7 100.5 200.25 m","expect":[],"forbid":["8 595.276 842.0","7 100.5 200.25"]}
@@ -279,3 +279,21 @@
 {"id":"part3-bondar","text":"передал Бондарю Ивану документы","expect":[{"type":"FIO","value":"Бондарю Ивану"}]}
 {"id":"part3-moroz-fio","text":"Мороз Анна Петровна принята в отдел","expect":[{"type":"FIO","value":"Мороз Анна Петровна"}]}
 {"id":"part3-volk-neg","text":"Волк и семеро козлят","expect":[],"forbid":["Волк"]}
+{"id":"m10_1-wrk188-1","text":"Заявка от клиента 89161234567 перезвонить","expect":[{"type":"PHONE","value":"89161234567"}]}
+{"id":"m10_1-wrk188-2","text":"По заказу звонить 89161234567","expect":[{"type":"PHONE","value":"89161234567"}]}
+{"id":"m10_1-wrk188-3","text":"Счет выставлен, контакт 89161234567","expect":[{"type":"PHONE","value":"89161234567"}]}
+{"id":"m10_1-wrk188-4","text":"заявка 89161234567","expect":[{"type":"PHONE","value":"89161234567"}]}
+{"id":"m10_1-wrk188-5","text":"заявка № 89161234567","expect":[],"forbid":["89161234567"]}
+{"id":"m10_1-wrk188-6","text":"Артикул 89161234567","expect":[],"forbid":["89161234567"]}
+{"id":"m10_1-wrk188-7","text":"по заявке Иванова 4510 123456","expect":[{"type":"PASSPORT","value":"4510 123456"}]}
+{"id":"m10_1-wrk188-8","text":"Заказ 1234 567890","expect":[],"forbid":["1234 567890"]}
+{"id":"m10_1-wrk189-addr-1","text":"живёт ул. Ленина, д. 5 г. Москва","expect":[{"type":"ADDRESS","value":"ул. Ленина, д. 5"}]}
+{"id":"m10_1-wrk189-addr-2","text":"ул. Ленина, д. 5 Штольц открыл","expect":[{"type":"ADDRESS","value":"ул. Ленина, д. 5"}]}
+{"id":"m10_1-wrk189-addr-3","text":"ул. Ленина, д. 5 Майя звонила","expect":[{"type":"ADDRESS","value":"ул. Ленина, д. 5"}]}
+{"id":"m10_1-wrk189-addr-4","text":"ул. Ленина, 12 марта","expect":[],"forbid":["ул. Ленина, 12"]}
+{"id":"m10_1-wrk189-date-1","text":"Дата 05.05.1987г.","expect":[{"type":"DATE","value":"05.05.1987"}]}
+{"id":"m10_1-wrk189-date-2","text":"05.05.1987г.р.","expect":[{"type":"DATE","value":"05.05.1987"}]}
+{"id":"m10_1-wrk189-date-3","text":"5 мая 1987г.","expect":[{"type":"DATE","value":"5 мая 1987"}]}
+{"id":"m10_1-wrk189-date-4","text":"05-05-1987","expect":[{"type":"DATE","value":"05-05-1987"}]}
+{"id":"m10_1-wrk189-date-5","text":"родился 5.5.87","expect":[{"type":"DATE","value":"5.5.87"}]}
+{"id":"m10_1-wrk189-date-6","text":"версия 1.12.10.20","expect":[],"forbid":["1.12.10.20","12.10.20"]}

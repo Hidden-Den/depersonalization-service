@@ -192,7 +192,43 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	if bounds.DataStartIdx < len(sample) {
 		sampleData = sample[bounds.DataStartIdx:]
 	}
-	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	colTypes, cached := formats.GetCachedSheetColumnTypes(path, "")
+	if !cached {
+		usedIter := false
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, func(yield func([]string) bool) error {
+			usedIter = true
+			for {
+				rec, readErr := csvReader.Read()
+				if readErr != nil {
+					if errors.Is(readErr, io.EOF) {
+						return nil
+					}
+					return fmt.Errorf("failed to read csv row: %w", readErr)
+				}
+				if !yield(rec) {
+					return nil
+				}
+			}
+		}, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		formats.SetCachedSheetColumnTypes(path, "", colTypes)
+		if usedIter {
+			if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+				return nil, fmt.Errorf("failed to rewind csv file: %w", seekErr)
+			}
+			csvReader, _, err = formats.NewEncodingAwareCSVReader(file, 0)
+			if err != nil {
+				return nil, fmt.Errorf("failed to reinitialize csv reader: %w", err)
+			}
+			for i := 0; i < len(sample); i++ {
+				if _, skipErr := csvReader.Read(); skipErr != nil {
+					break
+				}
+			}
+		}
+	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
 		if ct != formats.ColUnknown {
@@ -239,7 +275,10 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 		}
 		record, err := csvReader.Read()
 		if err != nil {
-			break
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("failed to read csv row: %w", err)
 		}
 		rowCount++
 		if needsPersonIdx {
@@ -289,7 +328,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}, nil
 }
 
-func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string, sheetIndex int, anon *anonymizer.Anonymizer) (*domain.SheetInfo, error) {
+func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, sheetName string, sheetIndex int, anon *anonymizer.Anonymizer) (*domain.SheetInfo, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -341,7 +380,38 @@ func inspectSingleSheet(ctx context.Context, xl *excelize.File, sheetName string
 	if bounds.DataStartIdx < len(sample) {
 		sampleData = sample[bounds.DataStartIdx:]
 	}
-	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	colTypes, cached := formats.GetCachedSheetColumnTypes(path, sheetName)
+	if !cached {
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
+			if len(sample) < xlsxInspectSampleRows {
+				return nil
+			}
+			scanIter, scanErr := xl.Rows(sheetName)
+			if scanErr != nil {
+				return fmt.Errorf("failed to scan rows from sheet %s: %w", sheetName, scanErr)
+			}
+			defer scanIter.Close()
+			rIdx := 0
+			for scanIter.Next() {
+				rIdx++
+				if rIdx <= len(sample) {
+					continue
+				}
+				cols, colErr := scanIter.Columns()
+				if colErr != nil {
+					return fmt.Errorf("failed to read row %d from sheet %s: %w", rIdx, sheetName, colErr)
+				}
+				if !yield(cols) {
+					break
+				}
+			}
+			return scanIter.Error()
+		}, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		formats.SetCachedSheetColumnTypes(path, sheetName, colTypes)
+	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
 		if ct != formats.ColUnknown {
@@ -521,7 +591,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		sInfo, err := inspectSingleSheet(ctx, xl, sName, idx, anon)
+		sInfo, err := inspectSingleSheet(ctx, path, xl, sName, idx, anon)
 		if err != nil {
 			if ctx != nil && ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -557,7 +627,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}, nil
 }
 
-func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, anon *anonymizer.Anonymizer) domain.SheetInfo {
+func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, resolvedColTypes []formats.ColumnType, anon *anonymizer.Anonymizer) domain.SheetInfo {
 	if len(sampleRows) == 0 {
 		return domain.SheetInfo{
 			Name:        sheetName,
@@ -579,7 +649,10 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 	if bounds.DataStartIdx < len(sampleRows) {
 		sampleData = sampleRows[bounds.DataStartIdx:]
 	}
-	colTypes := formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	colTypes := resolvedColTypes
+	if len(colTypes) == 0 {
+		colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
 		if ct != formats.ColUnknown {
@@ -671,7 +744,13 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, file, stat.Size(), s.Name, oh, or)
+		})
+		if err != nil {
+			return nil, err
+		}
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 
@@ -720,7 +799,13 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
+		})
+		if err != nil {
+			return nil, err
+		}
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 
@@ -769,7 +854,13 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, anon)
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
+		})
+		if err != nil {
+			return nil, err
+		}
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 

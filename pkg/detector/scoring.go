@@ -64,7 +64,7 @@ var contextWords = map[EntityType]ContextWordSet{
 		Negative: NonPIINumberExclusionWords,
 	},
 	EntityDate: {
-		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р."},
+		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р.", "род."},
 	},
 	EntityCard: {
 		Positive: []string{"карта", "р/с", "расчетный счет", "лицевой счет", "корр. счет"},
@@ -72,9 +72,12 @@ var contextWords = map[EntityType]ContextWordSet{
 }
 
 var (
-	reINNPosCue      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(инн|inn)(?:$|[^\p{L}\p{N}_])`)
-	rePassportPosCue = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(паспорт[а-я]*|удостовер[а-я]*|сери[яию]|выдан[а-я]*)(?:$|[^\p{L}\p{N}_])`)
-	rePhonePosCue    = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(тел(?:ефон)?|моб(?:ильный)?|факс|сот(?:овый)?|phone|tel)(?:$|[^\p{L}\p{N}_])`)
+	reINNPosCue            = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(инн|inn)(?:$|[^\p{L}\p{N}_])`)
+	rePassportPosCue       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(паспорт[а-я]*|удостовер[а-я]*|сери[яию]|выдан[а-я]*)(?:$|[^\p{L}\p{N}_])`)
+	rePhonePosCue          = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(тел(?:ефон)?|моб(?:ильный)?|факс|сот(?:овый)?|phone|tel)(?:$|[^\p{L}\p{N}_])`)
+	reDatePosCue           = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(родился|родилась|дата[ \t]+рождения|д\.р\.|г\.р\.|род\.)`)
+	reAdjacentExclTail     = regexp.MustCompile(`^(?:[ \t:№]+|(?:[ \t:№]*номер(?:[ \t:№]+|$)))*$`)
+	reAdjacentExclPhoneNum = regexp.MustCompile(`(?:№|(?:^|[^\p{L}\p{N}_])номер(?:$|[^\p{L}\p{N}_]))`)
 )
 
 type scoredCandidate struct {
@@ -171,6 +174,42 @@ func matchContextWordBefore(win string, re *regexp.Regexp, group, maxRunesAfter 
 	return ""
 }
 
+func isPhoneNumberRequiredExclusionWord(word string) bool {
+	if strings.HasPrefix(word, "счет-фактур") {
+		return false
+	}
+	return strings.HasPrefix(word, "заявк") ||
+		strings.HasPrefix(word, "заказ") ||
+		strings.HasPrefix(word, "счет") ||
+		strings.HasPrefix(word, "тикет")
+}
+
+func matchAdjacentExclusionBefore(win string, entityType EntityType) string {
+	if win == "" {
+		return ""
+	}
+	locs := reNonPIINumberExclusion.FindAllStringSubmatchIndex(win, -1)
+	if len(locs) == 0 {
+		return ""
+	}
+	loc := locs[len(locs)-1]
+	s, e := loc[0], loc[1]
+	if len(loc) >= 4 && loc[2] >= 0 {
+		s, e = loc[2], loc[3]
+	}
+	word := strings.TrimSpace(win[s:e])
+	tail := win[e:]
+	if !reAdjacentExclTail.MatchString(tail) {
+		return ""
+	}
+	if entityType == EntityPhone && isPhoneNumberRequiredExclusionWord(word) {
+		if !reAdjacentExclPhoneNum.MatchString(tail) {
+			return ""
+		}
+	}
+	return word
+}
+
 func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, negCtx string) {
 	win := sameLineWindowBefore(text, start, 60)
 	if win == "" {
@@ -179,13 +218,15 @@ func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, neg
 	switch t {
 	case EntityPassport:
 		posCtx = matchContextWordBefore(win, rePassportPosCue, 1, 40)
-		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+		negCtx = matchAdjacentExclusionBefore(win, t)
 	case EntityINN:
 		posCtx = matchContextWordBefore(win, reINNPosCue, 1, 40)
-		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+		negCtx = matchAdjacentExclusionBefore(win, t)
 	case EntityPhone:
 		posCtx = matchContextWordBefore(win, rePhonePosCue, 1, 40)
-		negCtx = matchContextWordBefore(win, reNonPIINumberExclusion, 1, 40)
+		negCtx = matchAdjacentExclusionBefore(win, t)
+	case EntityDate:
+		posCtx = matchContextWordBefore(win, reDatePosCue, 1, 40)
 	default:
 		if cw, ok := contextWords[t]; ok {
 			for _, w := range cw.Positive {

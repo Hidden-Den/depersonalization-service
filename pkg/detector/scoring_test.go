@@ -50,7 +50,10 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 	})
 
 	t.Run("long_inn_account_not_phone", func(t *testing.T) {
-		cands := FindTextCandidates("счёт 77070838931", nil)
+		if got := FindTextMatches("счёт 77070838931"); len(got) != 1 || got[0].EntityType != EntityPhone {
+			t.Errorf("expected PHONE for bare 'счёт 77070838931' per M10.1 spec, got %+v", got)
+		}
+		cands := FindTextCandidates("счёт № 77070838931", nil)
 		var phoneCand *Candidate
 		for i := range cands {
 			if cands[i].Type == EntityPhone {
@@ -67,7 +70,7 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 		if phoneCand.Score >= DefaultThreshold {
 			t.Errorf("expected suppressed score < %.2f, got %.3f", DefaultThreshold, phoneCand.Score)
 		}
-		if got := FindTextMatches("счёт 77070838931"); len(got) != 0 {
+		if got := FindTextMatches("счёт № 77070838931"); len(got) != 0 {
 			t.Errorf("expected 0 matches, got %+v", got)
 		}
 	})
