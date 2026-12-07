@@ -169,10 +169,10 @@ func TestWRK186_PreviewMatchesSavedFile(t *testing.T) {
 		t.Fatalf("preview CSV repeat: %v", err)
 	}
 	if _, err := proc.Process(ctx, domain.ProcessOptions{
-		InputPath:        csvIn,
-		OutputPath:       csvOut,
-		KeyPath:          csvKey,
-		Salt:             salt,
+		InputPath:  csvIn,
+		OutputPath: csvOut,
+		KeyPath:    csvKey,
+		Salt:       salt,
 		ColumnModesBySheet: map[string]map[int]string{
 			"": {2: "free_text"},
 		},
@@ -223,10 +223,10 @@ func TestWRK186_PreviewMatchesSavedFile(t *testing.T) {
 		t.Fatalf("preview XLSX repeat: %v", err)
 	}
 	if _, err := proc.Process(ctx, domain.ProcessOptions{
-		InputPath:        xlsxIn,
-		OutputPath:       xlsxOut,
-		KeyPath:          xlsxKey,
-		Salt:             salt,
+		InputPath:  xlsxIn,
+		OutputPath: xlsxOut,
+		KeyPath:    xlsxKey,
+		Salt:       salt,
 		ColumnModesBySheet: map[string]map[int]string{
 			"Sheet1": {2: "free_text"},
 		},
@@ -296,10 +296,10 @@ func TestWRK186_PreviewMatchesSavedFile(t *testing.T) {
 		t.Fatalf("preview ODS repeat: %v", err)
 	}
 	if _, err := proc.Process(ctx, domain.ProcessOptions{
-		InputPath:        odsIn,
-		OutputPath:       odsOut,
-		KeyPath:          odsKey,
-		Salt:             salt,
+		InputPath:  odsIn,
+		OutputPath: odsOut,
+		KeyPath:    odsKey,
+		Salt:       salt,
 		ColumnModesBySheet: map[string]map[int]string{
 			"Лист1": {2: "free_text"},
 		},

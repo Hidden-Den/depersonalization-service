@@ -12,16 +12,16 @@ import (
 var dictFS embed.FS
 
 var (
-	namesOnce             sync.Once
-	firstNameForms        map[string]struct{}
+	namesOnce               sync.Once
+	firstNameForms          map[string]struct{}
 	ambiguousFirstNameForms map[string]struct{}
-	givenFormToBase       map[string]string
-	maleGivenSet          map[string]struct{}
-	femaleGivenSet        map[string]struct{}
-	dictSurnameForms      map[string]struct{}
-	ambiguousSurnameForms map[string]struct{}
-	maleGivenNames        []string
-	femaleGivenNames      []string
+	givenFormToBase         map[string]string
+	maleGivenSet            map[string]struct{}
+	femaleGivenSet          map[string]struct{}
+	dictSurnameForms        map[string]struct{}
+	ambiguousSurnameForms   map[string]struct{}
+	maleGivenNames          []string
+	femaleGivenNames        []string
 )
 
 var ambiguousFirstNameBases = []string{
