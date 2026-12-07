@@ -412,6 +412,9 @@ func (s *xlsbSheet) CountRows() int {
 
 // sample returns up to limit leading rows.
 func (s *xlsbSheet) sample(limit int) ([][]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
 	var rows [][]string
 	for row := range s.Rows {
 		rows = append(rows, row)

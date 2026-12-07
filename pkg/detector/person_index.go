@@ -8,8 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// maxSeenColumnValues caps the set of column values that need not be parsed again.
-const maxSeenColumnValues = 200000
+// The set of column values that need not be parsed again starts over when it reaches
+// maxSeenColumnValues, so repeats are still skipped later in the table. Longer values than
+// maxSeenColumnValueLen are not remembered.
+const (
+	maxSeenColumnValues   = 200000
+	maxSeenColumnValueLen = 512
+)
 
 type personRecord struct {
 	patForms []string // shared between records with the same patronymic
@@ -155,7 +160,10 @@ func (idx *PersonIndex) AddColumnValue(entityType EntityType, value string) {
 	if _, seen := idx.seenCols[key]; seen {
 		return
 	}
-	if len(idx.seenCols) < maxSeenColumnValues {
+	if len(key) <= maxSeenColumnValueLen {
+		if len(idx.seenCols) >= maxSeenColumnValues {
+			clear(idx.seenCols)
+		}
 		idx.seenCols[key] = struct{}{}
 	}
 	switch entityType {

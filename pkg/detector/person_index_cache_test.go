@@ -2,7 +2,10 @@ package detector
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"testing"
+	"unsafe"
 )
 
 // Persons beyond the old 20 000 cap used to be added again and again.
@@ -40,5 +43,36 @@ func TestFindTextMatchesInContextCache(t *testing.T) {
 	}
 	if got := FindTextMatchesInContext(text, map[string]bool{"FIO": true}, idx); len(got) != 0 {
 		t.Errorf("disabled types must bypass the cache: %v", got)
+	}
+}
+
+// The cache must not keep alive the buffer that a text was cut from.
+func TestMatchCacheCopiesText(t *testing.T) {
+	buf := strings.Repeat("x", 1<<20) + "Иванов, тел."
+	text := buf[1<<20:]
+	var c matchCache
+	c.put(text, []TextMatch{{Start: 0, End: 12, Value: text[:12]}, {Start: 0, End: 2, Value: buf[:5]}})
+	got, ok := c.get(text)
+	if !ok || got[0].Value != "Иванов" || got[1].Value != "xxxxx" {
+		t.Fatalf("got %v, %v", got, ok)
+	}
+	inside := func(s string) bool {
+		p, b := uintptr(unsafe.Pointer(unsafe.StringData(s))), uintptr(unsafe.Pointer(unsafe.StringData(buf)))
+		return p >= b && p < b+uintptr(len(buf))
+	}
+	for key, v := range c.m {
+		if inside(key) || inside(v[0].Value) || inside(v[1].Value) {
+			t.Error("cache points into the source buffer")
+		}
+	}
+}
+
+func TestPersonIndexSeenColumnsStartOver(t *testing.T) {
+	idx := NewPersonIndex()
+	for i := range maxSeenColumnValues + 10 {
+		idx.AddColumnValue(EntityPhone, strconv.Itoa(i))
+	}
+	if n := len(idx.seenCols); n != 10 {
+		t.Errorf("len(seenCols) = %d, want 10", n)
 	}
 }

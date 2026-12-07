@@ -74,6 +74,8 @@ func (ts *TokenSession) GenerateToken(tokenType TokenType, original string) stri
 	idx := ts.counters[tokenType]
 
 	token := fmt.Sprintf("[%s_%04d]", tokenType, idx)
+	// The value may be a substring of a whole cell or document; do not keep that alive.
+	cacheKey.original = strings.Clone(trimmed)
 	ts.cache[cacheKey] = token
 	return token
 }

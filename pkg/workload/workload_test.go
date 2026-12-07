@@ -29,8 +29,12 @@ func TestSizing(t *testing.T) {
 			t.Errorf("memoryLimitFor(%d) = %d, want %d", c.ram, got, c.limit)
 		}
 	}
-	if totalRAM() < 256*mib {
-		t.Errorf("physical memory not detected: %d", totalRAM())
+	// Zero means unknown, which is fine where detection is not implemented.
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+		if totalRAM() < 256*mib {
+			t.Errorf("physical memory not detected: %d", totalRAM())
+		}
 	}
 }
 

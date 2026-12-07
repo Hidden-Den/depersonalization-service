@@ -13,8 +13,10 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -25,8 +27,10 @@ import (
 )
 
 const (
-	// xlsxBatchCells is how many cells are rendered and compressed as one block.
+	// A block of rows to render and compress ends at xlsxBatchCells cells or xlsxBatchBytes of
+	// text, whichever comes first. A single longer row still forms one block.
 	xlsxBatchCells = 16384
+	xlsxBatchBytes = 4 << 20
 	// xlsxDeflateLevel matches the level of archive/zip.
 	xlsxDeflateLevel   = 5
 	xlsxMaxCellChars   = 32767
@@ -88,6 +92,12 @@ func writeExcelFile(f *excelize.File, w io.Writer) error {
 
 // saveExcelFile is File.SaveAs without buffering the archive in memory.
 func saveExcelFile(f *excelize.File, path string) error {
+	// As in SaveAs, check the extension before the existing file is truncated.
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".xlsx", ".xlsm", ".xltx", ".xltm", ".xlam":
+	default:
+		return excelize.ErrWorkbookFileFormat
+	}
 	f.Path = path // selects the content type by extension
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0o666)
 	if err != nil {
@@ -213,16 +223,19 @@ func (z *xlsxZip) writeSheet(name string, workers int, feed func(add func(num in
 	sum := crc32.NewIEEE()
 	err = workload.Ordered(workers, func(emit func(xlsxBlock) bool) error {
 		block := xlsxBlock{literal: xml.Header + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`}
-		cells := 0
+		cells, size := 0, 0
 		err := feed(func(num int, row []string) error {
 			block.rows = append(block.rows, xlsxRow{num, row})
-			if cells += len(row) + 1; cells < xlsxBatchCells {
+			for _, v := range row {
+				size += len(v)
+			}
+			if cells += len(row) + 1; cells < xlsxBatchCells && size < xlsxBatchBytes {
 				return nil
 			}
 			if !emit(block) {
 				return errStopSheetWrite
 			}
-			block, cells = xlsxBlock{}, 0
+			block, cells, size = xlsxBlock{}, 0, 0
 			return nil
 		})
 		if err != nil {

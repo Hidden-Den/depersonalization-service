@@ -1,6 +1,8 @@
 package detector
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -139,7 +141,17 @@ func (c *matchCache) put(text string, v []TextMatch) {
 	if c.m == nil {
 		c.m = make(map[string][]TextMatch)
 	}
-	// The text may be a substring of a much larger buffer; the matches already point into it.
+	// The text may be a substring of a much larger buffer, which the cache must not keep alive.
+	text = strings.Clone(text)
+	v = slices.Clone(v)
+	for i := range v {
+		if m := &v[i]; m.Start >= 0 && m.Start <= m.End && m.End <= len(text) && text[m.Start:m.End] == m.Value {
+			m.Value = text[m.Start:m.End]
+		} else {
+			m.Value = strings.Clone(m.Value)
+			size += len(m.Value)
+		}
+	}
 	c.m[text] = v
 	c.bytes += size
 }

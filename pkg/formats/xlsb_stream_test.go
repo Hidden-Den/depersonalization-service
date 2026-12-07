@@ -348,3 +348,66 @@ func TestXLSXZip64LocalHeader(t *testing.T) {
 		t.Error("small entry patched")
 	}
 }
+
+func TestSaveExcelFileKeepsFileOfUnsupportedType(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("важное"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveExcelFile(excelize.NewFile(), path); err == nil {
+		t.Error("expected an error")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "важное" {
+		t.Errorf("file was changed: %q", got)
+	}
+}
+
+func TestXLSBSampleLimit(t *testing.T) {
+	path := writeXLSBParts(t, xlsbTestSheet(40), xlsbTestStrings("один", "два", ""), xlsbTestStyles())
+	for _, limit := range []int{-1, 0, 3} {
+		_, rows, err := (&XLSBHandler{}).SampleSheet(path, "", limit)
+		if err != nil || len(rows) != max(limit, 0) {
+			t.Errorf("limit %d: %d rows, %v", limit, len(rows), err)
+		}
+	}
+}
+
+// Long texts end a block long before the cell limit and must still form one valid worksheet.
+func TestXLSXStreamLongTexts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "o.xlsx")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	f, z := excelize.NewFile(), newXLSXZip(file)
+	long := strings.Repeat("a", 32000)
+	err = z.writeSheet(sheetPath(f, "Sheet1"), 2, func(add func(int, []string) error) error {
+		for r := 1; r <= 300; r++ {
+			if err := add(r, []string{long, fmt.Sprint(r)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := z.finish(f); err != nil {
+		t.Fatal(err)
+	}
+	got, err := excelize.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Close()
+	rows, err := got.GetRows("Sheet1")
+	if err != nil || len(rows) != 300 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	for i, row := range rows {
+		if len(row) != 2 || row[0] != long || row[1] != fmt.Sprint(i+1) {
+			t.Fatalf("row %d differs", i+1)
+		}
+	}
+}
