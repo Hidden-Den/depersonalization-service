@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xuri/excelize/v2"
-
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/detector"
@@ -294,7 +292,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		return nil, ctx.Err()
 	}
 
-	xl, err := excelize.OpenFile(path)
+	xl, err := formats.OpenXLSX(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xlsx file: %w", err)
 	}
@@ -332,13 +330,19 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 		sample = append(sample, cols)
 	}
-	_ = sampleIter.Close()
+	// Close reports an error that cut the sample short.
+	if err := sampleIter.Close(); err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
 
 	if len(sample) == 0 {
 		return nil, nil
 	}
 
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return nil, err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {
@@ -354,7 +358,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 			if len(sample) < 40 {
 				return nil
 			}
-			scanIter, scanErr := xl.Rows(sheetName)
+			scanIter, scanErr := xl.RowsOf(sheetName, formats.UnknownColumns(sheetName, headers, sampleData, nil))
 			if scanErr != nil {
 				return fmt.Errorf("failed to scan rows: %w", scanErr)
 			}
@@ -401,7 +405,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 				formats.IndexSheetRow(idx, colTypes, disabledMap, sample[i])
 			}
 			if len(sample) >= 40 {
-				idxIter, iterErr := xl.Rows(sheetName)
+				idxIter, iterErr := xl.RowsOf(sheetName, formats.PersonColumns(colTypes, disabledMap))
 				if iterErr != nil {
 					return nil, fmt.Errorf("failed to index xlsx rows: %w", iterErr)
 				}
@@ -500,6 +504,9 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 	}
 
+	if err := rowsIter.Error(); err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
 	return result, nil
 }
 func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.FileInfo, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
@@ -1234,7 +1241,7 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, resolvedColTy
 }
 
 func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int, resolvedColTypes []formats.ColumnType, personIdx *detector.PersonIndex, fn func(string) error) error {
-	xl, err := excelize.OpenFile(path)
+	xl, err := formats.OpenXLSX(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xlsx file: %w", err)
 	}
@@ -1282,7 +1289,10 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		return nil
 	}
 
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {
@@ -1386,7 +1396,7 @@ func resolveXLSXSheetAndCachedTypes(ctx context.Context, path, targetSheet strin
 	if ctx != nil && ctx.Err() != nil {
 		return "", nil, false, ctx.Err()
 	}
-	xl, err := excelize.OpenFile(path)
+	xl, err := formats.OpenXLSX(path)
 	if err != nil {
 		return "", nil, false, fmt.Errorf("failed to open xlsx file: %w", err)
 	}
@@ -1410,7 +1420,7 @@ func resolveXLSXSheetAndCachedTypes(ctx context.Context, path, targetSheet strin
 }
 
 func resolveXLSXBaseColumnTypes(ctx context.Context, path, sheetName string) ([]formats.ColumnType, error) {
-	xl, err := excelize.OpenFile(path)
+	xl, err := formats.OpenXLSX(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xlsx file: %w", err)
 	}
@@ -1441,7 +1451,10 @@ func resolveXLSXBaseColumnTypes(ctx context.Context, path, sheetName string) ([]
 	if len(sample) == 0 {
 		return nil, nil
 	}
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return nil, err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {

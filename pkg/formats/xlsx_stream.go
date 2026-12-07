@@ -12,8 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -88,26 +86,6 @@ func newXLSXZip(w io.Writer) *xlsxZip {
 // writeExcelFile saves f to w without buffering the archive in memory.
 func writeExcelFile(f *excelize.File, w io.Writer) error {
 	return newXLSXZip(w).finish(f)
-}
-
-// saveExcelFile is File.SaveAs without buffering the archive in memory.
-func saveExcelFile(f *excelize.File, path string) error {
-	// As in SaveAs, check the extension before the existing file is truncated.
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".xlsx", ".xlsm", ".xltx", ".xltm", ".xlam":
-	default:
-		return excelize.ErrWorkbookFileFormat
-	}
-	f.Path = path // selects the content type by extension
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0o666)
-	if err != nil {
-		return err
-	}
-	if err := writeExcelFile(f, file); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
 }
 
 // finish writes the remaining parts of f and closes the archive. Worksheets already written by
@@ -205,9 +183,9 @@ var xlsxDeflaters = sync.Pool{New: func() any {
 }}
 
 // writeSheet writes the worksheet part `name`. feed calls add for each row in ascending order;
-// cells are text values and empty ones are left blank. Rendering and compression run in
+// cells are text values and empty ones are left blank. merges are ranges of merged cells. Rendering and compression run in
 // parallel: independently compressed blocks, concatenated, form one valid deflate stream.
-func (z *xlsxZip) writeSheet(name string, workers int, feed func(add func(num int, cells []string) error) error) error {
+func (z *xlsxZip) writeSheet(name string, workers int, merges []string, feed func(add func(num int, cells []string) error) error) error {
 	fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: 0x8}
 	w, err := z.zw.CreateRaw(fh)
 	if err != nil {
@@ -242,7 +220,7 @@ func (z *xlsxZip) writeSheet(name string, workers int, feed func(add func(num in
 			return err
 		}
 		if emit(block) {
-			emit(xlsxBlock{literal: `</sheetData></worksheet>`, last: true})
+			emit(xlsxBlock{literal: `</sheetData>` + mergeCellsXML(merges) + `</worksheet>`, last: true})
 		}
 		return nil
 	}, packXLSXBlock, func(p xlsxPacked) bool {
@@ -271,6 +249,33 @@ func (z *xlsxZip) writeSheet(name string, workers int, feed func(add func(num in
 		fh.ReaderVersion = zipVersion45
 	}
 	return nil
+}
+
+// mergeCellsXML renders the merged ranges, leaving out invalid ones.
+func mergeCellsXML(refs []string) string {
+	var b strings.Builder
+	n := 0
+	for _, ref := range refs {
+		from, to, ok := strings.Cut(ref, ":")
+		if !ok {
+			continue
+		}
+		c1, r1, err1 := excelize.CellNameToCoordinates(from)
+		c2, r2, err2 := excelize.CellNameToCoordinates(to)
+		if err1 != nil || err2 != nil || (c1 == c2 && r1 == r2) {
+			continue
+		}
+		from, err1 = excelize.CoordinatesToCellName(min(c1, c2), min(r1, r2))
+		to, err2 = excelize.CoordinatesToCellName(max(c1, c2), max(r1, r2))
+		if err1 == nil && err2 == nil {
+			fmt.Fprintf(&b, `<mergeCell ref="%s:%s"/>`, from, to)
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`<mergeCells count="%d">%s</mergeCells>`, n, b.String())
 }
 
 func packXLSXBlock(b xlsxBlock) xlsxPacked {

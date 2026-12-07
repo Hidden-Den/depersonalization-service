@@ -632,9 +632,6 @@ func TestWRK176_CSV_SeekableStreamingRoundTrip(t *testing.T) {
 }
 
 func TestWRK176_XLSX_OverflowSecondPass(t *testing.T) {
-	prevMax := maxBufferedFreeTextRows
-	maxBufferedFreeTextRows = 5
-	t.Cleanup(func() { maxBufferedFreeTextRows = prevMax })
 
 	f := excelize.NewFile()
 	_ = f.SetSheetRow("Sheet1", "A1", &[]interface{}{"Отчёт за май"}) // preamble

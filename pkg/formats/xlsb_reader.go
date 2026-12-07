@@ -256,9 +256,14 @@ type xlsbSheet struct {
 	file *zip.File
 	// workers overrides the number of decoding goroutines when set.
 	workers int
-	// Err holds the first error of the latest Rows or CountRows call.
-	Err error
+	err     error
 }
+
+// Err returns the first error of the latest Rows or CountRows call.
+func (s *xlsbSheet) Err() error { return s.err }
+
+// SetWorkers sets the number of decoding goroutines.
+func (s *xlsbSheet) SetWorkers(n int) { s.workers = n }
 
 // xlsbChunk is a run of complete rows: raw ROW and cell records.
 type xlsbChunk struct {
@@ -396,7 +401,7 @@ func readXLSBRecordHead(br *bufio.Reader, buf []byte) (id, n int, raw []byte, er
 // CountRows returns the number of rows Rows yields, without decoding cells.
 func (s *xlsbSheet) CountRows() int {
 	count, cur := 0, -1
-	s.Err = s.scan(func(int) {}, func(index int, _ []byte) bool {
+	s.err = s.scan(func(int) {}, func(index int, _ []byte) bool {
 		if index == cur {
 			return true
 		}
@@ -422,7 +427,7 @@ func (s *xlsbSheet) sample(limit int) ([][]string, error) {
 			break
 		}
 	}
-	return rows, s.Err
+	return rows, s.err
 }
 
 // Rows iterates over all rows in order as display strings, including empty rows between used
@@ -470,7 +475,7 @@ func (s *xlsbSheet) RowsPrepared(need func(col int) bool, prepare func(rows [][]
 			}
 			return true
 		})
-		s.Err = err
+		s.err = err
 	}
 }
 

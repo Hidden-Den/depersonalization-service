@@ -1,5 +1,5 @@
 APP_NAME = depersonalizer
-VERSION = 1.29.0
+VERSION = 1.30.0
 
 .PHONY: all build-all build-frontend build-altlinux build-windows build-macos test detector-report clean
 

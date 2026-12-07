@@ -31,7 +31,7 @@ func TestInspectDGPH_HeaderBounds(t *testing.T) {
 	defer f.Close()
 
 	sheet := "Лист1"
-	merges := ExtractMergeRanges(f, sheet)
+	merges := testMergeRanges(t, f, sheet)
 
 	rows, err := f.GetRows(sheet)
 	if err != nil {
@@ -125,7 +125,7 @@ func TestDetectHeaderBounds_SyntheticNumberedTable(t *testing.T) {
 	_ = fx.SetCellValue(sheet, "C5", "31.12.2026")
 	_ = fx.SetCellValue(sheet, "D5", "587684-4")
 
-	merges := ExtractMergeRanges(fx, sheet)
+	merges := testMergeRanges(t, fx, sheet)
 	rows, err := fx.GetRows(sheet)
 	if err != nil {
 		t.Fatal(err)
@@ -210,4 +210,26 @@ func TestDetectHeaderBounds_SyntheticNumberedTable(t *testing.T) {
 	if vA5 == "Иванова Ирина Анатольевна" || vA5 == "" {
 		t.Errorf("expected anonymized FIO in A5, got %q", vA5)
 	}
+}
+
+// testMergeRanges reads merged ranges of f through the streaming reader.
+func testMergeRanges(t *testing.T, f *excelize.File, sheet string) []ExcelMergeRange {
+	t.Helper()
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := openXLSXReader(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.GetRows(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranges, err := ExtractMergeRanges(x, sheet, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ranges
 }
