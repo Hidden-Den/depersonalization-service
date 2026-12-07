@@ -26,6 +26,7 @@ type PersonIndex struct {
 	seenCols     map[string]struct{}
 	seenPersons  map[string]struct{}
 	seenTexts    map[string]struct{}
+	queue        personTextQueue
 }
 
 // NewPersonIndex creates an empty single-document person index.
@@ -66,6 +67,7 @@ func (idx *PersonIndex) Len() int {
 	if idx == nil {
 		return 0
 	}
+	idx.flush()
 	return len(idx.records)
 }
 
@@ -85,6 +87,7 @@ var fioIndexDisabledMap = map[string]bool{
 	string(EntityNetID):    true,
 	string(EntityAccount):  true,
 	string(EntitySpecial):  true,
+	string(EntityAddress):  true,
 }
 
 func hasCyrillic(s string) bool {
@@ -109,7 +112,7 @@ func hasAtLeastTwoUpperCyrillic(s string) bool {
 	return false
 }
 
-// AddText runs the first pass on text and indexes FIO matches with confidence Score >= 0.8.
+// AddText queues text for the first pass, which indexes FIO matches with confidence Score >= 0.8.
 // Safe on nil receiver.
 func (idx *PersonIndex) AddText(text string) {
 	if idx == nil || (!hasAtLeastTwoUpperCyrillic(text) && !hasLowercasePatronymicHint(text)) {
@@ -126,23 +129,7 @@ func (idx *PersonIndex) AddText(text string) {
 			}
 		}
 	}
-	cands := findScoredCandidates(text, fioIndexDisabledMap, false)
-	if len(cands) == 0 {
-		return
-	}
-	var anchors []scoredCandidate
-	for _, c := range cands {
-		if c.Type == EntityFIO && c.Score >= 0.8 {
-			anchors = append(anchors, c)
-		}
-	}
-	if len(anchors) == 0 {
-		return
-	}
-	anchors = resolveCandidateOverlaps(anchors)
-	for _, a := range anchors {
-		idx.addFIOString(a.Value)
-	}
+	idx.enqueueText(text)
 }
 
 // AddColumnValue indexes a value from a FIO or LAST_NAME column cell.
@@ -254,10 +241,9 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 }
 
 func appendUniqueRecord(list []*personRecord, rec *personRecord) []*personRecord {
-	for _, cur := range list {
-		if cur == rec {
-			return list
-		}
+	// Records are appended one person at a time, so a duplicate can only be the last entry.
+	if n := len(list); n > 0 && list[n-1] == rec {
+		return list
 	}
 	return append(list, rec)
 }
@@ -829,7 +815,7 @@ func (idx *PersonIndex) matchesInitials(val string) bool {
 }
 
 func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
-	if idx == nil || len(idx.records) == 0 || !hasCyrillic(text) {
+	if idx.Len() == 0 || !hasCyrillic(text) {
 		return nil
 	}
 	ensureNamesLoaded()
@@ -908,7 +894,7 @@ func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
 // second-pass coreference mentions for people indexed in idx.
 // Passing nil for idx behaves identically to FindTextMatchesWithOptions.
 func FindTextMatchesInContext(text string, disabled map[string]bool, idx *PersonIndex) []TextMatch {
-	if idx == nil || len(idx.records) == 0 || isEntityTypeDisabled(disabled, EntityFIO) {
+	if isEntityTypeDisabled(disabled, EntityFIO) || idx.Len() == 0 {
 		return FindTextMatchesWithOptions(text, disabled)
 	}
 	raw := findScoredCandidates(text, disabled, false)
