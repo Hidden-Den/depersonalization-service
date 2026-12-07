@@ -572,21 +572,31 @@ func isSampleObviouslyNotPersonName(s string) bool {
 		return true
 	}
 	lower := strings.ToLower(trimmed)
-	orgMarkers := []string{
-		"пао", "ооо", "зао", "ао", "филиал", "отдел", "департамент", "управление",
-		"группа", "бюро", "служба", "участок", "цех", "дирекция", "сегмент",
-		"блок", "сектор", "направление", "проект", "подразделение", "структурн",
-		"штатн", "должност", "руководитель", "специалист", "инженер", "менеджер", "директор",
+	words := strings.FieldsFunc(lower, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	orgExactMarkers := map[string]bool{
+		"пао": true, "ооо": true, "зао": true, "ао": true,
+		"филиал": true, "отдел": true, "департамент": true, "управление": true,
+		"группа": true, "бюро": true, "служба": true, "участок": true,
+		"цех": true, "дирекция": true, "сегмент": true, "блок": true,
+		"сектор": true, "направление": true, "проект": true, "подразделение": true,
+		"руководитель": true, "специалист": true, "инженер": true, "менеджер": true, "директор": true,
 	}
-	for _, m := range orgMarkers {
-		if strings.Contains(lower, m) {
+	orgStemMarkers := []string{"структурн", "штатн", "должност"}
+	statusExactMarkers := map[string]bool{
+		"действует": true, "активен": true, "закрыт": true, "завершен": true,
+		"согласован": true, "отклонен": true, "черновик": true, "архив": true,
+		"аннулирован": true, "расторгнут": true,
+	}
+	for _, w := range words {
+		if orgExactMarkers[w] || statusExactMarkers[w] {
 			return true
 		}
-	}
-	statusMarkers := []string{"действует", "активен", "закрыт", "завершен", "согласован", "отклонен", "черновик", "архив", "аннулирован", "расторгнут"}
-	for _, m := range statusMarkers {
-		if strings.Contains(lower, m) {
-			return true
+		for _, stem := range orgStemMarkers {
+			if strings.HasPrefix(w, stem) {
+				return true
+			}
 		}
 	}
 	// Check for system IDs with numbers and dots (e.g. "100001.1", "01000.0001")
@@ -993,7 +1003,7 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 				invalidCount++
 			}
 		}
-		if nonEmpty > 0 && invalidCount > 0 {
+		if nonEmpty > 0 && invalidCount*2 > nonEmpty {
 			ct = ColUnknown
 		}
 	}

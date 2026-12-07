@@ -1,9 +1,13 @@
 package formats
 
 import (
+	"bytes"
+	"context"
+	"strings"
 	"testing"
 
 	"dep_service/pkg/anonymizer"
+	"dep_service/pkg/depmap"
 )
 
 func TestDetectColumnType_SeparateNames(t *testing.T) {
@@ -599,4 +603,101 @@ func TestWRK171_ColumnTypesAndMixed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWRK191_MixedPersonAndOrgColumns(t *testing.T) {
+	t.Run("spec_section_7_table", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			header  string
+			samples []string
+			want    ColumnType
+		}{
+			{"klient_mixed", "Клиент", []string{"Иванов", "Петров", "ООО Ромашка"}, ColFIO},
+			{"familiya_blok", "Фамилия", []string{"Блок", "Иванов", "Чехов"}, ColLastName},
+			{"familiya_paolini", "Фамилия", []string{"Паолини", "Иванов"}, ColLastName},
+			{"fio_lowercase_with_digit", "ФИО", []string{"иванов иван", "петров петр", "12"}, ColFIO},
+			{"klient_all_orgs", "Клиент", []string{"ООО Ромашка", "АО Вектор", "ПАО Завод"}, ColUnknown},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+					t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want %v", tc.header, tc.samples, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic_positives_15plus", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			header  string
+			samples []string
+			want    ColumnType
+		}{
+			{"fio_with_one_ooo", "ФИО", []string{"Иванов Иван", "Петров Петр", "Сидоров Сидор", "ООО Весна"}, ColFIO},
+			{"fio_with_one_ao", "Сотрудник", []string{"Козлов А.А.", "Смирнова Е.В.", "АО Север"}, ColFIO},
+			{"klient_2_of_3_people", "Клиент", []string{"Орлов", "Соколов", "ЗАО Альфа"}, ColFIO},
+			{"lastname_tsekhanovsky", "Фамилия", []string{"Цеховой", "Иванов", "Петров"}, ColLastName},
+			{"lastname_otdelov", "Фамилия", []string{"Отделов", "Кузнецов"}, ColLastName},
+			{"lastname_direktorova", "Фамилия", []string{"Директорова", "Новикова"}, ColLastName},
+			{"lastname_blokov", "Фамилия", []string{"Блоков", "Волков"}, ColLastName},
+			{"lastname_naumov", "Фамилия", []string{"Наумов", "Павлов"}, ColLastName},
+			{"firstname_paolo", "Имя", []string{"Паоло", "Иван", "Мария"}, ColFirstName},
+			{"firstname_with_1_dash", "Имя", []string{"Анна", "Олег", "-"}, ColFirstName},
+			{"patronymic_with_1_unknown", "Отчество", []string{"Иванович", "Петровна", "н/д", "Сергеевич"}, ColPatronymic},
+			{"fio_2_people_2_empty_1_org", "Контактное лицо", []string{"Морозов И.", "", "Лебедева А.", "", "ООО Луч"}, ColFIO},
+			{"fio_3_people_2_orgs", "Заявитель", []string{"Иванов И.", "Петров П.", "Сидоров С.", "ООО А", "АО Б"}, ColFIO},
+			{"lastname_3_people_2_numbers", "Фамилия", []string{"Белов", "Чернов", "Громов", "1", "2"}, ColLastName},
+			{"firstname_with_slash_noise_minority", "Имя", []string{"Елена", "Дмитрий", "Андрей", "А/Б"}, ColFirstName},
+			{"klient_tie_50_pct_stays_fio", "Клиент", []string{"ООО Ромашка", "АО Вектор", "Иванов", "Петров"}, ColFIO},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != tc.want {
+					t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want %v", tc.header, tc.samples, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic_negatives_10plus", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			header  string
+			samples []string
+		}{
+			{"name_shtat_unit", "Имя штатной единицы", []string{"Штатный специалист 1", "Штатная единица 2"}},
+			{"name_struct_podr", "Имя структурного подразделения", []string{"Структурное подразделение А", "Отдел кадров"}},
+			{"name_dolzhnost", "Имя должности", []string{"Должностной оклад", "Ведущий инженер"}},
+			{"klient_majority_orgs", "Клиент", []string{"ООО Ромашка", "АО Вектор", "Иванов"}},
+			{"klient_strict_majority_orgs_3_of_5", "Клиент", []string{"ООО Ромашка", "АО Вектор", "ПАО Завод", "Иванов", "Петров"}},
+			{"fio_majority_numbers", "ФИО", []string{"101", "102", "103", "Иванов"}},
+			{"lastname_all_departments", "Фамилия", []string{"Отдел продаж", "Цех № 2", "Блок Б"}},
+			{"firstname_all_statuses", "Имя", []string{"Действует", "Закрыт", "Архив"}},
+			{"patronymic_all_positions", "Отчество", []string{"Руководитель", "Менеджер", "Директор"}},
+			{"fio_majority_slash_ids", "ФИО", []string{"A/1", "B/2", "C/3", "Сидоров"}},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := DetectColumnTypeWithSamples(tc.header, tc.samples); got != ColUnknown {
+					t.Errorf("DetectColumnTypeWithSamples(%q, %v) = %v; want UNKNOWN", tc.header, tc.samples, got)
+				}
+			})
+		}
+	})
+
+	t.Run("csv_end_to_end_replaces_all_cells_including_org", func(t *testing.T) {
+		csvInput := "Клиент,Сумма\nИванов Иван,1000\nПетров Петр,2000\nООО Ромашка,3000\n"
+		h := NewCSVHandler(anonymizer.New("salt-wrk191"))
+		dm := depmap.New("clients.csv")
+		var out bytes.Buffer
+		if err := h.Process(context.Background(), strings.NewReader(csvInput), &out, map[string]interface{}{"depmap": dm}); err != nil {
+			t.Fatalf("CSV Process failed: %v", err)
+		}
+		got := out.String()
+		if strings.Contains(got, "Иванов") || strings.Contains(got, "Петров") || strings.Contains(got, "ООО Ромашка") {
+			t.Fatalf("expected all cells in Клиент column (including ООО Ромашка) to be replaced, got:\n%s", got)
+		}
+	})
 }
