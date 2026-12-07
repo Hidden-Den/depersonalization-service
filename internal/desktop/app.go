@@ -98,6 +98,20 @@ func (a *DesktopApp) Startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
+// Shutdown clears in-memory PII caches when the application closes.
+func (a *DesktopApp) Shutdown(ctx context.Context) {
+	if a.prev != nil {
+		a.prev.ClearCache()
+	}
+}
+
+// ClearPreviewCache drops cached PersonIndex data from memory when a file is closed.
+func (a *DesktopApp) ClearPreviewCache() {
+	if a.prev != nil {
+		a.prev.ClearCache()
+	}
+}
+
 // GetAppInfo returns system environment metadata (current operating system, architecture, app version).
 func (a *DesktopApp) GetAppInfo() map[string]string {
 	return map[string]string{
@@ -117,7 +131,11 @@ func (a *DesktopApp) InspectFile(path string) (*domain.FileInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.insp.Inspect(ctx, path)
+	info, err := a.insp.Inspect(ctx, path)
+	if err == nil && a.prev != nil {
+		a.prev.ClearCache()
+	}
+	return info, err
 }
 
 // GetFileBase64 reads the file at path and returns its contents encoded as a base64 string.

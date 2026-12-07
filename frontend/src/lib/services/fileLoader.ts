@@ -1,4 +1,4 @@
-import { CancelFreeTextCategories, InspectFile, SelectFile } from '../api/wails';
+import { CancelFreeTextCategories, ClearPreviewCache, InspectFile, SelectFile } from '../api/wails';
 import { appState } from '../stores/appState.svelte';
 import { tableState } from '../stores/tableState.svelte';
 
@@ -95,6 +95,7 @@ export async function selectAndLoadFile(): Promise<boolean> {
 export function clearCurrentFile(): void {
   loadSequence++;
   CancelFreeTextCategories().catch(() => {});
+  ClearPreviewCache().catch(() => {});
   appState.reset();
   tableState.reset();
 }

@@ -53,6 +53,7 @@ interface DesktopApp {
   ): Promise<PreviewRow[]>;
   GetFreeTextCategories(path: string, sheetName: string, colIndex: number): Promise<CategoryCount[]>;
   CancelFreeTextCategories(): Promise<void>;
+  ClearPreviewCache(): Promise<void>;
   ProcessFileWithOptions(options: ProcessOptions): Promise<ProcessResult>;
   CancelCurrentOperation(): Promise<void>;
   SaveFileDialog(defaultName: string): Promise<string>;
@@ -116,6 +117,7 @@ export const GetSheetRowsWithModes = bind('GetSheetRowsWithModes');
 export const GetSheetRowsWithOptions = bind('GetSheetRowsWithOptions');
 export const GetFreeTextCategories = bind('GetFreeTextCategories');
 export const CancelFreeTextCategories = bind('CancelFreeTextCategories');
+export const ClearPreviewCache = bind('ClearPreviewCache');
 export const ProcessFileWithOptions = bind('ProcessFileWithOptions');
 export const CancelCurrentOperation = bind('CancelCurrentOperation');
 export const SaveFileDialog = bind('SaveFileDialog');

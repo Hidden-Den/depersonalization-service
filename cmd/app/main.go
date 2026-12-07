@@ -45,7 +45,8 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: frontend.Assets,
 		},
-		OnStartup: app.Startup,
+		OnStartup:  app.Startup,
+		OnShutdown: app.Shutdown,
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop: true,
 		},
