@@ -3,6 +3,7 @@ package formats
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/TsubasaBE/go-xlsb"
 	"github.com/xuri/excelize/v2"
+
+	"dep_service/pkg/depmap"
 )
 
 // writeXLSBParts assembles a one-sheet workbook from raw sheet records.
@@ -152,8 +155,8 @@ func TestXLSBStreamMatchesLibrary(t *testing.T) {
 		for row := range sheet.Rows {
 			got = append(got, row)
 		}
-		if sheet.Err != nil {
-			t.Fatal(sheet.Err)
+		if sheet.Err() != nil {
+			t.Fatal(sheet.Err())
 		}
 		if len(got) != len(want) {
 			t.Fatalf("rows=%d: got %d, want %d", rows, len(got), len(want))
@@ -163,8 +166,8 @@ func TestXLSBStreamMatchesLibrary(t *testing.T) {
 				t.Fatalf("row %d:\n got %q\nwant %q", i, got[i], want[i])
 			}
 		}
-		if n := sheet.CountRows(); n != len(want) || sheet.Err != nil {
-			t.Errorf("CountRows() = %d, %v; want %d", n, sheet.Err, len(want))
+		if n := sheet.CountRows(); n != len(want) || sheet.Err() != nil {
+			t.Errorf("CountRows() = %d, %v; want %d", n, sheet.Err(), len(want))
 		}
 		if rows > 40 {
 			head, err := sheet.sample(40)
@@ -192,10 +195,10 @@ func TestXLSBStreamReportsCorruption(t *testing.T) {
 		}
 		for range sheet.Rows {
 		}
-		if sheet.Err == nil {
+		if sheet.Err() == nil {
 			t.Errorf("%s: no error from Rows", name)
 		}
-		if sheet.CountRows(); sheet.Err == nil {
+		if sheet.CountRows(); sheet.Err() == nil {
 			t.Errorf("%s: no error from CountRows", name)
 		}
 		_ = wb.Close()
@@ -222,7 +225,7 @@ func TestXLSXStreamRoundTrip(t *testing.T) {
 	}
 	z := newXLSXZip(file)
 	for _, name := range []string{"Первый", "Второй"} {
-		err := z.writeSheet(sheetPath(f, name), 3, func(add func(int, []string) error) error {
+		err := z.writeSheet(sheetPath(f, name), 3, nil, func(add func(int, []string) error) error {
 			if err := add(1, special); err != nil {
 				return err
 			}
@@ -306,7 +309,7 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 
 func TestXLSXStreamWriteError(t *testing.T) {
 	f := excelize.NewFile()
-	err := newXLSXZip(&failingWriter{left: 10000}).writeSheet(sheetPath(f, "Sheet1"), 2, func(add func(int, []string) error) error {
+	err := newXLSXZip(&failingWriter{left: 10000}).writeSheet(sheetPath(f, "Sheet1"), 2, nil, func(add func(int, []string) error) error {
 		for r := 1; r < 200000; r++ {
 			if err := add(r, []string{fmt.Sprintf("%x", r*2654435761), "b"}); err != nil {
 				return err
@@ -349,12 +352,12 @@ func TestXLSXZip64LocalHeader(t *testing.T) {
 	}
 }
 
-func TestSaveExcelFileKeepsFileOfUnsupportedType(t *testing.T) {
+func TestRestoreExcelKeepsFileOfUnsupportedType(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(path, []byte("важное"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveExcelFile(excelize.NewFile(), path); err == nil {
+	if _, err := RestoreExcel(context.Background(), path, path, depmap.New("x"), nil); err == nil {
 		t.Error("expected an error")
 	}
 	if got, _ := os.ReadFile(path); string(got) != "важное" {
@@ -382,7 +385,7 @@ func TestXLSXStreamLongTexts(t *testing.T) {
 	defer file.Close()
 	f, z := excelize.NewFile(), newXLSXZip(file)
 	long := strings.Repeat("a", 32000)
-	err = z.writeSheet(sheetPath(f, "Sheet1"), 2, func(add func(int, []string) error) error {
+	err = z.writeSheet(sheetPath(f, "Sheet1"), 2, nil, func(add func(int, []string) error) error {
 		for r := 1; r <= 300; r++ {
 			if err := add(r, []string{long, fmt.Sprint(r)}); err != nil {
 				return err

@@ -204,7 +204,7 @@ type openXMLRels struct {
 	} `xml:"Relationship"`
 }
 
-func resolveSheetXMLPath(zr *zip.ReadCloser, sheetName string) string {
+func resolveSheetXMLPath(zr *zip.Reader, sheetName string) string {
 	var wbFile, relsFile *zip.File
 	for _, f := range zr.File {
 		clean := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
@@ -275,23 +275,29 @@ func streamExtractMergeRefsFromZip(zipPath, sheetName string) ([]string, error) 
 	}
 	defer zr.Close()
 
-	sheetTarget := resolveSheetXMLPath(zr, sheetName)
+	sheetTarget := resolveSheetXMLPath(&zr.Reader, sheetName)
 	if sheetTarget == "" {
 		return nil, fmt.Errorf("sheet %s not found in workbook", sheetName)
 	}
-
-	var sheetFile *zip.File
-	for _, f := range zr.File {
-		cleanName := strings.ReplaceAll(f.Name, "\\", "/")
-		if strings.EqualFold(cleanName, sheetTarget) || strings.HasSuffix(strings.ToLower(cleanName), "/"+strings.ToLower(sheetTarget)) {
-			sheetFile = f
-			break
-		}
-	}
+	sheetFile := findSheetPart(&zr.Reader, sheetTarget)
 	if sheetFile == nil {
 		return nil, fmt.Errorf("sheet XML file %s not found in zip", sheetTarget)
 	}
+	return streamMergeRefs(sheetFile)
+}
 
+func findSheetPart(zr *zip.Reader, target string) *zip.File {
+	for _, f := range zr.File {
+		cleanName := strings.ReplaceAll(f.Name, "\\", "/")
+		if strings.EqualFold(cleanName, target) || strings.HasSuffix(strings.ToLower(cleanName), "/"+strings.ToLower(target)) {
+			return f
+		}
+	}
+	return nil
+}
+
+// streamMergeRefs reads the merged ranges of a worksheet part.
+func streamMergeRefs(sheetFile *zip.File) ([]string, error) {
 	rc, err := sheetFile.Open()
 	if err != nil {
 		return nil, err
@@ -475,48 +481,16 @@ func decodeMergeCells(dec *xml.Decoder) ([]string, error) {
 	}
 }
 
-// FastExtractMergeRefs extracts merge cell reference strings (e.g. "A1:B2") without loading the entire worksheet DOM into memory.
-// It opens the zip archive on disk and streams the XML for the specified sheet.
-// If zipPath is empty or the streaming fails, it falls back to xl.GetMergeCells.
-func FastExtractMergeRefs(xl *excelize.File, zipPath, sheetName string) []string {
-	if zipPath == "" && xl != nil {
-		zipPath = xl.Path
-	}
-	if zipPath != "" {
-		if refs, err := streamExtractMergeRefsFromZip(zipPath, sheetName); err == nil {
-			return refs
-		}
-	}
-	if xl != nil {
-		if rawMerges, err := xl.GetMergeCells(sheetName, true); err == nil {
-			refs := make([]string, 0, len(rawMerges))
-			for _, m := range rawMerges {
-				start := m.GetStartAxis()
-				end := m.GetEndAxis()
-				if start != "" && end != "" {
-					refs = append(refs, start+":"+end)
-				}
-			}
-			return refs
-		}
-	}
-	return nil
-}
-
-// ExtractMergeRanges extracts merge cell coordinates and their top-left values from an Excel worksheet.
-// If sampleRows is provided, cell values for header merges are resolved directly from the sample
-// without triggering full DOM loading or cell queries on the entire workbook.
-func ExtractMergeRanges(xl *excelize.File, sheetName string, sampleRows ...[][]string) []ExcelMergeRange {
+// ExtractMergeRanges returns the merged ranges of a worksheet. Their values are taken from sample,
+// the leading rows of the sheet.
+func ExtractMergeRanges(xl *XLSXFile, sheetName string, sample [][]string) []ExcelMergeRange {
 	if xl == nil {
 		return nil
 	}
-	var sample [][]string
-	if len(sampleRows) > 0 {
-		sample = sampleRows[0]
+	rawRefs, err := xl.MergeRefs(sheetName)
+	if err != nil {
+		return nil
 	}
-
-	filePath := xl.Path
-	rawRefs := FastExtractMergeRefs(xl, filePath, sheetName)
 	if len(rawRefs) == 0 {
 		return nil
 	}
@@ -538,9 +512,6 @@ func ExtractMergeRanges(xl *excelize.File, sheetName string, sampleRows ...[][]s
 		sCol0 := sCol - 1
 		if sRow0 >= 0 && sRow0 < len(sample) && sCol0 >= 0 && sCol0 < len(sample[sRow0]) {
 			val = sample[sRow0][sCol0]
-		} else if sRow <= 40 && len(sample) == 0 {
-			// Only query cell value if sample wasn't provided and row is in header range
-			val, _ = xl.GetCellValue(sheetName, parts[0])
 		}
 
 		ranges = append(ranges, ExcelMergeRange{

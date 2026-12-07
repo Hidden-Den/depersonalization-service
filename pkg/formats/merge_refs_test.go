@@ -178,7 +178,7 @@ func TestFastExtractMergeRefs_AbsoluteRelationshipTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := resolveSheetXMLPath(zr, "Sheet1")
+	got := resolveSheetXMLPath(&zr.Reader, "Sheet1")
 	_ = zr.Close()
 	if got != "xl/worksheets/sheet1.xml" {
 		t.Fatalf("expected xl/worksheets/sheet1.xml, got %q", got)

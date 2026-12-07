@@ -18,6 +18,7 @@ import (
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/detector"
 	"dep_service/pkg/formats"
+	"dep_service/pkg/workload"
 )
 
 const defaultPreviewSalt = "preview-salt-152fz"
@@ -328,7 +329,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}, nil
 }
 
-func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, sheetName string, sheetIndex int, anon *anonymizer.Anonymizer) (*domain.SheetInfo, error) {
+func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, sheetName string, sheetIndex int, anon *anonymizer.Anonymizer) (*domain.SheetInfo, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -386,7 +387,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, she
 			if len(sample) < xlsxInspectSampleRows {
 				return nil
 			}
-			scanIter, scanErr := xl.Rows(sheetName)
+			scanIter, scanErr := xl.RowsOf(sheetName, formats.UnknownColumns(sheetName, headers, sampleData, nil))
 			if scanErr != nil {
 				return fmt.Errorf("failed to scan rows from sheet %s: %w", sheetName, scanErr)
 			}
@@ -506,7 +507,11 @@ func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, she
 
 	// Read past the sample: fill preview, build PersonIndex if free-text exists,
 	// and count exact rows when the dimension cannot be trusted.
-	iter, err := xl.Rows(sheetName)
+	var need func(col int) bool
+	if len(previewInputs) >= xlsxPreviewRowLimit {
+		need = formats.PersonColumns(colTypes, nil)
+	}
+	iter, err := xl.RowsOf(sheetName, need)
 	if err != nil {
 		return sheetInfo(rowCount), nil
 	}
@@ -548,7 +553,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, she
 
 // worksheetDimensionLastRow returns the last row of the sheet's <dimension> ref
 // (e.g. 120000 for "A1:K120000"), or 0 when the ref is absent or a single cell.
-func worksheetDimensionLastRow(xl *excelize.File, sheetName string) int {
+func worksheetDimensionLastRow(xl *formats.XLSXFile, sheetName string) int {
 	dim, err := xl.GetSheetDimension(sheetName)
 	if err != nil {
 		return 0
@@ -574,7 +579,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 		return nil, fmt.Errorf("failed to stat file: %w", err)
 	}
 
-	xl, err := excelize.OpenFile(path)
+	xl, err := formats.OpenXLSX(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xlsx file: %w", err)
 	}
@@ -587,20 +592,28 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	var allSheets []domain.SheetInfo
-	for idx, sName := range sheets {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		sInfo, err := inspectSingleSheet(ctx, path, xl, sName, idx, anon)
-		if err != nil {
-			if ctx != nil && ctx.Err() != nil {
-				return nil, ctx.Err()
+	// Sheets are independent; those that cannot be read are left out.
+	_ = workload.Ordered(min(workload.Workers(), len(sheets)), func(emit func(int) bool) error {
+		for idx := range sheets {
+			if !emit(idx) {
+				break
 			}
-			continue
 		}
-		if sInfo != nil {
-			allSheets = append(allSheets, *sInfo)
+		return nil
+	}, func(idx int) *domain.SheetInfo {
+		info, err := inspectSingleSheet(ctx, path, xl, sheets[idx], idx, anon)
+		if err != nil {
+			return nil
 		}
+		return info
+	}, func(info *domain.SheetInfo) bool {
+		if info != nil {
+			allSheets = append(allSheets, *info)
+		}
+		return true
+	})
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	if len(allSheets) == 0 {

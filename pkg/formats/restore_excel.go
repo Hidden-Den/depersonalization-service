@@ -11,6 +11,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/workload"
 )
 
 // RestoreExcel reads XLSX from inputPath, replaces cells matching dm.Mapping with original values across all sheets,
@@ -38,7 +39,13 @@ func RestoreExcel(ctx context.Context, inputPath, outputPath string, dm *depmap.
 		return 0, errors.New("output path cannot be empty")
 	}
 
-	xl, err := excelize.OpenFile(inputPath)
+	switch strings.ToLower(filepath.Ext(outputPath)) {
+	case ".xlsx", ".xlsm", ".xltx", ".xltm", ".xlam":
+	default:
+		return 0, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, excelize.ErrWorkbookFileFormat)
+	}
+
+	xl, err := OpenXLSX(inputPath)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open excel file: %w", err)
 	}
@@ -123,112 +130,70 @@ func RestoreExcel(ctx context.Context, inputPath, outputPath string, dm *depmap.
 	// Initial progress report (0%)
 	reportProgress(true)
 
+	dir := filepath.Dir(outputPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, fmt.Errorf("failed to create output directory %s: %w", dir, err)
+	}
+	// The result replaces outputPath only when it is complete.
+	tmp, err := os.CreateTemp(dir, ".restore-*.tmp")
+	if err != nil {
+		return 0, fmt.Errorf("failed to create output file: %w", err)
+	}
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+
 	outFile := excelize.NewFile()
 	defer outFile.Close()
+	outFile.Path = outputPath // selects the content type by extension
+	out := newXLSXZip(tmp)
+	half := (workload.Workers() + 1) / 2
 
 	for sheetIdx, sheetName := range sheetList {
-		select {
-		case <-ctx.Done():
-			return restoredCount, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return restoredCount, err
 		}
-
-		if sheetIdx == 0 {
-			if sheetName != "Sheet1" {
-				if err := outFile.SetSheetName("Sheet1", sheetName); err != nil {
-					_, _ = outFile.NewSheet(sheetName)
-				}
-			}
-		} else {
-			if _, err := outFile.NewSheet(sheetName); err != nil {
-				return restoredCount, fmt.Errorf("failed to create sheet %s: %w", sheetName, err)
-			}
+		if err := addOutputSheet(outFile, sheetIdx, sheetName); err != nil {
+			return restoredCount, err
 		}
-
-		sw, err := outFile.NewStreamWriter(sheetName)
-		if err != nil {
-			return restoredCount, fmt.Errorf("failed to create stream writer for sheet %s: %w", sheetName, err)
-		}
-
-		rows, err := xl.Rows(sheetName)
+		sheet, err := xl.sheet(sheetName)
 		if err != nil {
 			return restoredCount, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
 		}
-
-		rowNum := 0
-		rowCells := make([]interface{}, 0, 64)
-		for rows.Next() {
-			select {
-			case <-ctx.Done():
-				_ = rows.Close()
-				return restoredCount, ctx.Err()
-			default:
-			}
-
-			rowNum++
-			procRows++
-
-			cols, err := rows.Columns()
-			if err != nil {
-				_ = rows.Close()
-				return restoredCount, fmt.Errorf("failed to read columns in sheet %s row %d: %w", sheetName, rowNum, err)
-			}
-
-			cellCoordinate, err := excelize.CoordinatesToCellName(1, rowNum)
-			if err != nil {
-				_ = rows.Close()
-				return restoredCount, fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, err)
-			}
-
-			rowCells = rowCells[:0]
-			for _, val := range cols {
-				if len(val) == 0 {
-					rowCells = append(rowCells, "")
-					continue
-				}
-
-				if restoredVal, ok := RestoreCellString(val, dm); ok {
-					rowCells = append(rowCells, restoredVal)
-					restoredCount++
-				} else {
-					rowCells = append(rowCells, val)
-				}
-			}
-
-			if err := sw.SetRow(cellCoordinate, rowCells); err != nil {
-				_ = rows.Close()
-				return restoredCount, fmt.Errorf("failed to write row %d in sheet %s: %w", rowNum, sheetName, err)
-			}
-
-			reportProgress(false)
-		}
-
-		if err := rows.Error(); err != nil {
-			_ = rows.Close()
-			return restoredCount, fmt.Errorf("error reading rows in sheet %s: %w", sheetName, err)
-		}
-
-		if err := rows.Close(); err != nil {
-			return restoredCount, fmt.Errorf("failed to close rows in sheet %s: %w", sheetName, err)
-		}
-
 		// Preserve merged cells from input file
-		mergeRefs := FastExtractMergeRefs(xl, inputPath, sheetName)
-		for _, ref := range mergeRefs {
-			parts := strings.Split(ref, ":")
-			if len(parts) == 2 {
-				_ = sw.MergeCell(parts[0], parts[1])
+		mergeRefs, err := xl.MergeRefs(sheetName)
+		if err != nil {
+			return restoredCount, fmt.Errorf("failed to read merged cells of sheet %s: %w", sheetName, err)
+		}
+
+		sheet.SetWorkers(half)
+		err = out.writeSheet(sheetPath(outFile, sheetName), half, mergeRefs, func(add func(int, []string) error) error {
+			rowNum := 0
+			for row := range sheet.RowsPrepared(nil, nil) {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				rowNum++
+				procRows++
+				for i, val := range row {
+					if val == "" {
+						continue
+					}
+					if restored, ok := RestoreCellString(val, dm); ok {
+						row[i] = restored
+						restoredCount++
+					}
+				}
+				if err := add(rowNum, row); err != nil {
+					return err
+				}
+				reportProgress(false)
 			}
-		}
-
-		select {
-		case <-ctx.Done():
-			return restoredCount, ctx.Err()
-		default:
-		}
-
-		if err := sw.Flush(); err != nil {
-			return restoredCount, fmt.Errorf("failed to flush stream writer for sheet %s: %w", sheetName, err)
+			return sheet.Err()
+		})
+		if err != nil {
+			return restoredCount, fmt.Errorf("failed to restore sheet %s: %w", sheetName, err)
 		}
 	}
 
@@ -249,14 +214,18 @@ func RestoreExcel(ctx context.Context, inputPath, outputPath string, dm *depmap.
 
 	outFile.SetActiveSheet(0)
 
-	dir := filepath.Dir(outputPath)
-	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return restoredCount, fmt.Errorf("failed to create output directory %s: %w", dir, err)
-		}
+	if err := out.finish(outFile); err != nil {
+		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
 	}
-
-	if err := saveExcelFile(outFile, outputPath); err != nil {
+	if err := tmp.Close(); err != nil {
+		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
+	}
+	// outputPath may be the source itself, which Windows does not replace while it is open.
+	_ = xl.Close()
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
+	}
+	if err := os.Rename(tmp.Name(), outputPath); err != nil {
 		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
 	}
 

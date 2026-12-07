@@ -489,9 +489,21 @@ func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool 
 	return false
 }
 
+var reDecimalNumber = regexp.MustCompile(`^\s*[-+]?\d{1,9}[.,]\d+(?:[eE][-+]?\d+)?\s*$`)
+
+// fractionStart returns where the fraction begins if text is nothing but a decimal number, or 0.
+func fractionStart(text string) int {
+	i := strings.IndexAny(text, ".,")
+	if i < 0 || len(text) > 64 || !reDecimalNumber.MatchString(text) {
+		return 0
+	}
+	return i + 1
+}
+
 func findScoredCandidates(text string, disabled map[string]bool, collectSignals bool) []scoredCandidate {
 	var cands []scoredCandidate
 	pre := newTextPrefilter(text)
+	fraction := fractionStart(text)
 
 	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFn func(string) bool, spec ruleScoreSpec) {
 		if isEntityTypeDisabled(disabled, entityType) {
@@ -530,6 +542,10 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 			}
 
 			if entityType == EntitySNILS && start > 0 && text[start-1] == '+' {
+				continue
+			}
+			// 10-12 digits after the decimal point are not a document number.
+			if fraction > 0 && start == fraction {
 				continue
 			}
 			if !(IsBoundaryAfter(text, end) || (entityType == EntityDate && isDateYearSuffixAfter(text, end))) {
