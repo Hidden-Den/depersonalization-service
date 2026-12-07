@@ -502,7 +502,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		return err
 	}
 
-	if err := outFile.Write(w); err != nil {
+	if err := writeExcelFile(outFile, w); err != nil {
 		return fmt.Errorf("failed to write output excel: %w", err)
 	}
 

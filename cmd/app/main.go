@@ -19,12 +19,15 @@ import (
 	"dep_service/internal/service/preview"
 	"dep_service/internal/service/processor"
 	"dep_service/internal/service/restorer"
+	"dep_service/pkg/workload"
 )
 
 //go:embed icon.png
 var appIcon []byte
 
 func main() {
+	workload.ApplyMemoryLimit()
+
 	insp := inspector.New()
 	prev := preview.New()
 	km := keymanager.New()

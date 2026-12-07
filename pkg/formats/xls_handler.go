@@ -477,7 +477,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 
 	outFile.SetActiveSheet(0)
 
-	if err := outFile.Write(w); err != nil {
+	if err := writeExcelFile(outFile, w); err != nil {
 		return nil, fmt.Errorf("failed to write output excel: %w", err)
 	}
 

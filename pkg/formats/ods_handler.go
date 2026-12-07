@@ -1027,7 +1027,7 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 		progressFn(totalProcessedRows)
 	}
 
-	if err := outFile.Write(w); err != nil {
+	if err := writeExcelFile(outFile, w); err != nil {
 		return nil, fmt.Errorf("failed to write xlsx output: %w", err)
 	}
 

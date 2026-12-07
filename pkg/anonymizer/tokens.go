@@ -33,12 +33,17 @@ const (
 	TokenSpecial    TokenType = "Спец"
 )
 
+type tokenKey struct {
+	tokenType TokenType
+	original  string
+}
+
 // TokenSession manages deterministic, sequence-based semantic tokens for a de-identification run.
 type TokenSession struct {
 	salt     string
 	mu       sync.Mutex
 	counters map[TokenType]int
-	cache    map[string]string // key: "type:original" -> token
+	cache    map[tokenKey]string
 }
 
 // NewTokenSession creates an initialized TokenSession for generating unique DLP-immune tokens.
@@ -46,7 +51,7 @@ func NewTokenSession(salt string) *TokenSession {
 	return &TokenSession{
 		salt:     salt,
 		counters: make(map[TokenType]int),
-		cache:    make(map[string]string),
+		cache:    make(map[tokenKey]string),
 	}
 }
 
@@ -60,7 +65,7 @@ func (ts *TokenSession) GenerateToken(tokenType TokenType, original string) stri
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
-	cacheKey := fmt.Sprintf("%s:%s", tokenType, trimmed)
+	cacheKey := tokenKey{tokenType, trimmed}
 	if existing, ok := ts.cache[cacheKey]; ok {
 		return existing
 	}

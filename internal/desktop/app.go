@@ -22,6 +22,7 @@ import (
 	"dep_service/internal/version"
 	"dep_service/pkg/audit"
 	"dep_service/pkg/depmap"
+	"dep_service/pkg/workload"
 	"dep_service/pkg/ziputil"
 )
 
@@ -93,6 +94,13 @@ func New(
 	}
 }
 
+// background runs a heavy operation at lowered thread priority so that the interface and other
+// programs stay responsive.
+func background[T any](fn func() (T, error)) (res T, err error) {
+	workload.Run(func() { res, err = fn() })
+	return res, err
+}
+
 // Startup is called at application startup by Wails.
 func (a *DesktopApp) Startup(ctx context.Context) {
 	a.ctx = ctx
@@ -131,7 +139,7 @@ func (a *DesktopApp) InspectFile(path string) (*domain.FileInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	info, err := a.insp.Inspect(ctx, path)
+	info, err := background(func() (*domain.FileInfo, error) { return a.insp.Inspect(ctx, path) })
 	if err == nil && a.prev != nil {
 		a.prev.ClearCache()
 	}
@@ -172,7 +180,9 @@ func (a *DesktopApp) GetSheetRows(path, sheetName string, offset, limit int, sal
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.prev.GetSheetRows(ctx, path, sheetName, offset, limit, salt, disabledCols)
+	return background(func() ([]domain.PreviewRow, error) {
+		return a.prev.GetSheetRows(ctx, path, sheetName, offset, limit, salt, disabledCols)
+	})
 }
 
 // GetSheetRowsWithModes fetches a paginated window of rows for a specific sheet,
@@ -191,7 +201,9 @@ func (a *DesktopApp) GetSheetRowsWithOptions(path, sheetName string, offset, lim
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.prev.GetSheetRowsWithOptions(ctx, path, sheetName, offset, limit, salt, opts)
+	return background(func() ([]domain.PreviewRow, error) {
+		return a.prev.GetSheetRowsWithOptions(ctx, path, sheetName, offset, limit, salt, opts)
+	})
 }
 
 // GetFreeTextCategories scans every data row of colIndex (1-based) in sheetName
@@ -217,7 +229,9 @@ func (a *DesktopApp) GetFreeTextCategories(path, sheetName string, colIndex int)
 		cancel()
 	}()
 
-	return a.prev.GetFreeTextCategories(opCtx, path, sheetName, colIndex)
+	return background(func() ([]domain.CategoryCount, error) {
+		return a.prev.GetFreeTextCategories(opCtx, path, sheetName, colIndex)
+	})
 }
 
 // CancelFreeTextCategories cancels any in-flight GetFreeTextCategories scans.
@@ -259,7 +273,7 @@ func (a *DesktopApp) ProcessFileWithOptions(opts domain.ProcessOptions) (*domain
 	}()
 
 	reporter := newProcessProgressReporter(a.ctx)
-	return a.proc.Process(opCtx, opts, reporter)
+	return background(func() (*domain.ProcessResult, error) { return a.proc.Process(opCtx, opts, reporter) })
 }
 
 // CancelCurrentOperation cancels the currently active processing or restoration operation.
@@ -325,7 +339,7 @@ func (a *DesktopApp) RestoreFileTo(inputPath, keyPath, password, destPath string
 		OutputPath: destPath,
 	}
 
-	return a.rest.Restore(opCtx, opts, reporter)
+	return background(func() (*domain.RestoreResult, error) { return a.rest.Restore(opCtx, opts, reporter) })
 }
 
 // SetClipboardText sets plain text to the OS clipboard using the Wails runtime.

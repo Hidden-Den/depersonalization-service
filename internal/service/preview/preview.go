@@ -805,28 +805,15 @@ func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, s
 
 	handler := formats.NewXLSBHandler(nil)
 	fetchLimit := offset + limit + 100
-	sheets, samples, err := handler.InspectRows(path, fetchLimit)
+	sheetName, sample, err := handler.SampleSheet(path, targetSheet, fetchLimit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect xlsb: %w", err)
-	}
-	if len(sheets) == 0 {
-		return nil, errors.New("xlsb file has no sheets")
-	}
-
-	sheetName := sheets[0].Name
-	if targetSheet != "" {
-		for _, s := range sheets {
-			if s.Name == targetSheet {
-				sheetName = s.Name
-				break
-			}
-		}
 	}
 
 	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
 		return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
 	}
-	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
+	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, sample, streamFn)
 	if err != nil {
 		return nil, err
 	}
@@ -835,7 +822,7 @@ func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, s
 		return nil, err
 	}
 
-	return paginateSampleRows(sheetName, samples[sheetName], colTypes, offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
+	return paginateSampleRows(sheetName, sample, colTypes, offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
 }
 
 func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
