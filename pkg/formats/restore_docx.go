@@ -2,9 +2,7 @@ package formats
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -122,18 +120,10 @@ func RestoreDOCX(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm
 				if newTexts[i] == n.text {
 					continue
 				}
-				var replBytes []byte
-				if newTexts[i] == "" {
-					replBytes = []byte("<w:t></w:t>")
-				} else {
-					var escBuf bytes.Buffer
-					_ = xml.EscapeText(&escBuf, []byte(newTexts[i]))
-					replBytes = []byte(fmt.Sprintf(`<w:t xml:space="preserve">%s</w:t>`, escBuf.String()))
-				}
 				replacements = append(replacements, textReplacement{
 					start:   n.startOffset,
 					end:     n.endOffset,
-					newText: replBytes,
+					newText: docxTextTagReplacement(n.isDelText, newTexts[i]),
 				})
 			}
 		}

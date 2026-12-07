@@ -1117,3 +1117,189 @@ func TestDOCX_Inspect_RichFormattingPreserved(t *testing.T) {
 		t.Errorf("expected segment 1 to be FIO entity, got %+v", blocks[3].Segments[1])
 	}
 }
+
+func TestWRK193_DOCXHiddenDataSanitization(t *testing.T) {
+	parts := map[string]string{
+		"docProps/core.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">
+  <dc:title>Договор Петров</dc:title>
+  <dc:subject>Секретная тема</dc:subject>
+  <dc:creator>Смирнов Алексей</dc:creator>
+  <cp:keywords>ключевое слово</cp:keywords>
+  <dc:description>Описание от автора</dc:description>
+  <cp:lastModifiedBy>Кузнецов Сергей</cp:lastModifiedBy>
+  <cp:category>Категория А</cp:category>
+</cp:coreProperties>`,
+		"docProps/app.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+  <Template>Шаблон_HR.dotx</Template>
+  <Manager>Орлов Виктор</Manager>
+  <Company>ООО СекретТех</Company>
+  <HyperlinkBase>mailto:base@secret.example</HyperlinkBase>
+</Properties>`,
+		"docProps/custom.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Owner">
+    <vt:lpwstr>Соколова Мария</vt:lpwstr>
+  </property>
+</Properties>`,
+		"word/people.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">
+  <w15:person w15:author="Смирнов Алексей">
+    <w15:presenceInfo w15:providerId="AD" w15:userId="asmirnov@secret.example"/>
+  </w15:person>
+  <w15:person w15:author="Кузнецов Сергей"/>
+</w15:people>`,
+		"word/comments.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="1" w:author="Смирнов Алексей" w:initials="СА">
+    <w:p><w:r><w:t>Проверить телефон +7 916 111-22-33</w:t></w:r></w:p>
+  </w:comment>
+</w:comments>`,
+		"word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="mailto:hidden-mail@example.com" TargetMode="External"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="tel:+79169998877" TargetMode="External"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/docs" TargetMode="External"/>
+</Relationships>`,
+		"word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p>
+      <w:ins w:id="1" w:author="Кузнецов Сергей" w:initials="КС">
+        <w:r><w:t>Добавлено в текст</w:t></w:r>
+      </w:ins>
+      <w:del w:id="2" w:author="Смирнов Алексей" w:initials="СА">
+        <w:r><w:delText>Удалено: Иванов Иван Иванович</w:delText></w:r>
+      </w:del>
+    </w:p>
+    <w:p>
+      <w:r><w:instrText xml:space="preserve"> HYPERLINK "mailto:instr-mail@example.com" </w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve"> HYPERLINK "tel:+79167776655" </w:instrText></w:r>
+      <w:hyperlink r:id="rId1"><w:r><w:t>Написать</w:t></w:r></w:hyperlink>
+    </w:p>
+  </w:body>
+</w:document>`,
+	}
+
+	rawDocx := createTestDocxWithParts(parts)
+	h := formats.NewDOCXHandler(anonymizer.New("salt-wrk193"))
+
+	var outBuf bytes.Buffer
+	dm, err := h.Process(context.Background(), bytes.NewReader(rawDocx), int64(len(rawDocx)), &outBuf, nil)
+	if err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	// Unpack EVERY part of output zip and verify zero leaks + well-formed XML
+	zr, err := zip.NewReader(bytes.NewReader(outBuf.Bytes()), int64(outBuf.Len()))
+	if err != nil {
+		t.Fatalf("open output zip: %v", err)
+	}
+
+	forbidden := []string{
+		"Смирнов", "Кузнецов", "Орлов", "Соколова", "СекретТех", "Шаблон_HR",
+		"hidden-mail@example.com", "instr-mail@example.com", "asmirnov@secret.example",
+		"base@secret.example", "+79169998877", "+79167776655", "916 111-22-33",
+		"Иванов Иван Иванович", `w:initials="СА"`, `w:initials="КС"`,
+	}
+
+	var allCommentsXML string
+	var allRelsXML string
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+
+		if strings.HasSuffix(f.Name, ".xml") || strings.HasSuffix(f.Name, ".rels") {
+			dec := xml.NewDecoder(bytes.NewReader(data))
+			for {
+				_, xerr := dec.Token()
+				if xerr == io.EOF {
+					break
+				}
+				if xerr != nil {
+					t.Fatalf("malformed XML in %s: %v\n%s", f.Name, xerr, string(data))
+				}
+			}
+		}
+
+		content := string(data)
+		for _, bad := range forbidden {
+			if strings.Contains(content, bad) {
+				t.Errorf("leak %q found in zip part %s:\n%s", bad, f.Name, content)
+			}
+		}
+		if f.Name == "word/comments.xml" {
+			allCommentsXML = content
+		}
+		if f.Name == "word/_rels/document.xml.rels" {
+			allRelsXML = content
+		}
+	}
+
+	if !strings.Contains(allCommentsXML, `w:author="Автор"`) {
+		t.Errorf("expected comment author replaced with 'Автор', got:\n%s", allCommentsXML)
+	}
+	if !strings.Contains(allRelsXML, "https://example.org/docs") {
+		t.Errorf("expected regular https hyperlink preserved in rels, got:\n%s", allRelsXML)
+	}
+
+	// Properties, authors, and hyperlink URLs must NOT be in depmap; delText MUST be in depmap and restore!
+	for _, val := range dm.Mapping {
+		if strings.Contains(val, "Смирнов") || strings.Contains(val, "hidden-mail@example.com") || strings.Contains(val, "+79169998877") {
+			t.Errorf("metadata/author/link unexpectedly recorded in depmap: %q", val)
+		}
+	}
+
+	var restBuf bytes.Buffer
+	restCount, err := formats.RestoreDOCX(context.Background(), bytes.NewReader(outBuf.Bytes()), int64(outBuf.Len()), &restBuf, dm)
+	if err != nil {
+		t.Fatalf("RestoreDOCX failed: %v", err)
+	}
+	if restCount < 1 {
+		t.Fatalf("expected >= 1 restored entity (delText/comment), got %d", restCount)
+	}
+	rzr, err := zip.NewReader(bytes.NewReader(restBuf.Bytes()), int64(restBuf.Len()))
+	if err != nil {
+		t.Fatalf("open restored zip: %v", err)
+	}
+	var restDocXML string
+	for _, f := range rzr.File {
+		if f.Name == "word/document.xml" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			restDocXML = string(b)
+		}
+	}
+	if !strings.Contains(restDocXML, "Иванов Иван Иванович") {
+		t.Errorf("expected deleted text restored in word/document.xml, got:\n%s", restDocXML)
+	}
+
+	// Disabled EMAIL / PHONE must preserve mailto: / tel:
+	var disBuf bytes.Buffer
+	_, err = h.Process(context.Background(), bytes.NewReader(rawDocx), int64(len(rawDocx)), &disBuf, map[string]interface{}{
+		"disabled_entities": []string{"EMAIL", "PHONE"},
+	})
+	if err != nil {
+		t.Fatalf("Process with disabled EMAIL/PHONE failed: %v", err)
+	}
+	dzr, _ := zip.NewReader(bytes.NewReader(disBuf.Bytes()), int64(disBuf.Len()))
+	for _, f := range dzr.File {
+		if f.Name == "word/_rels/document.xml.rels" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if !strings.Contains(string(b), "mailto:hidden-mail@example.com") || !strings.Contains(string(b), "tel:+79169998877") {
+				t.Errorf("expected mailto: and tel: preserved when EMAIL/PHONE disabled, got:\n%s", string(b))
+			}
+		}
+	}
+}

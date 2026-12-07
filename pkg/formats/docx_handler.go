@@ -197,6 +197,7 @@ type docxTextNode struct {
 	startOffset int // byte offset of '<' in <w:t ...>
 	endOffset   int // byte offset after '>' in </w:t>
 	text        string
+	isDelText   bool
 	isBold      bool
 	isItalic    bool
 	isUnderline bool
@@ -330,6 +331,7 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 
 	pDepth := 0
 	inT := false
+	inDelText := false
 	var curTText strings.Builder
 	var tStartOffset int
 
@@ -459,8 +461,9 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 						}
 					}
 				}
-			} else if pDepth > 0 && isWordElement(t.Name, "t") {
+			} else if pDepth > 0 && (isWordElement(t.Name, "t") || isWordElement(t.Name, "delText")) {
 				inT = true
+				inDelText = isWordElement(t.Name, "delText")
 				tStartOffset = offsetBefore
 				curTText.Reset()
 			} else if pDepth > 0 && (isWordElement(t.Name, "br") || isWordElement(t.Name, "cr")) {
@@ -502,18 +505,20 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 			if isWordElement(t.Name, "endnote") || isWordElement(t.Name, "footnote") {
 				curNoteId = ""
 				inSpecialNote = false
-			} else if inT && isWordElement(t.Name, "t") {
+			} else if inT && (isWordElement(t.Name, "t") || isWordElement(t.Name, "delText")) {
 				inT = false
 				curNodes = append(curNodes, docxTextNode{
 					startOffset: tStartOffset,
 					endOffset:   offsetAfter,
 					text:        curTText.String(),
+					isDelText:   inDelText,
 					isBold:      curRBold,
 					isItalic:    curRItalic,
 					isUnderline: curRUnderline,
 					isStrike:    curRStrike,
 					isCode:      curRCode,
 				})
+				inDelText = false
 			} else if isWordElement(t.Name, "r") {
 				rDepth--
 				if rDepth <= 0 {
@@ -1181,26 +1186,55 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 				if nodeModified {
 					newText := newNodeBuf.String()
-					var replBytes []byte
-					if newText == "" {
-						replBytes = []byte("<w:t></w:t>")
-					} else {
-						var escBuf bytes.Buffer
-						_ = xml.EscapeText(&escBuf, []byte(newText))
-						replBytes = []byte(fmt.Sprintf(`<w:t xml:space="preserve">%s</w:t>`, escBuf.String()))
-					}
-
 					replacements = append(replacements, textReplacement{
 						start:   n.startOffset,
 						end:     n.endOffset,
-						newText: replBytes,
+						newText: docxTextTagReplacement(n.isDelText, newText),
 					})
 				}
 			}
 		}
 
 		newXML := applyReplacements(data, replacements)
+		newXML = sanitizeDocxAuthorsAndHyperlinks(newXML, !disabledTypes["EMAIL"], !disabledTypes["PHONE"])
 		updatedXMLs[part.name] = newXML
+	}
+
+	stripEmail := !disabledTypes["EMAIL"]
+	stripPhone := !disabledTypes["PHONE"]
+	remainingExtraXML := maxArchiveTotalXMLBytes
+	for _, f := range zr.File {
+		if _, ok := updatedXMLs[f.Name]; ok {
+			continue
+		}
+		var sanitizeFn func([]byte) []byte
+		switch {
+		case f.Name == "docProps/core.xml":
+			sanitizeFn = sanitizeDocxCoreProps
+		case f.Name == "docProps/app.xml":
+			sanitizeFn = sanitizeDocxAppProps
+		case f.Name == "docProps/custom.xml":
+			sanitizeFn = sanitizeDocxCustomProps
+		case f.Name == "word/people.xml":
+			sanitizeFn = sanitizeDocxPeopleXML
+		case strings.HasPrefix(f.Name, "word/_rels/") && strings.HasSuffix(f.Name, ".rels"):
+			sanitizeFn = func(b []byte) []byte { return sanitizeDocxRels(b, stripEmail, stripPhone) }
+		case strings.HasPrefix(f.Name, "word/") && strings.HasSuffix(f.Name, ".xml"):
+			sanitizeFn = func(b []byte) []byte { return sanitizeDocxAuthorsAndHyperlinks(b, stripEmail, stripPhone) }
+		}
+		if sanitizeFn == nil {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			return nil, fmt.Errorf("failed to open %s: %w", f.Name, openErr)
+		}
+		raw, readErr := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingExtraXML, f.Name)
+		_ = rc.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", f.Name, readErr)
+		}
+		updatedXMLs[f.Name] = sanitizeFn(raw)
 	}
 
 	// Repack output zip
