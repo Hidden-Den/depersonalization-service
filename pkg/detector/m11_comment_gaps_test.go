@@ -188,6 +188,7 @@ func TestWRK185_RareSurnameDoubleNameLowercase(t *testing.T) {
 			{"lowercase_petrov_dative", "передать петрову алексею николаевичу", "петрову алексею николаевичу"},
 			{"lowercase_smirnova_dative", "отправлено марии сергеевне смирновой", "марии сергеевне смирновой"},
 			{"lowercase_olga_petrovna", "ольга петровна звонила утром", "ольга петровна"},
+			{"lowercase_ambiguous_pat_ichna", "любовь никитична звонила", "любовь никитична"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +227,9 @@ func TestWRK185_RareSurnameDoubleNameLowercase(t *testing.T) {
 			{"lowercase_false_pat_kirpich", "иван кирпич принес на стройку"},
 			{"lowercase_false_pat_otlichna", "вера отлична от сомнения"},
 			{"hyphen_non_name", "Анна-Директор подписала документ"},
+			{"verb_prishla_anna", "Пришла Анна в офис"},
+			{"double_name_plus_first_name", "Анна-Мария Иван приехали"},
+			{"lowercase_adj_ichna", "анна органична в роли"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -246,6 +250,10 @@ func TestWRK185_RareSurnameDoubleNameLowercase(t *testing.T) {
 		matches := FindTextMatchesInContext("перезвонить иванову по заявке", nil, idx)
 		if !hasMatchTypeAndValue(matches, EntityFIO, "иванову") {
 			t.Errorf("expected lowercase coreference match 'иванову', got %+v", matches)
+		}
+		addrMatches := FindTextMatchesInContext("улица иванова перекрыта", nil, idx)
+		if hasMatchType(addrMatches, EntityFIO) {
+			t.Errorf("expected no FIO after full street prefix 'улица иванова', got %+v", addrMatches)
 		}
 	})
 }

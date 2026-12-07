@@ -339,12 +339,18 @@ func isLikelyVerbOrGreetingPrefix(word string) bool {
 	if nonSurnamePrefixWords[norm] || isPersonRoleWord(word) {
 		return true
 	}
+	// Common verbs and short-form adjectives that must not be treated as surnames/patronymics.
+	// Note: "ала", "яла", "ила", "ела", etc. cover most past-tense feminine verbs.
 	for _, suf := range []string{
 		"ать", "ять", "еть", "ить", "уть", "оть", "ыть", "ться", "тись",
 		"айте", "яйте", "ейте", "ите", "уйте", "ьте",
 		"аем", "яем", "уем", "ием", "ают", "яют", "уют",
 		"ала", "яла", "ила", "ела", "ало", "яло", "ило", "ело",
 		"али", "яли", "или", "ели",
+		"шла", "шли", "шло", "шел", "шёл",
+		"лась", "лись", "лось", "лся",
+		"сла", "сли", "зла", "зли", "гла", "гли",
+		"овал", "ировал", "ирует", "ает", "яет",
 	} {
 		if strings.HasSuffix(norm, suf) && hasMinRunes(strings.TrimSuffix(norm, suf), 2) {
 			return true
@@ -579,19 +585,16 @@ func IsCapsFIOInitialsValid(s string) bool {
 
 var (
 	reLowerCyrillicWord = regexp.MustCompile(`[а-яё]{2,}(?:-[а-яё]{2,})?`)
-	lowercasePatHints   = []string{"ович", "евич", "овн", "евн", "ичн", "ич", "оглы", "кызы", "уулу", "улы", "гызы"}
+	reLowerPatHint      = regexp.MustCompile(`(?:ович|евич|ильич|кузьмич|фомич|лукич|саввич|никитич|овн|евн|иничн|никитичн|саввичн|фоминичн|кузьминичн|лукиничн|оглы|кызы|уулу|улы|гызы)`)
 	nonPatronymicLower  = map[string]bool{
 		"кирпич": true, "кирпича": true, "кирпичу": true, "кирпичом": true, "кирпиче": true,
 		"москвич": true, "москвича": true, "москвичу": true, "москвичом": true, "москвиче": true,
 		"паралич": true, "паралича": true, "кулич": true, "кулича": true,
 		"царевна": true, "царевны": true, "королевна": true, "королевны": true,
-		"отлична": true, "обычна": true, "привычна": true, "логична": true,
-		"типична": true, "первична": true, "вторична": true, "публична": true,
-		"частична": true, "лична": true, "различна": true, "критична": true,
-		"практична": true, "технична": true, "аналогична": true, "динамична": true,
-		"статична": true, "идентична": true, "трагична": true, "комична": true,
-		"токсична": true, "экономична": true, "экологична": true, "драматична": true,
-		"романтична": true, "автоматична": true, "проблематична": true,
+	}
+	validIchnaPatStems = map[string]bool{
+		"никитичн": true, "саввичн": true, "фоминичн": true,
+		"кузьминичн": true, "лукиничн": true, "ильиничн": true,
 	}
 )
 
@@ -620,20 +623,37 @@ func hasLowercasePatronymicHint(text string) bool {
 	if text == "" {
 		return false
 	}
-	lower := strings.ToLower(text)
-	for _, hint := range lowercasePatHints {
-		if strings.Contains(lower, hint) {
-			return true
+	return reLowerPatHint.MatchString(strings.ToLower(text))
+}
+
+func isValidLowercasePatronymic(norm string) bool {
+	if nonPatronymicLower[norm] {
+		return false
+	}
+	// Guard -ичн* against short-form adjectives ("органична", "логична", "отлична"):
+	// only real Russian -ична/-инична patronymic stems are accepted in lowercase.
+	for _, end := range []string{"ична", "ичны", "ичне", "ичну", "ичной", "ичною"} {
+		if strings.HasSuffix(norm, end) {
+			if strings.HasSuffix(norm, "ин"+end) {
+				return hasMinRunes(strings.TrimSuffix(norm, "ин"+end), 2)
+			}
+			stem := strings.TrimSuffix(norm, end) + "ичн"
+			return validIchnaPatStems[stem]
 		}
 	}
-	return false
+	return true
 }
 
 func isStrictPatronymicEnd(norm string) bool {
+	if !isValidLowercasePatronymic(norm) {
+		return false
+	}
 	for _, suf := range []string{
 		"овича", "евича", "овичу", "евичу", "овичем", "евичем", "овиче", "евиче", "ович", "евич",
 		"овны", "евны", "овне", "евне", "овну", "евну", "овной", "евной", "овною", "евною", "овна", "евна",
 		"инична", "иничны", "иничне", "иничну", "иничной", "иничною",
+		"ична", "ичны", "ичне", "ичну", "ичной", "ичною",
+		"оглы", "кызы", "уулу", "улы", "гызы",
 	} {
 		if strings.HasSuffix(norm, suf) && hasMinRunes(strings.TrimSuffix(norm, suf), 2) {
 			return true
@@ -692,7 +712,7 @@ func findLowercaseFIOMatches(text string) [][2]int {
 		if fioStopWords[n1] || fioStopWords[n2] || isPersonRoleWord(w1) || isPersonRoleWord(w2) || isSalutationWord(w1) || isSalutationWord(w2) {
 			continue
 		}
-		if nonPatronymicLower[n2] {
+		if !isValidLowercasePatronymic(n2) {
 			continue
 		}
 		tc1 := titleCaseCyrillicText(w1)

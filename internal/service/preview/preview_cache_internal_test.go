@@ -39,12 +39,18 @@ func TestWRK186_CacheLifecycleAndInvalidation(t *testing.T) {
 	svc.mu.Lock()
 	len1 := len(svc.personCache)
 	path1 := svc.cachedPath
+	var origKey personIndexCacheKey
+	var origPtr *detector.PersonIndex
+	for k, v := range svc.personCache {
+		origKey = k
+		origPtr = v
+	}
 	svc.mu.Unlock()
-	if len1 != 1 || path1 != filepath.Clean(csvA) {
+	if len1 != 1 || path1 != filepath.Clean(csvA) || origPtr == nil {
 		t.Fatalf("expected 1 cached entry for csvA, got len=%d path=%q", len1, path1)
 	}
 
-	// 2. Category exclusion does NOT create a new cache entry (reuses existing key).
+	// 2. Category exclusion does NOT create a new cache entry (reuses exact same key & pointer).
 	if _, err := svc.GetSheetRowsWithOptions(ctx, csvA, "", 0, 10, "salt", domain.PreviewOptions{
 		FreeTextCols:       []int{2},
 		FreeTextExclusions: map[int][]string{2: {"DATE"}},
@@ -53,20 +59,22 @@ func TestWRK186_CacheLifecycleAndInvalidation(t *testing.T) {
 	}
 	svc.mu.Lock()
 	len2 := len(svc.personCache)
+	ptr2 := svc.personCache[origKey]
 	svc.mu.Unlock()
-	if len2 != 1 {
-		t.Fatalf("expected exclusion change to reuse cache entry (len=1), got len=%d", len2)
+	if len2 != 1 || ptr2 != origPtr {
+		t.Fatalf("expected exclusion change to reuse exact cache entry (len=1, same ptr), got len=%d samePtr=%v", len2, ptr2 == origPtr)
 	}
 
-	// 3. GetFreeTextCategories with matching column set reuses the exact same cache entry.
+	// 3. GetFreeTextCategories with matching column set reuses the exact same cache entry & pointer.
 	if _, err := svc.GetFreeTextCategories(ctx, csvA, "", 2); err != nil {
 		t.Fatal(err)
 	}
 	svc.mu.Lock()
 	len3 := len(svc.personCache)
+	ptr3 := svc.personCache[origKey]
 	svc.mu.Unlock()
-	if len3 != 1 {
-		t.Fatalf("expected GetFreeTextCategories to reuse cache entry (len=1), got len=%d", len3)
+	if len3 != 1 || ptr3 != origPtr {
+		t.Fatalf("expected GetFreeTextCategories to reuse exact cache entry (len=1, same ptr), got len=%d samePtr=%v", len3, ptr3 == origPtr)
 	}
 
 	// 4. Changing disabledCols creates a distinct cache key.
@@ -83,7 +91,7 @@ func TestWRK186_CacheLifecycleAndInvalidation(t *testing.T) {
 		t.Fatalf("expected disabledCols change to create separate cache entry (len=2), got len=%d", len4)
 	}
 
-	// 5. Modifying file size/mtime invalidates key (creates new entry).
+	// 5. Modifying file size/mtime evicts stale entries and builds a fresh entry (len=1, new pointer).
 	newTime := time.Now().Add(2 * time.Second)
 	if err := os.WriteFile(csvA, []byte(bodyA+"Иванов Пётр,Запись 2\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -96,9 +104,13 @@ func TestWRK186_CacheLifecycleAndInvalidation(t *testing.T) {
 	}
 	svc.mu.Lock()
 	len5 := len(svc.personCache)
+	var ptr5 *detector.PersonIndex
+	for _, v := range svc.personCache {
+		ptr5 = v
+	}
 	svc.mu.Unlock()
-	if len5 != 3 {
-		t.Fatalf("expected modified file to miss cache (len=3), got len=%d", len5)
+	if len5 != 1 || ptr5 == nil || ptr5 == origPtr {
+		t.Fatalf("expected modified file to evict stale entries and rebuild (len=1, new ptr), got len=%d samePtr=%v", len5, ptr5 == origPtr)
 	}
 
 	// 6. Switching to another file evicts the previous file's PII from memory.
@@ -132,13 +144,20 @@ func TestWRK186_CancelledAndFailedBuildsNotCached(t *testing.T) {
 		sheetName: "Sheet1",
 	}
 
-	// 1. Cancelled context build must not populate cache.
+	// 1. Cancelled context (both pre-cancelled and mid-execution) must not populate cache.
 	cCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := svc.getOrBuildPersonIndex(cCtx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
 		return detector.NewPersonIndex(), nil
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	midCtx, midCancel := context.WithCancel(context.Background())
+	if _, err := svc.getOrBuildPersonIndex(midCtx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
+		midCancel()
+		return detector.NewPersonIndex(), nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected mid-build context.Canceled, got %v", err)
 	}
 	svc.mu.Lock()
 	n1 := len(svc.personCache)

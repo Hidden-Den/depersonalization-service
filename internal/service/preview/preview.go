@@ -38,10 +38,12 @@ type personIndexCacheKey struct {
 
 // PreviewService provides row-level preview and dynamic pagination for tabular files.
 type PreviewService struct {
-	mu          sync.Mutex
-	cacheGen    uint64
-	cachedPath  string
-	personCache map[personIndexCacheKey]*detector.PersonIndex
+	mu                    sync.Mutex
+	cacheGen              uint64
+	cachedPath            string
+	cachedSize            int64
+	cachedModTimeUnixNano int64
+	personCache           map[personIndexCacheKey]*detector.PersonIndex
 }
 
 // New creates a new PreviewService instance.
@@ -58,18 +60,31 @@ func (s *PreviewService) ClearCache() {
 	s.mu.Lock()
 	s.cacheGen++
 	s.cachedPath = ""
+	s.cachedSize = 0
+	s.cachedModTimeUnixNano = 0
 	s.personCache = nil
 	s.mu.Unlock()
 }
 
-func (s *PreviewService) evictIfOtherPath(cleanPath string) {
-	if s == nil {
+func (s *PreviewService) isSameCachedFileLocked(cleanPath string, size, modNano int64) bool {
+	if s.cachedPath == "" {
+		return true
+	}
+	return s.cachedPath == cleanPath && s.cachedSize == size && s.cachedModTimeUnixNano == modNano
+}
+
+func (s *PreviewService) evictIfFileChanged(cleanPath string, stat os.FileInfo) {
+	if s == nil || stat == nil {
 		return
 	}
+	size := stat.Size()
+	modNano := stat.ModTime().UnixNano()
 	s.mu.Lock()
-	if s.cachedPath != "" && s.cachedPath != cleanPath {
+	if !s.isSameCachedFileLocked(cleanPath, size, modNano) {
 		s.cacheGen++
 		s.cachedPath = ""
+		s.cachedSize = 0
+		s.cachedModTimeUnixNano = 0
 		s.personCache = nil
 	}
 	s.mu.Unlock()
@@ -85,9 +100,11 @@ func (s *PreviewService) getOrBuildPersonIndex(
 	}
 
 	s.mu.Lock()
-	if s.cachedPath != "" && s.cachedPath != key.path {
+	if !s.isSameCachedFileLocked(key.path, key.size, key.modTimeUnixNano) {
 		s.cacheGen++
 		s.cachedPath = ""
+		s.cachedSize = 0
+		s.cachedModTimeUnixNano = 0
 		s.personCache = nil
 	}
 	if idx, ok := s.personCache[key]; ok {
@@ -106,11 +123,18 @@ func (s *PreviewService) getOrBuildPersonIndex(
 	}
 
 	s.mu.Lock()
-	if s.cacheGen == gen && (s.cachedPath == "" || s.cachedPath == key.path) {
-		if s.personCache == nil || len(s.personCache) >= maxPersonCachePerDoc {
+	if s.cacheGen == gen && s.isSameCachedFileLocked(key.path, key.size, key.modTimeUnixNano) {
+		if s.personCache == nil {
 			s.personCache = make(map[personIndexCacheKey]*detector.PersonIndex)
+		} else if _, exists := s.personCache[key]; !exists && len(s.personCache) >= maxPersonCachePerDoc {
+			for k := range s.personCache {
+				delete(s.personCache, k)
+				break
+			}
 		}
 		s.cachedPath = key.path
+		s.cachedSize = key.size
+		s.cachedModTimeUnixNano = key.modTimeUnixNano
 		s.personCache[key] = idx
 	}
 	s.mu.Unlock()
@@ -215,7 +239,7 @@ func (s *PreviewService) GetSheetRowsWithOptions(ctx context.Context, path, shee
 	}
 
 	exclusions := normalizeColumnExclusions(opts.FreeTextExclusions)
-	s.evictIfOtherPath(filepath.Clean(path))
+	s.evictIfFileChanged(filepath.Clean(path), stat)
 
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
@@ -955,7 +979,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		return nil, fmt.Errorf("%w: path is a directory", domain.ErrUnsupportedFormat)
 	}
 
-	s.evictIfOtherPath(filepath.Clean(path))
+	s.evictIfFileChanged(filepath.Clean(path), stat)
 
 	var personIdx *detector.PersonIndex
 	counts := make(map[string]int)
@@ -1045,7 +1069,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 			key := makePersonIndexCacheKey(path, stat, "", nil, colTypes)
 			personIdx, err = s.getOrBuildPersonIndex(ctx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
 				idx := detector.NewPersonIndex()
-				if err := scanCSVColumn(ctx, path, colIndex, idx, nil); err != nil {
+				if err := scanCSVColumn(ctx, path, colIndex, colTypes, idx, nil); err != nil {
 					return nil, err
 				}
 				return idx, nil
@@ -1054,7 +1078,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 				return nil, err
 			}
 		}
-		err = scanCSVColumn(ctx, path, colIndex, nil, countCell)
+		err = scanCSVColumn(ctx, path, colIndex, nil, nil, countCell)
 	case ".xlsx", ".xlsm", ".xltx", ".xltm":
 		resolvedSheet, baseCols, ok, resErr := resolveXLSXSheetAndCachedTypes(ctx, path, sheetName)
 		if resErr != nil {
@@ -1071,7 +1095,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 			key := makePersonIndexCacheKey(path, stat, resolvedSheet, nil, colTypes)
 			personIdx, err = s.getOrBuildPersonIndex(ctx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
 				idx := detector.NewPersonIndex()
-				if err := scanXLSXColumn(ctx, path, resolvedSheet, colIndex, idx, nil); err != nil {
+				if err := scanXLSXColumn(ctx, path, resolvedSheet, colIndex, colTypes, idx, nil); err != nil {
 					return nil, err
 				}
 				return idx, nil
@@ -1080,7 +1104,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 				return nil, err
 			}
 		}
-		err = scanXLSXColumn(ctx, path, resolvedSheet, colIndex, nil, countCell)
+		err = scanXLSXColumn(ctx, path, resolvedSheet, colIndex, nil, nil, countCell)
 	case ".xls":
 		hXLS := formats.NewXLSHandler(nil)
 		personIdx, err = indexViaStream(sheetName, func(oh func([]string, [][]string) error, or func([]string) error) error {
@@ -1146,7 +1170,7 @@ func resolveScanColumnTypes(headers []string, sample [][]string, dataStart int, 
 	return colTypes
 }
 
-func scanCSVColumn(ctx context.Context, path string, colIndex int, personIdx *detector.PersonIndex, fn func(string) error) error {
+func scanCSVColumn(ctx context.Context, path string, colIndex int, resolvedColTypes []formats.ColumnType, personIdx *detector.PersonIndex, fn func(string) error) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("failed to open csv file: %w", err)
@@ -1182,7 +1206,12 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, personIdx *de
 		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 	}
 	col0 := colIndex - 1
-	colTypes := resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
+	var colTypes []formats.ColumnType
+	if len(resolvedColTypes) > 0 {
+		colTypes = resolvedColTypes
+	} else {
+		colTypes = resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
+	}
 
 	for r := bounds.DataStartIdx; r < len(sample); r++ {
 		if ctx != nil && ctx.Err() != nil {
@@ -1217,7 +1246,7 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, personIdx *de
 	return nil
 }
 
-func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int, personIdx *detector.PersonIndex, fn func(string) error) error {
+func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int, resolvedColTypes []formats.ColumnType, personIdx *detector.PersonIndex, fn func(string) error) error {
 	xl, err := excelize.OpenFile(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xlsx file: %w", err)
@@ -1273,7 +1302,12 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 	}
 	col0 := colIndex - 1
-	colTypes := resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
+	var colTypes []formats.ColumnType
+	if len(resolvedColTypes) > 0 {
+		colTypes = resolvedColTypes
+	} else {
+		colTypes = resolveScanColumnTypes(headers, sample, bounds.DataStartIdx, col0)
+	}
 
 	for r := bounds.DataStartIdx; r < len(sample); r++ {
 		if ctx != nil && ctx.Err() != nil {

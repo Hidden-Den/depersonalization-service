@@ -319,8 +319,8 @@ func isUnknownSurnameCandidate(word string) bool {
 			}
 		}
 	}
-	// Do not pair two separate dictionary given names (e.g., "Анна Мария") unless the second is also a surname.
-	if isSingleFirstNameForm(word) && !IsDictSurnameForm(word) && !IsAmbiguousSurnameForm(word) {
+	// Do not pair two separate dictionary given names (e.g., "Анна Мария" or "Анна-Мария Иван") unless the second is also a surname.
+	if IsFirstNameForm(word) && !IsDictSurnameForm(word) && !IsAmbiguousSurnameForm(word) {
 		return false
 	}
 	return true

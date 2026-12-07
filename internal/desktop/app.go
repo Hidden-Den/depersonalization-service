@@ -123,9 +123,6 @@ func (a *DesktopApp) GetAppInfo() map[string]string {
 
 // InspectFile inspects the given file and returns its domain.FileInfo.
 func (a *DesktopApp) InspectFile(path string) (*domain.FileInfo, error) {
-	if a.prev != nil {
-		a.prev.ClearCache()
-	}
 	defer func() {
 		// Return heap pages of the finished heavy operation to the OS (FreeOSMemory forces a GC).
 		debug.FreeOSMemory()
@@ -134,7 +131,11 @@ func (a *DesktopApp) InspectFile(path string) (*domain.FileInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.insp.Inspect(ctx, path)
+	info, err := a.insp.Inspect(ctx, path)
+	if err == nil && a.prev != nil {
+		a.prev.ClearCache()
+	}
+	return info, err
 }
 
 // GetFileBase64 reads the file at path and returns its contents encoded as a base64 string.

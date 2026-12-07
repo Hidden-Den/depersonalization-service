@@ -54,8 +54,8 @@ func build26kXLSXFixture(t *testing.T) string {
 }
 
 func TestWRK186_Benchmark26kXLSX(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 26k XLSX benchmark in -short mode")
+	if testing.Short() || os.Getenv("RUN_WRK186_BENCH") != "1" {
+		t.Skip("skipping 26k XLSX benchmark (set RUN_WRK186_BENCH=1 to run)")
 	}
 
 	ctx := context.Background()
