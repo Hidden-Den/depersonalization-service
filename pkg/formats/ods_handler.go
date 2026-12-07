@@ -249,56 +249,19 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		}
 
 		headerRowIndex, headers := FindHeaderRow(sampleRows)
-		colTypes := ResolveColumnTypesWithSamples(headers, sampleRows[headerRowIndex+1:], options)
-		ApplyColumnModes(sheet.name, colTypes, options)
-		exclusions := FreeTextExclusions(sheet.name, options)
-
-		// Build map of disabled columns (1-based index)
-		disabledMap := make(map[int]bool)
-		hasSheetSpecific := false
-		if options != nil {
-			if bySheet, ok := options["disabled_columns_by_sheet"].(map[string][]int); ok && len(bySheet) > 0 {
-				if dList, found := bySheet[sheet.name]; found {
-					hasSheetSpecific = true
-					for _, colIdx := range dList {
-						disabledMap[colIdx] = true
-					}
-				}
-			} else if bySheetIntf, ok := options["disabled_columns_by_sheet"].(map[string]interface{}); ok && len(bySheetIntf) > 0 {
-				if sheetVal, found := bySheetIntf[sheet.name]; found {
-					hasSheetSpecific = true
-					if dList, ok := sheetVal.([]int); ok {
-						for _, colIdx := range dList {
-							disabledMap[colIdx] = true
-						}
-					} else if dInterface, ok := sheetVal.([]interface{}); ok {
-						for _, itm := range dInterface {
-							if n, ok := itm.(int); ok {
-								disabledMap[n] = true
-							} else if f, ok := itm.(float64); ok {
-								disabledMap[int(f)] = true
-							}
-						}
-					}
+		disabledMap := BuildDisabledMap(sheet.name, options)
+		colTypes, err := ResolveSheetColumnTypes(ctx, sheet.name, headers, sampleRows[headerRowIndex+1:], func(yield func([]string) bool) error {
+			for rIdx := sampleLimit; rIdx < len(sheet.rows); rIdx++ {
+				if !yield(rowToStrings(sheet.rows[rIdx])) {
+					break
 				}
 			}
-
-			if !hasSheetSpecific {
-				if dList, ok := options["disabled_columns"].([]int); ok {
-					for _, colIdx := range dList {
-						disabledMap[colIdx] = true
-					}
-				} else if dInterface, ok := options["disabled_columns"].([]interface{}); ok {
-					for _, itm := range dInterface {
-						if n, ok := itm.(int); ok {
-							disabledMap[n] = true
-						} else if f, ok := itm.(float64); ok {
-							disabledMap[int(f)] = true
-						}
-					}
-				}
-			}
+			return nil
+		}, options, disabledMap)
+		if err != nil {
+			return nil, err
 		}
+		exclusions := FreeTextExclusions(sheet.name, options)
 
 		var personIdx *detector.PersonIndex
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
@@ -966,30 +929,19 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 		}
 
 		headerRowIndex, headers := FindHeaderRow(sampleRows)
-		colTypes := ResolveColumnTypesWithSamples(headers, sampleRows[headerRowIndex+1:], options)
-		ApplyColumnModes(sheetName, colTypes, options)
-		exclusions := FreeTextExclusions(sheetName, options)
-
-		// Build map of disabled columns (1-based index)
-		disabledMap := make(map[int]bool)
-		hasSheetSpecific := false
-		if options != nil {
-			if bySheet, ok := options["disabled_columns_by_sheet"].(map[string][]int); ok && len(bySheet) > 0 {
-				if dList, found := bySheet[sheet.name]; found {
-					hasSheetSpecific = true
-					for _, colIdx := range dList {
-						disabledMap[colIdx] = true
-					}
+		disabledMap := BuildDisabledMap(sheetName, options)
+		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sampleRows[headerRowIndex+1:], func(yield func([]string) bool) error {
+			for rIdx := sampleLimit; rIdx < len(sheet.rows); rIdx++ {
+				if !yield(rowToStrings(sheet.rows[rIdx])) {
+					break
 				}
 			}
-			if !hasSheetSpecific {
-				if dList, ok := options["disabled_columns"].([]int); ok {
-					for _, colIdx := range dList {
-						disabledMap[colIdx] = true
-					}
-				}
-			}
+			return nil
+		}, options, disabledMap)
+		if err != nil {
+			return nil, err
 		}
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		sw, err := outFile.NewStreamWriter(sheetName)
 		if err != nil {

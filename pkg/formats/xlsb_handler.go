@@ -278,12 +278,31 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 		}
-		colTypes := ResolveColumnTypesWithSamples(headers, sample[headerRowIndex+1:], options)
-		ApplyColumnModes(sheetName, colTypes, options)
-		exclusions := FreeTextExclusions(sheetName, options)
-
-		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
+		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sample[headerRowIndex+1:], func(yield func([]string) bool) error {
+			if len(sample) < 40 {
+				return nil
+			}
+			rIdx := 0
+			for row := range sheet.Rows(false) {
+				rIdx++
+				if rIdx <= len(sample) {
+					continue
+				}
+				cols := make([]string, len(row))
+				for cIdx, cell := range row {
+					cols[cIdx] = sheet.FormatCell(cell)
+				}
+				if !yield(cols) {
+					break
+				}
+			}
+			return nil
+		}, options, disabledMap)
+		if err != nil {
+			return nil, err
+		}
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		var personIdx *detector.PersonIndex
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {

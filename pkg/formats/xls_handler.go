@@ -334,12 +334,20 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 		}
-		colTypes := ResolveColumnTypesWithSamples(headers, sample[headerRowIndex+1:], options)
-		ApplyColumnModes(sheetName, colTypes, options)
-		exclusions := FreeTextExclusions(sheetName, options)
-
-		// Build map of disabled columns (1-based index)
 		disabledMap := BuildDisabledMap(sheetName, options)
+		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sample[headerRowIndex+1:], func(yield func([]string) bool) error {
+			for r := len(sample); r < sheetRows; r++ {
+				row := safeGetXLSRow(sheet, r)
+				if !yield(getXLSRowValues(row)) {
+					break
+				}
+			}
+			return nil
+		}, options, disabledMap)
+		if err != nil {
+			return nil, err
+		}
+		exclusions := FreeTextExclusions(sheetName, options)
 
 		var personIdx *detector.PersonIndex
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
