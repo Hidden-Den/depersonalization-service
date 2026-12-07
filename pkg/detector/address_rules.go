@@ -81,8 +81,10 @@ var (
 	reAddrPrStreet       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])[Пп]р\.\s+[А-ЯЁ]`)
 	reAddrHouseUnit      = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:д\.|д|дом|кв\.|кв|квартира|корп\.|корп|корпус|стр\.|стр|строение|оф\.|офис|пом\.|помещение)\s*\d`)
 	reAddrDottedMarker   = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:г\.|гор\.|город|ул\.|улица|д\.|дом|кв\.|квартира|корп\.|корпус|стр\.|строение|обл\.|область|пер\.|переулок|пр-т|пр-кт|проспект|проезд|ш\.|шоссе|наб\.|набережная|б-р|бульвар|с\.|село|дер\.|деревня|пос\.|поселок|посёлок|респ\.|республика|край|район|аллея|тупик|линия|квартал)(?:$|[^\p{L}\p{N}_])`)
-	reAddrTrailingNumber = regexp.MustCompile(`\d+[а-яёА-ЯЁ]?(?:[-/]\d+[а-яёА-ЯЁ]?)?$`)
-	reAddrFollowBadUnit  = regexp.MustCompile(`(?i)^\s*(?:январ[ья]|феврал[ья]|март[а]?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]|руб|коп|тыс|млн|млрд|г\.|года|год\b|шт|экз|%|чел)`)
+	reAddrTrailingNumber     = regexp.MustCompile(`\d+[а-яёА-ЯЁ]?(?:[-/]\d+[а-яёА-ЯЁ]?)?$`)
+	reAddrTrailingFourDigits = regexp.MustCompile(`(?:^|[^\d])\d{4}$`)
+	reAddrFollowBadUnit      = regexp.MustCompile(`(?i)^\s*(?:(?:январ[ья]|феврал[ья]|март[а]?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]|год(?:а)?|руб\.?|коп\.?|тыс\.?|млн\.?|млрд\.?|шт\.?|экз\.?|чел\.?)(?:$|[^\p{L}\p{N}_])|%)`)
+	reAddrFollowYearG        = regexp.MustCompile(`(?i)^\s*г\.(?:$|[^\p{L}\p{N}_])`)
 )
 
 func isAddressContextValid(text string, start, end int, val string) bool {
@@ -95,8 +97,13 @@ func isAddressContextValid(text string, start, end int, val string) bool {
 			if len(rest) > 1 && (rest[0] == '.' || rest[0] == '/') && unicode.IsDigit(rune(rest[1])) {
 				return false
 			}
-			if reAddrFollowBadUnit.MatchString(rest) {
-				return false
+			if !hasAddressHousingMarker(trimmed) {
+				if reAddrFollowBadUnit.MatchString(rest) {
+					return false
+				}
+				if reAddrFollowYearG.MatchString(rest) && reAddrTrailingFourDigits.MatchString(trimmed) {
+					return false
+				}
 			}
 		}
 	}

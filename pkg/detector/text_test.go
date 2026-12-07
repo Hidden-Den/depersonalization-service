@@ -328,7 +328,7 @@ func TestCubicReviewFixes_TextAndRoles(t *testing.T) {
 		{"explicit_dom_dotted_date", "ул. Ленина, д. 12.05.2024", "12.05.2024"},
 		{"bare_slash_date", "ул. Ленина, 12/05/2024", "12/05/2024"},
 		{"explicit_dom_slash_date", "ул. Ленина, д. 12/05/2024", "12/05/2024"},
-		{"explicit_dom_money", "ул. Ленина, д. 15 руб.", ""},
+		{"bare_money", "ул. Ленина, 15 руб.", ""},
 	}
 	for _, tc := range addrDateCases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -13,6 +13,15 @@ func hasMatchTypeAndValue(matches []TextMatch, typ EntityType, val string) bool 
 	return false
 }
 
+func hasMatchType(matches []TextMatch, typ EntityType) bool {
+	for _, m := range matches {
+		if m.EntityType == typ {
+			return true
+		}
+	}
+	return false
+}
+
 func TestWRK188_AdjacentExclusions(t *testing.T) {
 	t.Run("spec_section_2_table", func(t *testing.T) {
 		pos := []struct {
@@ -116,6 +125,145 @@ func TestWRK188_AdjacentExclusions(t *testing.T) {
 					t.Errorf("FindTextMatches(%q) = %+v, want no matches", tc.input, got)
 				}
 			})
+		}
+	})
+}
+
+func TestWRK189_AddressAndDateLeaks(t *testing.T) {
+	t.Run("spec_section_3_addresses", func(t *testing.T) {
+		got1 := FindTextMatches("живёт ул. Ленина, д. 5 г. Москва")
+		if !hasMatchType(got1, EntityAddress) {
+			t.Errorf("expected ADDRESS for 'живёт ул. Ленина, д. 5 г. Москва', got %+v", got1)
+		} else {
+			for _, m := range got1 {
+				if m.EntityType == EntityAddress && len(m.Value) < len("ул. Ленина, д. 5") {
+					t.Errorf("expected ADDRESS at least 'ул. Ленина, д. 5', got %q", m.Value)
+				}
+			}
+		}
+
+		for _, tc := range []struct {
+			input string
+			want  string
+		}{
+			{"ул. Ленина, д. 5 Штольц открыл", "ул. Ленина, д. 5"},
+			{"ул. Ленина, д. 5 Майя звонила", "ул. Ленина, д. 5"},
+		} {
+			got := FindTextMatches(tc.input)
+			if !hasMatchTypeAndValue(got, EntityAddress, tc.want) {
+				t.Errorf("FindTextMatches(%q) = %+v, want ADDRESS %q", tc.input, got, tc.want)
+			}
+		}
+
+		if got := FindTextMatches("ул. Ленина, 12 марта"); hasMatchType(got, EntityAddress) {
+			t.Errorf("expected no ADDRESS for 'ул. Ленина, 12 марта', got %+v", got)
+		}
+	})
+
+	t.Run("spec_section_4_dates", func(t *testing.T) {
+		pos := []struct {
+			input string
+			want  string
+		}{
+			{"Дата 05.05.1987г. указана в анкете", "05.05.1987"},
+			{"Иванов И.И., 05.05.1987г.р., принят", "05.05.1987"},
+			{"Подписано 5 мая 1987г. в Москве", "5 мая 1987"},
+			{"Дата выдачи 05-05-1987", "05-05-1987"},
+			{"Клиент родился 5.5.87 в Туле", "5.5.87"},
+			{"дата рождения 5.5.87", "5.5.87"},
+			{"д.р. 5.5.87", "5.5.87"},
+		}
+		for _, tc := range pos {
+			got := FindTextMatches(tc.input)
+			if !hasMatchTypeAndValue(got, EntityDate, tc.want) {
+				t.Errorf("FindTextMatches(%q) = %+v, want DATE %q", tc.input, got, tc.want)
+			}
+		}
+
+		neg := []string{
+			"версия 1.12.10.20",
+			"пункт 5.5.87 регламента",
+			"несуществующая дата 31.02.1987г.",
+			"несуществующая 32-05-1987",
+		}
+		for _, input := range neg {
+			got := FindTextMatches(input)
+			if hasMatchType(got, EntityDate) {
+				t.Errorf("FindTextMatches(%q) = %+v, want no DATE", input, got)
+			}
+		}
+	})
+
+	t.Run("synthetic_positives_15plus", func(t *testing.T) {
+		addrPos := []struct {
+			input string
+			want  string
+		}{
+			{"ул. Мира, дом 5 Штольц проверил", "ул. Мира, дом 5"},
+			{"пр. Победы, д. 10 Майя проживает", "пр. Победы, д. 10"},
+			{"ул. Садовая, д. 7, кв. 12 Человек зашёл", "ул. Садовая, д. 7, кв. 12"},
+			{"пер. Тихий, д. 3 Экземпляр передан", "пер. Тихий, д. 3"},
+			{"ул. Новая, д. 12 рубрика закрыта", "ул. Новая, д. 12"},
+			{"ул. Лесная, д. 8 копейка к копейке", "ул. Лесная, д. 8"},
+			{"ул. Кирова, д. 2005 года постройки", "ул. Кирова, д. 2005"},
+			{"ул. Гоголя, 15 Штольц заметил", "ул. Гоголя, 15"},
+			{"ул. Чехова, 24 Майя зашла", "ул. Чехова, 24"},
+			{"ул. Пушкина, 9 г. Тверь", "ул. Пушкина, 9"},
+		}
+		for _, tc := range addrPos {
+			got := FindTextMatches(tc.input)
+			if !hasMatchTypeAndValue(got, EntityAddress, tc.want) {
+				t.Errorf("FindTextMatches(%q) = %+v, want ADDRESS %q", tc.input, got, tc.want)
+			}
+		}
+
+		datePos := []struct {
+			input string
+			want  string
+		}{
+			{"рождён 12.11.1992г.", "12.11.1992"},
+			{"15.08.1980г.р. паспорт", "15.08.1980"},
+			{"1 января 2001г. вступил", "1 января 2001"},
+			{"29-02-2024 высокосный год", "29-02-2024"},
+			{"1-5-1999 короткий день и месяц", "1-5-1999"},
+			{"родилась 1.9.91 в Казани", "1.9.91"},
+			{"г.р. 9.12.88", "9.12.88"},
+		}
+		for _, tc := range datePos {
+			got := FindTextMatches(tc.input)
+			if !hasMatchTypeAndValue(got, EntityDate, tc.want) {
+				t.Errorf("FindTextMatches(%q) = %+v, want DATE %q", tc.input, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("synthetic_negatives_10plus", func(t *testing.T) {
+		addrNeg := []string{
+			"ул. Ленина, 12 мая",
+			"ул. Мира, 5 шт",
+			"ул. Мира, 5 чел",
+			"ул. Садовая, 100 руб",
+			"ул. Новая, 2024 г.",
+			"ул. Новая, 2024 года",
+		}
+		for _, input := range addrNeg {
+			if got := FindTextMatches(input); hasMatchType(got, EntityAddress) {
+				t.Errorf("FindTextMatches(%q) = %+v, want no ADDRESS", input, got)
+			}
+		}
+
+		dateNeg := []string{
+			"релиз 2.4.18",
+			"раздел 3.1.12 инструкции",
+			"код 12-05-2024-01",
+			"30-02-2024 не бывает",
+			"родился 30.2.87",
+			"05.05.1987года без точки",
+		}
+		for _, input := range dateNeg {
+			if got := FindTextMatches(input); hasMatchType(got, EntityDate) {
+				t.Errorf("FindTextMatches(%q) = %+v, want no DATE", input, got)
+			}
 		}
 	})
 }

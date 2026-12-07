@@ -64,7 +64,7 @@ var contextWords = map[EntityType]ContextWordSet{
 		Negative: NonPIINumberExclusionWords,
 	},
 	EntityDate: {
-		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р."},
+		Positive: []string{"родился", "родилась", "дата рождения", "д.р.", "г.р.", "род."},
 	},
 	EntityCard: {
 		Positive: []string{"карта", "р/с", "расчетный счет", "лицевой счет", "корр. счет"},
