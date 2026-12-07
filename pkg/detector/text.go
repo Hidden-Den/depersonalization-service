@@ -491,6 +491,7 @@ func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool 
 
 func findScoredCandidates(text string, disabled map[string]bool, collectSignals bool) []scoredCandidate {
 	var cands []scoredCandidate
+	pre := newTextPrefilter(text)
 
 	addIndexMatches := func(indexes [][2]int, entityType EntityType, validateFn func(string) bool, spec ruleScoreSpec) {
 		if isEntityTypeDisabled(disabled, entityType) {
@@ -593,9 +594,14 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 		if isEntityTypeDisabled(disabled, entityType) {
 			return
 		}
-		rawIndexes := re.FindAllStringSubmatchIndex(text, -1)
+		if !pre.mayMatch(re, entityType) {
+			return
+		}
+		var rawIndexes [][]int
 		if entityType == EntityAddress {
 			rawIndexes = findAddressIndexes(re, text)
+		} else {
+			rawIndexes = re.FindAllStringSubmatchIndex(text, -1)
 		}
 		spans := make([][2]int, 0, len(rawIndexes))
 		for _, loc := range rawIndexes {
@@ -735,13 +741,17 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 
 	// 6.6. Network identifiers (IPv4, IPv6, MAC)
 	netSpec := ruleScoreSpec{base: 0.80, ruleSig: "rule:net_id"}
-	addIndexMatches(findIPv4Indexes(text), EntityNetID, nil, netSpec)
-	addIndexMatches(findIPv6Indexes(text), EntityNetID, nil, netSpec)
-	addIndexMatches(findMACIndexes(text), EntityNetID, nil, netSpec)
+	if !isEntityTypeDisabled(disabled, EntityNetID) {
+		addIndexMatches(findIPv4Indexes(text), EntityNetID, nil, netSpec)
+		addIndexMatches(findIPv6Indexes(text), EntityNetID, nil, netSpec)
+		addIndexMatches(findMACIndexes(text), EntityNetID, nil, netSpec)
+	}
 
 	// 6.7. Messenger & social network accounts
 	addRegexMatches(ReAccountURL, 1, EntityAccount, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:account_url"})
-	addIndexMatches(findAccountAtIndexes(text), EntityAccount, nil, ruleScoreSpec{base: 0.90, ruleSig: "rule:account_at"})
+	if !isEntityTypeDisabled(disabled, EntityAccount) {
+		addIndexMatches(findAccountAtIndexes(text), EntityAccount, nil, ruleScoreSpec{base: 0.90, ruleSig: "rule:account_at"})
+	}
 
 	// 7. Address
 	addRegexMatches(ReAddressPostal, 1, EntityAddress, IsAddressValid, ruleScoreSpec{base: 0.87, ruleSig: "rule:address_format"})
@@ -750,8 +760,10 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 
 	// 7.5. Special categories
 	specialSpec := ruleScoreSpec{base: 0.90, ruleSig: "rule:special_med"}
-	addIndexMatches(findDiagnosisIndexes(text), EntitySpecial, nil, specialSpec)
-	addIndexMatches(findICD10Indexes(text), EntitySpecial, nil, specialSpec)
+	if !isEntityTypeDisabled(disabled, EntitySpecial) {
+		addIndexMatches(findDiagnosisIndexes(text), EntitySpecial, nil, specialSpec)
+		addIndexMatches(findICD10Indexes(text), EntitySpecial, nil, specialSpec)
+	}
 
 	// 8. FIO
 	scoreFIOWindow := func(val string) float64 {

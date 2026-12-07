@@ -585,7 +585,6 @@ func IsCapsFIOInitialsValid(s string) bool {
 
 var (
 	reLowerCyrillicWord = regexp.MustCompile(`[а-яё]{2,}(?:-[а-яё]{2,})?`)
-	reLowerPatHint      = regexp.MustCompile(`(?:ович|евич|ильич|кузьмич|фомич|лукич|саввич|никитич|овн|евн|иничн|никитичн|саввичн|фоминичн|кузьминичн|лукиничн|оглы|кызы|уулу|улы|гызы)`)
 	nonPatronymicLower  = map[string]bool{
 		"кирпич": true, "кирпича": true, "кирпичу": true, "кирпичом": true, "кирпиче": true,
 		"москвич": true, "москвича": true, "москвичу": true, "москвичом": true, "москвиче": true,
@@ -623,7 +622,7 @@ func hasLowercasePatronymicHint(text string) bool {
 	if text == "" {
 		return false
 	}
-	return reLowerPatHint.MatchString(strings.ToLower(text))
+	return containsAny(strings.ToLower(text), lowerPatHints)
 }
 
 func isValidLowercasePatronymic(norm string) bool {
