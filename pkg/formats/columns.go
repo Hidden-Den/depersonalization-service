@@ -576,7 +576,7 @@ func isSampleObviouslyNotPersonName(s string) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
 	orgExactMarkers := map[string]bool{
-		"пао": true, "ооо": true, "зао": true, "ао": true,
+		"пао": true, "ооо": true, "зао": true, "ао": true, "оао": true,
 		"филиал": true, "отдел": true, "департамент": true, "управление": true,
 		"группа": true, "бюро": true, "служба": true, "участок": true,
 		"цех": true, "дирекция": true, "сегмент": true, "блок": true,
@@ -584,16 +584,20 @@ func isSampleObviouslyNotPersonName(s string) bool {
 		"руководитель": true, "специалист": true, "инженер": true, "менеджер": true, "директор": true,
 	}
 	orgStemMarkers := []string{"структурн", "штатн", "должност"}
-	statusExactMarkers := map[string]bool{
-		"действует": true, "активен": true, "закрыт": true, "завершен": true,
-		"согласован": true, "отклонен": true, "черновик": true, "архив": true,
-		"аннулирован": true, "расторгнут": true,
+	statusStemMarkers := []string{
+		"действу", "актив", "закрыт", "завершен", "согласован",
+		"отклонен", "черновик", "архив", "аннулирован", "расторгнут",
 	}
 	for _, w := range words {
-		if orgExactMarkers[w] || statusExactMarkers[w] {
+		if orgExactMarkers[w] {
 			return true
 		}
 		for _, stem := range orgStemMarkers {
+			if strings.HasPrefix(w, stem) {
+				return true
+			}
+		}
+		for _, stem := range statusStemMarkers {
 			if strings.HasPrefix(w, stem) {
 				return true
 			}

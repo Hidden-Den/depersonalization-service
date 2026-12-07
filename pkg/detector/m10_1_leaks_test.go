@@ -274,3 +274,18 @@ func TestPreM7Comparison_Plus7PhoneNotSNILS(t *testing.T) {
 		t.Fatalf("FindTextMatches(\"+79998887766\") = %+v, want PHONE \"+79998887766\"", got)
 	}
 }
+
+func TestCubicFixes_M10_1_Detector(t *testing.T) {
+	if got := FindTextMatches("+791-612-345 11"); !hasMatchTypeAndValue(got, EntityPhone, "+791-612-345 11") {
+		t.Errorf("expected formatted +7 phone not overridden by SNILS, got %+v", got)
+	}
+	if got := FindTextMatches("город. 5.5.87"); hasMatchType(got, EntityDate) {
+		t.Errorf("expected 'город.' not to trigger birth-date context for 5.5.87, got %+v", got)
+	}
+	if got := FindTextMatches("код 12-05-2024.1"); hasMatchType(got, EntityDate) {
+		t.Errorf("expected '12-05-2024.1' not to match DATE, got %+v", got)
+	}
+	if got := FindTextMatches("ул. Ленина, д. 15 руб."); !hasMatchTypeAndValue(got, EntityAddress, "ул. Ленина, д. 15") {
+		t.Errorf("expected ADDRESS for explicit house + руб., got %+v", got)
+	}
+}

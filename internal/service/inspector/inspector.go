@@ -203,7 +203,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 					if errors.Is(readErr, io.EOF) {
 						return nil
 					}
-					return nil
+					return fmt.Errorf("failed to read csv row: %w", readErr)
 				}
 				if !yield(rec) {
 					return nil
@@ -275,7 +275,10 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 		}
 		record, err := csvReader.Read()
 		if err != nil {
-			break
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("failed to read csv row: %w", err)
 		}
 		rowCount++
 		if needsPersonIdx {
@@ -396,7 +399,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *excelize.File, she
 				}
 				cols, colErr := scanIter.Columns()
 				if colErr != nil {
-					break
+					return fmt.Errorf("failed to read row %d from sheet %s: %w", rIdx, sheetName, colErr)
 				}
 				if !yield(cols) {
 					break
@@ -624,56 +627,6 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}, nil
 }
 
-var errStopDeepScan = errors.New("stop deep scan")
-
-func resolveSheetTypesViaStream(
-	ctx context.Context,
-	path, sheetName string,
-	sampleRows [][]string,
-	streamFn func(onHeader func([]string, [][]string) error, onRow func([]string) error) error,
-) ([]formats.ColumnType, error) {
-	if len(sampleRows) == 0 {
-		return nil, nil
-	}
-	if cached, ok := formats.GetCachedSheetColumnTypes(path, sheetName); ok {
-		return cached, nil
-	}
-	bounds := formats.DetectHeaderBounds(sampleRows, nil)
-	headers := formats.BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
-	if len(headers) > 0 {
-		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
-	}
-	var sampleData [][]string
-	if bounds.DataStartIdx < len(sampleRows) {
-		sampleData = sampleRows[bounds.DataStartIdx:]
-	}
-	colTypes, err := formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
-		seenSample := 0
-		sErr := streamFn(
-			func(_ []string, _ [][]string) error { return nil },
-			func(row []string) error {
-				seenSample++
-				if seenSample <= len(sampleData) {
-					return nil
-				}
-				if !yield(row) {
-					return errStopDeepScan
-				}
-				return nil
-			},
-		)
-		if errors.Is(sErr, errStopDeepScan) {
-			return nil
-		}
-		return sErr
-	}, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	formats.SetCachedSheetColumnTypes(path, sheetName, colTypes)
-	return colTypes, nil
-}
-
 func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, resolvedColTypes []formats.ColumnType, anon *anonymizer.Anonymizer) domain.SheetInfo {
 	if len(sampleRows) == 0 {
 		return domain.SheetInfo{
@@ -791,7 +744,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := resolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, file, stat.Size(), s.Name, oh, or)
 		})
 		if err != nil {
@@ -846,7 +799,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := resolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {
@@ -901,7 +854,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := resolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {

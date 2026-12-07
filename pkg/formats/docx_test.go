@@ -1252,9 +1252,16 @@ func TestWRK193_DOCXHiddenDataSanitization(t *testing.T) {
 	}
 
 	// Properties, authors, and hyperlink URLs must NOT be in depmap; delText MUST be in depmap and restore!
+	nonRestorableHidden := []string{
+		"Смирнов", "Кузнецов", "Орлов", "Соколова", "СекретТех", "Шаблон_HR",
+		"hidden-mail@example.com", "instr-mail@example.com", "asmirnov@secret.example",
+		"base@secret.example", "+79169998877", "+79167776655", "СА", "КС", "Петров",
+	}
 	for _, val := range dm.Mapping {
-		if strings.Contains(val, "Смирнов") || strings.Contains(val, "hidden-mail@example.com") || strings.Contains(val, "+79169998877") {
-			t.Errorf("metadata/author/link unexpectedly recorded in depmap: %q", val)
+		for _, h := range nonRestorableHidden {
+			if strings.Contains(val, h) {
+				t.Errorf("metadata/author/link %q unexpectedly recorded in depmap: %q", h, val)
+			}
 		}
 	}
 
@@ -1298,7 +1305,15 @@ func TestWRK193_DOCXHiddenDataSanitization(t *testing.T) {
 			b, _ := io.ReadAll(rc)
 			_ = rc.Close()
 			if !strings.Contains(string(b), "mailto:hidden-mail@example.com") || !strings.Contains(string(b), "tel:+79169998877") {
-				t.Errorf("expected mailto: and tel: preserved when EMAIL/PHONE disabled, got:\n%s", string(b))
+				t.Errorf("expected mailto: and tel: preserved in rels when EMAIL/PHONE disabled, got:\n%s", string(b))
+			}
+		}
+		if f.Name == "word/document.xml" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if !strings.Contains(string(b), "mailto:instr-mail@example.com") || !strings.Contains(string(b), "tel:+79167776655") {
+				t.Errorf("expected mailto: and tel: preserved in instrText when EMAIL/PHONE disabled, got:\n%s", string(b))
 			}
 		}
 	}

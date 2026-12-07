@@ -75,6 +75,7 @@ var (
 	reINNPosCue            = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(инн|inn)(?:$|[^\p{L}\p{N}_])`)
 	rePassportPosCue       = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(паспорт[а-я]*|удостовер[а-я]*|сери[яию]|выдан[а-я]*)(?:$|[^\p{L}\p{N}_])`)
 	rePhonePosCue          = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(тел(?:ефон)?|моб(?:ильный)?|факс|сот(?:овый)?|phone|tel)(?:$|[^\p{L}\p{N}_])`)
+	reDatePosCue           = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(родился|родилась|дата[ \t]+рождения|д\.р\.|г\.р\.|род\.)`)
 	reAdjacentExclTail     = regexp.MustCompile(`^(?:[ \t:№]+|(?:[ \t:№]*номер(?:[ \t:№]+|$)))*$`)
 	reAdjacentExclPhoneNum = regexp.MustCompile(`(?:№|(?:^|[^\p{L}\p{N}_])номер(?:$|[^\p{L}\p{N}_]))`)
 )
@@ -224,6 +225,8 @@ func evaluateContextForEntity(t EntityType, text string, start int) (posCtx, neg
 	case EntityPhone:
 		posCtx = matchContextWordBefore(win, rePhonePosCue, 1, 40)
 		negCtx = matchAdjacentExclusionBefore(win, t)
+	case EntityDate:
+		posCtx = matchContextWordBefore(win, reDatePosCue, 1, 40)
 	default:
 		if cw, ok := contextWords[t]; ok {
 			for _, w := range cw.Positive {

@@ -142,21 +142,12 @@ func isDateYearSuffixAfter(text string, end int) bool {
 }
 
 func isDateContextValid(text string, start, end int, val string) bool {
-	// Reject dotted version/section sequences such as "1.12.10.20" or "12.05.24.1".
-	if len(val) > 0 && val[0] >= '0' && val[0] <= '9' && strings.Contains(val, ".") {
-		if start > 0 && text[start-1] == '.' {
+	// Reject dotted version/section sequences such as "1.12.10.20", "12.05.24.1", or "12-05-2024.1".
+	if len(val) > 0 && val[0] >= '0' && val[0] <= '9' && (strings.Contains(val, ".") || strings.Contains(val, "-")) {
+		if start > 0 && (text[start-1] == '.' || text[start-1] == '-') {
 			return false
 		}
-		if end < len(text) && text[end] == '.' && end+1 < len(text) && text[end+1] >= '0' && text[end+1] <= '9' {
-			return false
-		}
-	}
-	// Reject dash-separated codes such as "12-05-2024-01".
-	if len(val) > 0 && val[0] >= '0' && val[0] <= '9' && strings.Contains(val, "-") {
-		if start > 0 && text[start-1] == '-' {
-			return false
-		}
-		if end < len(text) && text[end] == '-' && end+1 < len(text) && text[end+1] >= '0' && text[end+1] <= '9' {
+		if end < len(text) && (text[end] == '.' || text[end] == '-') && end+1 < len(text) && text[end+1] >= '0' && text[end+1] <= '9' {
 			return false
 		}
 	}

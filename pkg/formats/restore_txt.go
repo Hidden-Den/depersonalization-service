@@ -23,7 +23,7 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 		return 0, errors.New("depmap cannot be nil")
 	}
 
-	src, err := newTXTStreamSource(r)
+	src, err := newTXTStreamSourceWithMode(r, false)
 	if err != nil {
 		return 0, err
 	}

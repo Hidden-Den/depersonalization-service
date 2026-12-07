@@ -40,7 +40,7 @@ func indexTXTReader(ctx context.Context, r io.Reader) (*detector.PersonIndex, er
 }
 
 func buildTXTPersonIndexAndReset(ctx context.Context, r io.Reader, buildIdx bool) (io.Reader, *detector.PersonIndex, error) {
-	src, err := newTXTStreamSource(r)
+	src, err := newTXTStreamSourceWithMode(r, buildIdx)
 	if err != nil {
 		return nil, nil, err
 	}

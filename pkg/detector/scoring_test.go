@@ -50,6 +50,9 @@ func TestWRK174_ScoringSignalsAndPriorities(t *testing.T) {
 	})
 
 	t.Run("long_inn_account_not_phone", func(t *testing.T) {
+		if got := FindTextMatches("счёт 77070838931"); len(got) != 1 || got[0].EntityType != EntityPhone {
+			t.Errorf("expected PHONE for bare 'счёт 77070838931' per M10.1 spec, got %+v", got)
+		}
 		cands := FindTextCandidates("счёт № 77070838931", nil)
 		var phoneCand *Candidate
 		for i := range cands {

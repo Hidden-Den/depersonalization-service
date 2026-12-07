@@ -2,6 +2,8 @@ package formats
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -47,30 +49,37 @@ func shouldScanCellForPII(v string) bool {
 	return true
 }
 
+func hasModeForCol(raw interface{}, col1Based int) bool {
+	colStr := strconv.Itoa(col1Based)
+	switch m := raw.(type) {
+	case map[int]string:
+		return strings.TrimSpace(m[col1Based]) != ""
+	case map[string]string:
+		return strings.TrimSpace(m[colStr]) != ""
+	case map[string]interface{}:
+		if v, ok := m[colStr].(string); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func hasExplicitColumnOverride(sheetName string, headers []string, colIdx int, options map[string]interface{}) bool {
 	if options == nil || colIdx < 0 || colIdx >= len(headers) {
 		return false
 	}
 	col1Based := colIdx + 1
 	if bySheet, ok := options["column_modes_by_sheet"].(map[string]map[int]string); ok && len(bySheet) > 0 {
-		if m, found := bySheet[sheetName]; found {
-			if mode, exists := m[col1Based]; exists && mode != "" {
-				return true
-			}
-		}
-	} else if bySheetIntf, ok := options["column_modes_by_sheet"].(map[string]interface{}); ok && len(bySheetIntf) > 0 {
-		if sheetVal, found := bySheetIntf[sheetName]; found {
-			if m, ok := sheetVal.(map[int]string); ok {
-				if mode, exists := m[col1Based]; exists && mode != "" {
-					return true
-				}
-			}
-		}
-	}
-	if m, ok := options["column_modes"].(map[int]string); ok {
-		if mode, exists := m[col1Based]; exists && mode != "" {
+		if m, found := bySheet[sheetName]; found && hasModeForCol(m, col1Based) {
 			return true
 		}
+	} else if bySheetIntf, ok := options["column_modes_by_sheet"].(map[string]interface{}); ok && len(bySheetIntf) > 0 {
+		if sheetVal, found := bySheetIntf[sheetName]; found && hasModeForCol(sheetVal, col1Based) {
+			return true
+		}
+	}
+	if hasModeForCol(options["column_modes"], col1Based) {
+		return true
 	}
 	rawH := headers[colIdx]
 	h := strings.TrimPrefix(rawH, "\ufeff")
@@ -224,5 +233,56 @@ func ResolveSheetColumnTypes(
 	}
 
 	ApplyColumnModes(sheetName, colTypes, options)
+	return colTypes, nil
+}
+
+var errStopSheetTypeScan = errors.New("stop sheet type scan")
+
+// ResolveSheetTypesViaStream resolves and caches column types for stream-based formats (XLS, XLSB, ODS).
+func ResolveSheetTypesViaStream(
+	ctx context.Context,
+	path, sheetName string,
+	sampleRows [][]string,
+	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+) ([]ColumnType, error) {
+	if cached, ok := GetCachedSheetColumnTypes(path, sheetName); ok {
+		return cached, nil
+	}
+	if len(sampleRows) == 0 {
+		return nil, nil
+	}
+	bounds := DetectHeaderBounds(sampleRows, nil)
+	headers := BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
+	if len(headers) > 0 {
+		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+	var sampleData [][]string
+	if bounds.DataStartIdx < len(sampleRows) {
+		sampleData = sampleRows[bounds.DataStartIdx:]
+	}
+	colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
+		seenSample := 0
+		sErr := streamFn(
+			func(_ []string, _ [][]string) error { return nil },
+			func(row []string) error {
+				seenSample++
+				if seenSample <= len(sampleData) {
+					return nil
+				}
+				if !yield(row) {
+					return errStopSheetTypeScan
+				}
+				return nil
+			},
+		)
+		if errors.Is(sErr, errStopSheetTypeScan) {
+			return nil
+		}
+		return sErr
+	}, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	SetCachedSheetColumnTypes(path, sheetName, colTypes)
 	return colTypes, nil
 }

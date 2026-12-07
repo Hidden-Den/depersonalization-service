@@ -528,7 +528,7 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 				}
 			}
 
-			if entityType == EntitySNILS && spec.ruleSig == "rule:snils_digits" && start > 0 && text[start-1] == '+' {
+			if entityType == EntitySNILS && start > 0 && text[start-1] == '+' {
 				continue
 			}
 			if !(IsBoundaryAfter(text, end) || (entityType == EntityDate && isDateYearSuffixAfter(text, end))) {

@@ -1,6 +1,9 @@
 package formats
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,7 +13,7 @@ const sheetTypesCacheMaxEntries = 32
 
 type sheetTypesCacheKey struct {
 	path      string
-	modTimeNs int64
+	sha256Hex string
 	size      int64
 	sheetName string
 }
@@ -29,13 +32,22 @@ func makeSheetTypesCacheKey(path, sheetName string) (sheetTypesCacheKey, bool) {
 	if path == "" {
 		return sheetTypesCacheKey{}, false
 	}
-	stat, err := os.Stat(path)
+	f, err := os.Open(path)
 	if err != nil {
+		return sheetTypesCacheKey{}, false
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		return sheetTypesCacheKey{}, false
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
 		return sheetTypesCacheKey{}, false
 	}
 	return sheetTypesCacheKey{
 		path:      filepath.Clean(path),
-		modTimeNs: stat.ModTime().UnixNano(),
+		sha256Hex: hex.EncodeToString(h.Sum(nil)),
 		size:      stat.Size(),
 		sheetName: sheetName,
 	}, true

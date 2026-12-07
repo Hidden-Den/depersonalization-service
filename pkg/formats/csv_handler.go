@@ -155,6 +155,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	}
 
 	var extraScannedRows [][]string
+	var extraScannedBytes int64
 	usedIter := false
 	colTypes, err := ResolveSheetColumnTypes(ctx, "", headers, initialRows[headerIdx+1:], func(yield func([]string) bool) error {
 		usedIter = true
@@ -167,6 +168,12 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				return fmt.Errorf("failed to read csv rows: %w", readErr)
 			}
 			if rs == nil {
+				for _, cell := range rec {
+					extraScannedBytes += int64(len(cell))
+				}
+				if extraScannedBytes > maxTXTIndexBufferBytes {
+					return fmt.Errorf("non-seekable csv stream exceeds %d-byte limit during column scan", maxTXTIndexBufferBytes)
+				}
 				extraScannedRows = append(extraScannedRows, rec)
 			}
 			if !yield(rec) {

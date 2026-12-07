@@ -494,56 +494,6 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 	return result, nil
 }
 
-var errStopDeepScan = errors.New("stop deep scan")
-
-func resolveSheetColTypesForStream(
-	ctx context.Context,
-	path, sheetName string,
-	sampleRows [][]string,
-	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
-) ([]formats.ColumnType, error) {
-	if cached, ok := formats.GetCachedSheetColumnTypes(path, sheetName); ok {
-		return cached, nil
-	}
-	if len(sampleRows) == 0 {
-		return nil, nil
-	}
-	bounds := formats.DetectHeaderBounds(sampleRows, nil)
-	headers := formats.BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
-	if len(headers) > 0 {
-		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
-	}
-	var sampleData [][]string
-	if bounds.DataStartIdx < len(sampleRows) {
-		sampleData = sampleRows[bounds.DataStartIdx:]
-	}
-	colTypes, err := formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
-		seenSample := 0
-		sErr := streamFn(
-			func(_ []string, _ [][]string) error { return nil },
-			func(row []string) error {
-				seenSample++
-				if seenSample <= len(sampleData) {
-					return nil
-				}
-				if !yield(row) {
-					return errStopDeepScan
-				}
-				return nil
-			},
-		)
-		if errors.Is(sErr, errStopDeepScan) {
-			return nil
-		}
-		return sErr
-	}, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	formats.SetCachedSheetColumnTypes(path, sheetName, colTypes)
-	return colTypes, nil
-}
-
 func buildFullSheetPersonIndex(
 	ctx context.Context,
 	sheetName string,
@@ -618,7 +568,7 @@ func getXLSRowsForSheet(ctx context.Context, path, targetSheet string, offset, l
 	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
 		return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
 	}
-	colTypes, err := resolveSheetColTypesForStream(ctx, path, sheetName, samples[sheetName], streamFn)
+	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
 	if err != nil {
 		return nil, err
 	}
@@ -658,7 +608,7 @@ func getXLSBRowsForSheet(ctx context.Context, path, targetSheet string, offset, 
 	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
 		return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
 	}
-	colTypes, err := resolveSheetColTypesForStream(ctx, path, sheetName, samples[sheetName], streamFn)
+	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
 	if err != nil {
 		return nil, err
 	}
@@ -709,7 +659,7 @@ func getODSRowsForSheet(ctx context.Context, path, targetSheet string, offset, l
 	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
 		return handler.ForEachSheetDataRow(ctx, f, stat.Size(), sheetName, onHeader, onRow)
 	}
-	colTypes, err := resolveSheetColTypesForStream(ctx, path, sheetName, samples[sheetName], streamFn)
+	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
 	if err != nil {
 		return nil, err
 	}

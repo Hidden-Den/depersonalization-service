@@ -92,14 +92,14 @@ type docxParsedPart struct {
 	paras  []docxParagraph
 }
 
-func loadDOCXParts(ctx context.Context, files []*zip.File, keepData bool) ([]docxParsedPart, error) {
+func loadDOCXParts(ctx context.Context, files []*zip.File, keepData bool) ([]docxParsedPart, int64, error) {
 	parts := make([]docxParsedPart, 0, len(files))
 	remainingXML := maxArchiveTotalXMLBytes
 	for _, f := range files {
 		if ctx != nil {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, 0, ctx.Err()
 			default:
 			}
 		}
@@ -108,16 +108,16 @@ func loadDOCXParts(ctx context.Context, files []*zip.File, keepData bool) ([]doc
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
+			return nil, 0, fmt.Errorf("failed to open %s: %w", f.Name, err)
 		}
 		data, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingXML, f.Name)
 		_ = rc.Close()
 		if err != nil {
-			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
+			return nil, 0, fmt.Errorf("failed to read %s: %w", f.Name, err)
 		}
 		blocks, err := parseDocxXML(data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse %s: %w", f.Name, err)
+			return nil, 0, fmt.Errorf("failed to parse %s: %w", f.Name, err)
 		}
 		paras := extractParagraphsFromBlocks(blocks)
 		var storedData []byte
@@ -131,7 +131,7 @@ func loadDOCXParts(ctx context.Context, files []*zip.File, keepData bool) ([]doc
 			paras:  paras,
 		})
 	}
-	return parts, nil
+	return parts, remainingXML, nil
 }
 
 func buildDOCXPersonIndex(parts []docxParsedPart) *detector.PersonIndex {
@@ -829,7 +829,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 		return oi < oj
 	})
 
-	parts, err := loadDOCXParts(context.Background(), docxFiles, false)
+	parts, _, err := loadDOCXParts(context.Background(), docxFiles, false)
 	if err != nil {
 		return 0, nil, nil, nil, nil, err
 	}
@@ -1066,7 +1066,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 	updatedXMLs := make(map[string][]byte)
 
-	parts, err := loadDOCXParts(ctx, zr.File, true)
+	parts, remainingExtraXML, err := loadDOCXParts(ctx, zr.File, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1202,8 +1202,12 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 	stripEmail := !disabledTypes["EMAIL"]
 	stripPhone := !disabledTypes["PHONE"]
-	remainingExtraXML := maxArchiveTotalXMLBytes
 	for _, f := range zr.File {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
 		if _, ok := updatedXMLs[f.Name]; ok {
 			continue
 		}
