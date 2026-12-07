@@ -493,6 +493,7 @@ func getCSVRows(ctx context.Context, path string, offset, limit int, salt string
 
 	return result, nil
 }
+
 var errStopDeepScan = errors.New("stop deep scan")
 
 func resolveSheetColTypesForStream(
