@@ -23,7 +23,16 @@ func RestoreTXT(ctx context.Context, r io.Reader, w io.Writer, dm *depmap.DepMap
 		return 0, errors.New("depmap cannot be nil")
 	}
 
-	scanner := bufio.NewScanner(r)
+	src, err := newTXTStreamSource(r)
+	if err != nil {
+		return 0, err
+	}
+	decodedReader, err := src.openReader()
+	if err != nil {
+		return 0, err
+	}
+
+	scanner := bufio.NewScanner(decodedReader)
 	scanner.Buffer(make([]byte, 64*1024), maxTXTLineBytes)
 	writer := bufio.NewWriter(w)
 	defer writer.Flush()
