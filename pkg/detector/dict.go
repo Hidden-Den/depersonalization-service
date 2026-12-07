@@ -14,6 +14,7 @@ var dictFS embed.FS
 var (
 	namesOnce             sync.Once
 	firstNameForms        map[string]struct{}
+	ambiguousFirstNameForms map[string]struct{}
 	givenFormToBase       map[string]string
 	maleGivenSet          map[string]struct{}
 	femaleGivenSet        map[string]struct{}
@@ -23,9 +24,14 @@ var (
 	femaleGivenNames      []string
 )
 
+var ambiguousFirstNameBases = []string{
+	"вера", "надежда", "любовь", "роман", "лев", "роза", "лилия", "марта", "слава",
+}
+
 func ensureNamesLoaded() {
 	namesOnce.Do(func() {
 		firstNameForms = make(map[string]struct{}, 2800)
+		ambiguousFirstNameForms = make(map[string]struct{}, 64)
 		givenFormToBase = make(map[string]string, 2800)
 		maleGivenSet = make(map[string]struct{}, 640)
 		femaleGivenSet = make(map[string]struct{}, 512)
@@ -49,6 +55,19 @@ func ensureNamesLoaded() {
 					givenFormToBase[f] = n
 				}
 			})
+		}
+
+		for _, base := range ambiguousFirstNameBases {
+			if _, ok := maleGivenSet[base]; ok {
+				appendMaleNameDeclensions(base, func(f string) {
+					ambiguousFirstNameForms[f] = struct{}{}
+				})
+			}
+			if _, ok := femaleGivenSet[base]; ok {
+				appendFemaleNameDeclensions(base, func(f string) {
+					ambiguousFirstNameForms[f] = struct{}{}
+				})
+			}
 		}
 
 		dictSurnameForms = loadSurnameDict("dict/surnames.txt", 48000)

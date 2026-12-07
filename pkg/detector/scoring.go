@@ -399,7 +399,7 @@ func analyzeFIOCandidateSignals(val string) (dictName, dictSur, ambigSur bool) {
 		if clean == "" || strings.Contains(clean, ".") {
 			continue
 		}
-		if hasAllCapsCyrillicWord(clean) {
+		if hasAllCapsCyrillicWord(clean) || isLowercaseCyrillicWord(clean) {
 			clean = titleCaseCyrillicText(clean)
 		}
 		isName := IsFirstNameForm(clean)

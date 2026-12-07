@@ -576,3 +576,152 @@ func IsCapsFIOInitialsValid(s string) bool {
 	}
 	return IsSurnameOrAmbiguousForm(tcSurname)
 }
+
+var (
+	reLowerCyrillicWord = regexp.MustCompile(`[а-яё]{2,}(?:-[а-яё]{2,})?`)
+	lowercasePatHints   = []string{"ович", "евич", "овн", "евн", "ичн", "ич", "оглы", "кызы", "уулу", "улы", "гызы"}
+	nonPatronymicLower  = map[string]bool{
+		"кирпич": true, "кирпича": true, "кирпичу": true, "кирпичом": true, "кирпиче": true,
+		"москвич": true, "москвича": true, "москвичу": true, "москвичом": true, "москвиче": true,
+		"паралич": true, "паралича": true, "кулич": true, "кулича": true,
+		"царевна": true, "царевны": true, "королевна": true, "королевны": true,
+		"отлична": true, "обычна": true, "привычна": true, "логична": true,
+		"типична": true, "первична": true, "вторична": true, "публична": true,
+		"частична": true, "лична": true, "различна": true, "критична": true,
+		"практична": true, "технична": true, "аналогична": true, "динамична": true,
+		"статична": true, "идентична": true, "трагична": true, "комична": true,
+		"токсична": true, "экономична": true, "экологична": true, "драматична": true,
+		"романтична": true, "автоматична": true, "проблематична": true,
+	}
+)
+
+func isLowercaseCyrillicWord(w string) bool {
+	if w == "" {
+		return false
+	}
+	parts := strings.Split(w, "-")
+	if len(parts) > 2 {
+		return false
+	}
+	for _, p := range parts {
+		if utf8.RuneCountInString(p) < 2 {
+			return false
+		}
+		for _, r := range p {
+			if !unicode.Is(unicode.Cyrillic, r) || !unicode.IsLower(r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hasLowercasePatronymicHint(text string) bool {
+	if text == "" {
+		return false
+	}
+	lower := strings.ToLower(text)
+	for _, hint := range lowercasePatHints {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
+}
+
+func isStrictPatronymicEnd(norm string) bool {
+	for _, suf := range []string{
+		"овича", "евича", "овичу", "евичу", "овичем", "евичем", "овиче", "евиче", "ович", "евич",
+		"овны", "евны", "овне", "евне", "овну", "евну", "овной", "евной", "овною", "евною", "овна", "евна",
+		"инична", "иничны", "иничне", "иничну", "иничной", "иничною",
+	} {
+		if strings.HasSuffix(norm, suf) && hasMinRunes(strings.TrimSuffix(norm, suf), 2) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLowercaseSurnameCandidate(lowerWord string) bool {
+	norm := normalizeYo(lowerWord)
+	if fioStopWords[norm] || unknownSurnameStopWords[norm] || isPersonRoleWord(lowerWord) || isSalutationWord(lowerWord) || isLikelyVerbOrGreetingPrefix(lowerWord) {
+		return false
+	}
+	if _, blocked := possessiveCommonNouns[norm]; blocked {
+		return false
+	}
+	tc := titleCaseCyrillicText(lowerWord)
+	return IsSurnameForm(tc)
+}
+
+// findLowercaseFIOMatches detects 2-3 word all-lowercase FIOs containing a dictionary given name
+// and a patronymic (with an optional adjacent surname before or after).
+func findLowercaseFIOMatches(text string) [][2]int {
+	if !hasLowercasePatronymicHint(text) {
+		return nil
+	}
+	rawLocs := reLowerCyrillicWord.FindAllStringIndex(text, -1)
+	if len(rawLocs) < 2 {
+		return nil
+	}
+	words := make([][2]int, 0, len(rawLocs))
+	for _, loc := range rawLocs {
+		if isBoundaryBefore(text, loc[0]) && IsBoundaryAfter(text, loc[1]) {
+			words = append(words, [2]int{loc[0], loc[1]})
+		}
+	}
+	if len(words) < 2 {
+		return nil
+	}
+
+	ensureNamesLoaded()
+	var out [][2]int
+	lastEnd := -1
+	for i := 0; i < len(words)-1; i++ {
+		if words[i][0] < lastEnd {
+			continue
+		}
+		if !isHorizontalSpace(text[words[i][1]:words[i+1][0]]) {
+			continue
+		}
+		w1 := text[words[i][0]:words[i][1]]
+		w2 := text[words[i+1][0]:words[i+1][1]]
+		n1 := normalizeYo(w1)
+		n2 := normalizeYo(w2)
+
+		if fioStopWords[n1] || fioStopWords[n2] || isPersonRoleWord(w1) || isPersonRoleWord(w2) || isSalutationWord(w1) || isSalutationWord(w2) {
+			continue
+		}
+		if nonPatronymicLower[n2] {
+			continue
+		}
+		tc1 := titleCaseCyrillicText(w1)
+		tc2 := titleCaseCyrillicText(w2)
+		if !IsFirstNameForm(tc1) || !IsPatronymicForm(tc2) {
+			continue
+		}
+		if _, amb := ambiguousFirstNameForms[n1]; amb && !isStrictPatronymicEnd(n2) {
+			continue
+		}
+
+		start, end := words[i][0], words[i+1][1]
+		if i > 0 && words[i-1][0] >= lastEnd && isHorizontalSpace(text[words[i-1][1]:words[i][0]]) {
+			prev := text[words[i-1][0]:words[i-1][1]]
+			if isLowercaseSurnameCandidate(prev) {
+				start = words[i-1][0]
+				out = append(out, [2]int{start, end})
+				lastEnd = end
+				continue
+			}
+		}
+		if i+2 < len(words) && isHorizontalSpace(text[words[i+1][1]:words[i+2][0]]) {
+			next := text[words[i+2][0]:words[i+2][1]]
+			if isLowercaseSurnameCandidate(next) {
+				end = words[i+2][1]
+			}
+		}
+		out = append(out, [2]int{start, end})
+		lastEnd = end
+	}
+	return out
+}

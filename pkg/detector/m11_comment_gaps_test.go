@@ -122,3 +122,130 @@ func TestWRK184_CommaLessAddresses(t *testing.T) {
 		}
 	})
 }
+
+func TestWRK185_RareSurnameDoubleNameLowercase(t *testing.T) {
+	t.Run("spec_section_3_positives", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			input string
+			want  string
+		}{
+			{"rare_surname", "звонила Анна Штольц", "Анна Штольц"},
+			{"double_given_name", "Анна-Мария Иванова пришла", "Анна-Мария Иванова"},
+			{"lowercase_full_fio", "иванов иван иванович звонил", "иванов иван иванович"},
+			{"lowercase_inflected_fio", "спросить у ахметзяновой гульнары ильдаровны", "ахметзяновой гульнары ильдаровны"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				matches := FindTextMatches(tc.input)
+				if !hasMatchTypeAndValue(matches, EntityFIO, tc.want) {
+					t.Errorf("FindTextMatches(%q) = %+v, want FIO %q", tc.input, matches, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("spec_section_3_negatives", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			input string
+		}{
+			{"ambiguous_vera_nadezhda", "Вера в успех и надежда на лучшее"},
+			{"ambiguous_roman_book", "Роман Война и мир"},
+			{"role_generalny_director", "Генеральный Директор подписал приказ"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				matches := FindTextMatches(tc.input)
+				if hasMatchType(matches, EntityFIO) {
+					t.Errorf("FindTextMatches(%q) = %+v, want no FIO", tc.input, matches)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic_positives_15plus", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			input string
+			want  string
+		}{
+			{"rare_keller_first_last", "приходил Максим Келлер вчера", "Максим Келлер"},
+			{"rare_keller_last_first", "Келлер Максим подписал акт", "Келлер Максим"},
+			{"rare_bauer_genitive", "передать для Ольги Бауэр документы", "Ольги Бауэр"},
+			{"rare_weber", "согласовано с Дмитрием Вебером или Дмитрий Вебер", "Дмитрий Вебер"},
+			{"rare_kruger", "Елена Крюгер отправила письмо", "Елена Крюгер"},
+			{"rare_shultz_last_first", "Шульц Андрей уточнил детали", "Шульц Андрей"},
+			{"rare_muller", "Татьяна Мюллер ответила на запрос", "Татьяна Мюллер"},
+			{"rare_lange", "Никита Ланге приехал в офис", "Никита Ланге"},
+			{"double_name_moro", "Пётр-Павел Моро оформил заявку", "Пётр-Павел Моро"},
+			{"double_name_mariya_vik", "Мария-Виктория Смирнова согласовала", "Мария-Виктория Смирнова"},
+			{"double_name_full_pat", "Петрова Анна-Мария Сергеевна принята", "Петрова Анна-Мария Сергеевна"},
+			{"double_name_genitive", "справка для Анны-Марии Волковой готова", "Анны-Марии Волковой"},
+			{"double_name_elena_mariya", "Елена-Мария Петрова звонила", "Елена-Мария Петрова"},
+			{"lowercase_sergey_kuznetsov", "сергей александрович кузнецов ответил", "сергей александрович кузнецов"},
+			{"lowercase_elena_pat", "позвонить елене викторовне завтра", "елене викторовне"},
+			{"lowercase_petrov_dative", "передать петрову алексею николаевичу", "петрову алексею николаевичу"},
+			{"lowercase_smirnova_dative", "отправлено марии сергеевне смирновой", "марии сергеевне смирновой"},
+			{"lowercase_olga_petrovna", "ольга петровна звонила утром", "ольга петровна"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				matches := FindTextMatches(tc.input)
+				if !hasMatchTypeAndValue(matches, EntityFIO, tc.want) {
+					t.Errorf("FindTextMatches(%q) = %+v, want FIO %q", tc.input, matches, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic_negatives_15plus", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			input string
+		}{
+			{"ambiguous_vera_pobeda", "Вера Победа вдохновляет людей"},
+			{"ambiguous_nadezhda_future", "Надежда Будущего в наших руках"},
+			{"ambiguous_lyubov_zemnaya", "Любовь Земная в стихах"},
+			{"ambiguous_roman_master", "Роман Мастер и Маргарита"},
+			{"ambiguous_roza_chaynaya", "Роза Чайная на столе"},
+			{"geo_anna_moskva", "Анна Москва посетила"},
+			{"org_ivan_gazprom", "Иван Газпром выбрал"},
+			{"org_olga_sberbank", "Ольга Сбербанк открыла счёт"},
+			{"org_dmitry_yandex", "Дмитрий Яндекс использует"},
+			{"org_elena_rostelekom", "Елена Ростелеком подключила"},
+			{"org_sergey_ministry", "Сергей Министерство посетил"},
+			{"org_anna_ozon", "Анна Озон выбрала для заказа"},
+			{"org_kirill_vtb", "Кирилл ВТБ выбрал"},
+			{"geo_natalya_peterburg", "Наталья Петербург любит"},
+			{"stop_alexey_russia", "Алексей Россия победит"},
+			{"stop_tatyana_dept", "Татьяна Департамент возглавила"},
+			{"verb_ivan_proshu", "Иван Прошу ответить"},
+			{"lowercase_no_pat_ivan_petrov", "иван петров звонил сегодня"},
+			{"lowercase_no_pat_anna_ivanova", "анна иванова пришла вовремя"},
+			{"lowercase_false_pat_kirpich", "иван кирпич принес на стройку"},
+			{"lowercase_false_pat_otlichna", "вера отлична от сомнения"},
+			{"hyphen_non_name", "Анна-Директор подписала документ"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				matches := FindTextMatches(tc.input)
+				if hasMatchType(matches, EntityFIO) {
+					t.Errorf("FindTextMatches(%q) = %+v, want no FIO", tc.input, matches)
+				}
+			})
+		}
+	})
+
+	t.Run("person_index_lowercase_coref", func(t *testing.T) {
+		idx := NewPersonIndex()
+		idx.AddText("иванов иван иванович звонил")
+		if idx.Len() == 0 {
+			t.Fatalf("expected PersonIndex to index lowercase FIO anchor")
+		}
+		matches := FindTextMatchesInContext("перезвонить иванову по заявке", nil, idx)
+		if !hasMatchTypeAndValue(matches, EntityFIO, "иванову") {
+			t.Errorf("expected lowercase coreference match 'иванову', got %+v", matches)
+		}
+	})
+}

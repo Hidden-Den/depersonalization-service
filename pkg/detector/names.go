@@ -171,14 +171,159 @@ func isCapitalizedPart(s string) bool {
 	return true
 }
 
-// IsFirstNameForm reports whether word is a capitalized case form of a known Russian given name.
-func IsFirstNameForm(word string) bool {
+func isSingleFirstNameForm(word string) bool {
 	if !isCapitalizedPart(word) {
 		return false
 	}
 	ensureNamesLoaded()
 	_, ok := firstNameForms[normalizeYo(word)]
 	return ok
+}
+
+// IsFirstNameForm reports whether word is a capitalized case form of a known Russian given name,
+// including hyphenated double given names where both parts are dictionary given names.
+func IsFirstNameForm(word string) bool {
+	if strings.Contains(word, "-") {
+		parts := strings.Split(word, "-")
+		if len(parts) != 2 {
+			return false
+		}
+		return isSingleFirstNameForm(parts[0]) && isSingleFirstNameForm(parts[1])
+	}
+	return isSingleFirstNameForm(word)
+}
+
+func isUnambiguousFirstNameForm(word string) bool {
+	if !IsFirstNameForm(word) {
+		return false
+	}
+	if strings.Contains(word, "-") {
+		return true
+	}
+	_, amb := ambiguousFirstNameForms[normalizeYo(word)]
+	return !amb
+}
+
+var unknownSurnameStopWords = map[string]bool{
+	"россия": true, "россии": true, "россию": true, "россией": true,
+	"москва": true, "москвы": true, "москве": true, "москву": true, "москвой": true,
+	"петербург": true, "петербурга": true, "петербурге": true,
+	"казань": true, "казани": true, "самара": true, "самары": true,
+	"новосибирск": true, "новосибирска": true, "екатеринбург": true, "екатеринбурга": true,
+	"сочи": true, "крым": true, "крыма": true, "сибирь": true, "сибири": true,
+	"урал": true, "урала": true, "европа": true, "европы": true, "азия": true, "америка": true,
+	"китай": true, "китая": true, "германия": true, "германии": true, "франция": true,
+	"беларусь": true, "казахстан": true, "узбекистан": true, "армения": true, "грузия": true,
+	"газпром": true, "газпрома": true, "сбербанк": true, "сбербанка": true, "сбер": true, "сбера": true,
+	"яндекс": true, "яндекса": true, "втб": true, "озон": true, "озона": true,
+	"вайлдберриз": true, "альфа": true, "росатом": true, "росатома": true,
+	"ростех": true, "ростеха": true, "ростелеком": true, "ростелекома": true,
+	"ржд": true, "лукойл": true, "лукойла": true, "роснефть": true, "роснефти": true,
+	"магнит": true, "магнита": true, "лента": true, "ленты": true,
+	"мтс": true, "билайн": true, "билайна": true, "мегафон": true, "мегафона": true,
+	"авито": true, "вконтакте": true, "телеграм": true, "телеграма": true,
+	"министерство": true, "министерства": true, "департамент": true, "департамента": true,
+	"управление": true, "управления": true, "комитет": true, "комитета": true,
+	"отдел": true, "отдела": true, "филиал": true, "филиала": true,
+	"институт": true, "института": true, "университет": true, "университета": true,
+	"академия": true, "академии": true, "компания": true, "компании": true,
+	"организация": true, "организации": true, "предприятие": true, "предприятия": true,
+	"банк": true, "банка": true, "фонд": true, "фонда": true,
+	"центр": true, "центра": true, "сервис": true, "сервиса": true,
+	"группа": true, "холдинг": true, "корпорация": true, "агентство": true,
+	"служба": true, "администрация": true, "правительство": true, "дума": true, "думы": true,
+	"суд": true, "суда": true, "прокуратура": true, "полиция": true,
+	"январь": true, "января": true, "февраль": true, "февраля": true,
+	"март": true, "марта": true, "апрель": true, "апреля": true,
+	"май": true, "мая": true, "июнь": true, "июня": true, "июль": true, "июля": true,
+	"август": true, "августа": true, "сентябрь": true, "сентября": true,
+	"октябрь": true, "октября": true, "ноябрь": true, "ноября": true, "декабрь": true, "декабря": true,
+	"понедельник": true, "вторник": true, "среда": true, "четверг": true,
+	"пятница": true, "суббота": true, "воскресенье": true,
+	"привет": true, "здравствуйте": true, "спасибо": true, "пожалуйста": true,
+	"добрый": true, "добрая": true, "доброе": true, "коллеги": true, "друзья": true,
+	"победа": true, "успех": true, "будущее": true, "будущего": true,
+	"война": true, "мир": true, "мастер": true, "маргарита": true, "земная": true,
+	"чайная": true, "весна": true, "лето": true, "осень": true, "зима": true,
+	"зимой": true, "весной": true, "летом": true, "осенью": true,
+	"утром": true, "днем": true, "вечером": true, "ночью": true,
+	"заявка": true, "заявки": true, "заявке": true, "заявку": true,
+	"заявление": true, "заявления": true, "обращение": true, "жалоба": true,
+	"запрос": true, "запроса": true, "отчет": true, "отчета": true,
+	"справка": true, "справки": true, "анкета": true, "письмо": true,
+	"документ": true, "документа": true, "приказ": true, "решение": true,
+	"список": true, "реестр": true, "таблица": true, "договор": true,
+	"акт": true, "счет": true, "заказ": true, "тикет": true,
+	"накладная": true, "комментарий": true, "примечание": true,
+	"вопрос": true, "ответ": true, "основание": true, "причина": true, "результат": true,
+	"только": true, "далеко": true, "близко": true, "рядом": true, "вместе": true,
+	"очень": true, "просто": true, "сейчас": true, "вчера": true, "сегодня": true, "завтра": true,
+	"скоро": true, "давно": true, "поздно": true, "рано": true, "много": true, "мало": true,
+	"всегда": true, "никогда": true, "иногда": true, "часто": true, "редко": true,
+	"быстро": true, "медленно": true, "хорошо": true, "плохо": true, "верно": true, "точно": true,
+	"можно": true, "нужно": true, "надо": true, "нельзя": true, "потом": true,
+	"вообще": true, "конечно": true, "наверное": true, "кажется": true, "возможно": true,
+	"обязательно": true, "необходимо": true, "достаточно": true, "слишком": true, "совсем": true,
+	"почти": true, "даже": true, "если": true, "хотя": true, "когда": true, "пока": true, "чтобы": true,
+	"потому": true, "откуда": true, "куда": true, "зачем": true, "почему": true, "сколько": true,
+	"какой": true, "какая": true, "какое": true, "какие": true,
+	"который": true, "которая": true, "которое": true, "которые": true,
+	"каждый": true, "каждая": true, "каждое": true, "любой": true, "любая": true, "любое": true,
+	"другой": true, "другая": true, "другое": true, "новый": true, "новая": true, "новое": true,
+	"старый": true, "старая": true, "старое": true, "первый": true, "первая": true, "первое": true,
+	"второй": true, "вторая": true, "второе": true, "третий": true, "третья": true, "третье": true,
+	"последний": true, "последняя": true, "следующий": true, "следующая": true,
+	"данный": true, "данная": true, "данное": true, "указанный": true, "указанная": true,
+	"настоящий": true, "настоящая": true, "текущий": true, "текущая": true,
+	"общий": true, "общая": true, "главный": true, "главная": true,
+	"основной": true, "основная": true, "важный": true, "важная": true,
+	"полный": true, "полная": true, "большой": true, "большая": true,
+}
+
+func isUnknownSurnameCandidate(word string) bool {
+	if !hasMinRunes(word, 3) {
+		return false
+	}
+	ensureNamesLoaded()
+	for _, part := range strings.Split(word, "-") {
+		if !isCapitalizedPart(part) {
+			return false
+		}
+		normPart := normalizeYo(part)
+		if fioStopWords[normPart] || unknownSurnameStopWords[normPart] {
+			return false
+		}
+		if isPersonRoleWord(part) || isSalutationWord(part) {
+			return false
+		}
+	}
+	norm := normalizeYo(word)
+	if _, blocked := surnameStoplist[norm]; blocked {
+		return false
+	}
+	if _, blocked := possessiveCommonNouns[norm]; blocked {
+		return false
+	}
+	upper := strings.ToUpper(word)
+	if nonFIOKeywords[upper] || addressAbbreviations[upper] || upperAcronyms[upper] {
+		return false
+	}
+	if isLikelyVerbOrGreetingPrefix(word) {
+		return false
+	}
+	for _, end := range adjSurnameEndings {
+		if strings.HasSuffix(norm, end) {
+			stem := strings.TrimSuffix(norm, end)
+			if isBlockedAdjStem(stem) {
+				return false
+			}
+		}
+	}
+	// Do not pair two separate dictionary given names (e.g., "Анна Мария") unless the second is also a surname.
+	if isSingleFirstNameForm(word) && !IsDictSurnameForm(word) && !IsAmbiguousSurnameForm(word) {
+		return false
+	}
+	return true
 }
 
 // surnameStoplist lists capitalized non-surname words (toponyms, organizations, ordinals, adjectives)
@@ -420,8 +565,12 @@ func IsNameSurnameValid(s string) bool {
 	}
 	switch len(parts) {
 	case 2:
-		return (IsFirstNameForm(parts[0]) && IsSurnameOrAmbiguousForm(parts[1])) ||
-			(IsSurnameOrAmbiguousForm(parts[0]) && IsFirstNameForm(parts[1]))
+		if (IsFirstNameForm(parts[0]) && IsSurnameOrAmbiguousForm(parts[1])) ||
+			(IsSurnameOrAmbiguousForm(parts[0]) && IsFirstNameForm(parts[1])) {
+			return true
+		}
+		return (isUnambiguousFirstNameForm(parts[0]) && isUnknownSurnameCandidate(parts[1])) ||
+			(isUnknownSurnameCandidate(parts[0]) && isUnambiguousFirstNameForm(parts[1]))
 	case 3:
 		// Фамилия Имя Отчество or Имя Отчество Фамилия
 		return (IsSurnameOrAmbiguousForm(parts[0]) && IsFirstNameForm(parts[1]) && isPatronymicForm(parts[2])) ||

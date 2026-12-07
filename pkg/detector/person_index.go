@@ -87,9 +87,9 @@ var fioIndexDisabledMap = map[string]bool{
 	string(EntitySpecial):  true,
 }
 
-func hasUpperCyrillic(s string) bool {
+func hasCyrillic(s string) bool {
 	for _, r := range s {
-		if (r >= 'А' && r <= 'Я') || r == 'Ё' {
+		if (r >= 'А' && r <= 'Я') || (r >= 'а' && r <= 'я') || r == 'Ё' || r == 'ё' {
 			return true
 		}
 	}
@@ -112,7 +112,7 @@ func hasAtLeastTwoUpperCyrillic(s string) bool {
 // AddText runs the first pass on text and indexes FIO matches with confidence Score >= 0.8.
 // Safe on nil receiver.
 func (idx *PersonIndex) AddText(text string) {
-	if idx == nil || !hasAtLeastTwoUpperCyrillic(text) {
+	if idx == nil || (!hasAtLeastTwoUpperCyrillic(text) && !hasLowercasePatronymicHint(text)) {
 		return
 	}
 	idx.ensureInit()
@@ -267,7 +267,7 @@ func normalizeFIOAnchorWord(w string) string {
 	if clean == "" {
 		return ""
 	}
-	if hasAllCapsCyrillicWord(clean) {
+	if hasAllCapsCyrillicWord(clean) || isLowercaseCyrillicWord(clean) {
 		clean = titleCaseCyrillicText(clean)
 	}
 	return clean
@@ -673,7 +673,7 @@ func buildPatronymicForms(raw string) []string {
 }
 
 var (
-	rePersonWord = regexp.MustCompile(`(?:[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?|[А-ЯЁ]{2,}(?:-[А-ЯЁ]{2,})?)`)
+	rePersonWord = regexp.MustCompile(`(?:[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?|[А-ЯЁ]{2,}(?:-[А-ЯЁ]{2,})?|[а-яё]{2,}(?:-[а-яё]{2,})?)`)
 	postGeoNouns = map[string]bool{
 		"улица": true, "улицы": true, "улице": true, "улицу": true, "улицей": true, "ул": true,
 		"проспект": true, "проспекта": true, "проспекту": true, "пр": true,
@@ -823,7 +823,7 @@ func (idx *PersonIndex) matchesInitials(val string) bool {
 }
 
 func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
-	if idx == nil || len(idx.records) == 0 || !hasUpperCyrillic(text) {
+	if idx == nil || len(idx.records) == 0 || !hasCyrillic(text) {
 		return nil
 	}
 	ensureNamesLoaded()
@@ -840,7 +840,8 @@ func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
 
 		// 1. Standalone surname mention (length > 3, non-ambiguous, non-stoplist, not geo/street)
 		if !idx.isBlockedStandaloneSurname(word) && len(idx.bySurname[norm]) > 0 {
-			if !isFollowedByGeographicNoun(text, we) && !isPrecededByAddressPrefix(text, ws) {
+			if (!isLowercaseCyrillicWord(word) || !isLikelyVerbOrGreetingPrefix(word)) &&
+				!isFollowedByGeographicNoun(text, we) && !isPrecededByAddressPrefix(text, ws) {
 				cands = append(cands, scoredCandidate{
 					Start:   ws,
 					End:     we,

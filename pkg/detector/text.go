@@ -46,7 +46,7 @@ var (
 
 	ReEmail = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])(` + emailLocalClass + `@(?:` + emailDomainLabel + `\.)+` + emailTLDPattern + `)`)
 
-	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|улы|гызы|инична))`)
+	ReFIOPatronymic = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+(?:овича|евича|ича|овны|евны|ичны|овичу|евичу|ичу|овне|евне|ичне|овичем|евичем|ичем|овной|евной|ичной|овиче|евиче|иче|ович|евич|ич|овна|евна|ична|овну|евну|ичну|овною|евною|ичною|оглы|кызы|уулу|улы|гызы|инична))`)
 	ReFIOInitials1  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.|\s+[А-ЯЁ]\.))`)
 	ReFIOInitials2  = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])((?:[А-ЯЁ]\.\s*[А-ЯЁ]\.|[А-ЯЁ]\.)\s*[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)`)
 
@@ -835,6 +835,16 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 		ruleSig: "rule:fio_window2",
 		isFIO:   true,
 		scoreFn: scoreFIOWindow,
+	})
+	addIndexMatches(findLowercaseFIOMatches(text), EntityFIO, nil, ruleScoreSpec{
+		ruleSig: "rule:fio_lowercase",
+		isFIO:   true,
+		scoreFn: func(val string) float64 {
+			if len(strings.Fields(val)) >= 3 {
+				return 0.85
+			}
+			return 0.70
+		},
 	})
 
 	// 9. Dates
