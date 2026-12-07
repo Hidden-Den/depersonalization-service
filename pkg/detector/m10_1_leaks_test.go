@@ -267,3 +267,10 @@ func TestWRK189_AddressAndDateLeaks(t *testing.T) {
 		}
 	})
 }
+
+func TestPreM7Comparison_Plus7PhoneNotSNILS(t *testing.T) {
+	got := FindTextMatches("+79998887766")
+	if !hasMatchTypeAndValue(got, EntityPhone, "+79998887766") {
+		t.Fatalf("FindTextMatches(\"+79998887766\") = %+v, want PHONE \"+79998887766\"", got)
+	}
+}
