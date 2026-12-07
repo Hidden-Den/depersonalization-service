@@ -256,7 +256,7 @@ func RestoreExcel(ctx context.Context, inputPath, outputPath string, dm *depmap.
 		}
 	}
 
-	if err := outFile.SaveAs(outputPath); err != nil {
+	if err := saveExcelFile(outFile, outputPath); err != nil {
 		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
 	}
 

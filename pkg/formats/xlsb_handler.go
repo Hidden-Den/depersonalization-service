@@ -6,15 +6,16 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/TsubasaBE/go-xlsb"
 	"github.com/xuri/excelize/v2"
 
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
 	"dep_service/pkg/detector"
+	"dep_service/pkg/workload"
 )
 
 // XLSBHandler implements inspection and anonymization for Microsoft Excel Binary Workbook (.xlsb) files.
@@ -34,59 +35,13 @@ func (h *XLSBHandler) SupportedExtensions() []string {
 
 // Inspect examines the sheets in the .xlsb workbook, detecting column headers and row counts.
 func (h *XLSBHandler) Inspect(path string) ([]SheetInfo, error) {
-	wb, err := xlsb.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open xlsb workbook: %w", err)
-	}
-	defer wb.Close()
-
-	sheetNames := wb.Sheets()
-	var sheets []SheetInfo
-
-	for i, name := range sheetNames {
-		sheet, err := wb.SheetByName(name)
-		if err != nil {
-			continue
-		}
-
-		var sample [][]string
-		rowCount := 0
-
-		for row := range sheet.Rows(false) {
-			rowCount++
-			if len(sample) < 40 {
-				cols := make([]string, len(row))
-				for cIdx, cell := range row {
-					cols[cIdx] = sheet.FormatCell(cell)
-				}
-				sample = append(sample, cols)
-			}
-		}
-
-		if sheet.Err != nil {
-			return nil, fmt.Errorf("error reading sheet %s: %w", name, sheet.Err)
-		}
-
-		_, headers := FindHeaderRow(sample)
-		if len(headers) > 0 {
-			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
-		}
-
-		sheets = append(sheets, SheetInfo{
-			Index:    i,
-			Name:     name,
-			Columns:  headers,
-			Headers:  headers,
-			RowCount: rowCount,
-		})
-	}
-
-	return sheets, nil
+	sheets, _, err := h.InspectRows(path, 40)
+	return sheets, err
 }
 
 // InspectRows returns sheet metadata and up to sampleLimit rows per sheet.
 func (h *XLSBHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map[string][][]string, error) {
-	wb, err := xlsb.Open(path)
+	wb, err := openXLSB(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open xlsb: %w", err)
 	}
@@ -96,50 +51,95 @@ func (h *XLSBHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, ma
 		sampleLimit = 40
 	}
 
-	sheetNames := wb.Sheets()
+	type result struct {
+		sample [][]string
+		rows   int
+		opened bool
+		err    error
+	}
+	names := wb.Sheets()
 	var sheets []SheetInfo
 	samples := make(map[string][][]string)
-
-	for i, name := range sheetNames {
-		sheet, err := wb.SheetByName(name)
-		if err != nil {
-			continue
-		}
-
-		var sample [][]string
-		rowCount := 0
-
-		for row := range sheet.Rows(false) {
-			rowCount++
-			if len(sample) < sampleLimit {
-				cols := make([]string, len(row))
-				for cIdx, cell := range row {
-					cols[cIdx] = sheet.FormatCell(cell)
-				}
-				sample = append(sample, cols)
+	var firstErr error
+	i := -1
+	// Sheets are independent: counting the rows of several at once is limited only by the CPU.
+	_ = workload.Ordered(min(workload.Workers(), max(len(names), 1)), func(emit func(string) bool) error {
+		for _, name := range names {
+			if !emit(name) {
+				break
 			}
 		}
-
-		if sheet.Err != nil {
-			return nil, nil, fmt.Errorf("error reading sheet %s: %w", name, sheet.Err)
+		return nil
+	}, func(name string) (res result) {
+		sheet, err := wb.SheetByName(name)
+		if err != nil {
+			return res
 		}
-
-		samples[name] = sample
-		_, headers := FindHeaderRow(sample)
+		res.opened = true
+		if res.sample, res.err = sheet.sample(sampleLimit); res.err != nil {
+			return res
+		}
+		res.rows = len(res.sample)
+		if res.rows == sampleLimit {
+			res.rows = sheet.CountRows()
+			res.err = sheet.Err
+		}
+		return res
+	}, func(res result) bool {
+		i++
+		name := names[i]
+		if !res.opened {
+			return true
+		}
+		if res.err != nil {
+			firstErr = fmt.Errorf("error reading sheet %s: %w", name, res.err)
+			return false
+		}
+		samples[name] = res.sample
+		_, headers := FindHeaderRow(res.sample)
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 		}
-
 		sheets = append(sheets, SheetInfo{
 			Index:    i,
 			Name:     name,
 			Columns:  headers,
 			Headers:  headers,
-			RowCount: rowCount,
+			RowCount: res.rows,
 		})
+		return true
+	})
+	if firstErr != nil {
+		return nil, nil, firstErr
 	}
-
 	return sheets, samples, nil
+}
+
+// SampleSheet returns up to limit leading rows of one sheet (the first one if sheetName is empty
+// or unknown) and its name, without reading the rest of the workbook.
+func (h *XLSBHandler) SampleSheet(path, sheetName string, limit int) (string, [][]string, error) {
+	wb, err := openXLSB(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to open xlsb: %w", err)
+	}
+	defer wb.Close()
+	names := wb.Sheets()
+	if len(names) == 0 {
+		return "", nil, errors.New("xlsb file has no sheets")
+	}
+	name := names[0]
+	if slices.Contains(names, sheetName) {
+		name = sheetName
+	}
+	sheet, err := wb.SheetByName(name)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to open sheet %s: %w", name, err)
+	}
+	rows, err := sheet.sample(limit)
+	if err != nil {
+		return "", nil, fmt.Errorf("error reading sheet %s: %w", name, err)
+	}
+	return name, rows, nil
 }
 
 // ProcessToXLSX reads sheets from an .xlsb workbook at path, anonymizes sensitive PII cells,
@@ -162,7 +162,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 	default:
 	}
 
-	wb, err := xlsb.Open(path)
+	wb, err := openXLSB(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xlsb workbook: %w", err)
 	}
@@ -217,6 +217,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 
 	outFile := excelize.NewFile()
 	defer outFile.Close()
+	out := newXLSXZip(w)
 
 	var progressFn func(int)
 	if options != nil {
@@ -226,10 +227,6 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 	}
 
 	shouldShuffle := isShuffleRows(options)
-	type pendingXlsbRow struct {
-		dataCells []interface{}
-	}
-
 	totalProcessedRows := 0
 
 	for sheetIdx, sheetName := range sheetList {
@@ -251,27 +248,15 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 			}
 		}
 
-		sw, err := outFile.NewStreamWriter(sheetName)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create stream writer for sheet %s: %w", sheetName, err)
-		}
-
 		sheet, err := wb.SheetByName(sheetName)
 		if err != nil {
 			return nil, fmt.Errorf("failed to open sheet %s: %w", sheetName, err)
 		}
 
 		// Sample leading rows to locate the header row
-		var sample [][]string
-		for row := range sheet.Rows(false) {
-			cols := make([]string, len(row))
-			for cIdx, cell := range row {
-				cols[cIdx] = sheet.FormatCell(cell)
-			}
-			sample = append(sample, cols)
-			if len(sample) >= 40 {
-				break
-			}
+		sample, err := sheet.sample(40)
+		if err != nil {
+			return nil, fmt.Errorf("error reading sheet %s: %w", sheetName, err)
 		}
 
 		headerRowIndex, headers := FindHeaderRow(sample)
@@ -279,160 +264,139 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 		}
 		disabledMap := BuildDisabledMap(sheetName, options)
+		// Only columns of still unknown type are scanned below.
+		known := ResolveColumnTypesWithSamples(headers, sample[headerRowIndex+1:], options)
+		ApplyColumnModes(sheetName, known, options)
+		unknown := func(col int) bool { return col >= len(known) || known[col] == ColUnknown }
 		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sample[headerRowIndex+1:], func(yield func([]string) bool) error {
 			if len(sample) < 40 {
 				return nil
 			}
 			rIdx := 0
-			for row := range sheet.Rows(false) {
+			for row := range sheet.RowsPrepared(unknown, nil) {
 				rIdx++
 				if rIdx <= len(sample) {
 					continue
 				}
-				cols := make([]string, len(row))
-				for cIdx, cell := range row {
-					cols[cIdx] = sheet.FormatCell(cell)
-				}
-				if !yield(cols) {
+				if !yield(row) {
 					break
 				}
 			}
-			return nil
+			return sheet.Err
 		}, options, disabledMap)
 		if err != nil {
 			return nil, err
 		}
 		exclusions := FreeTextExclusions(sheetName, options)
 
-		var personIdx *detector.PersonIndex
+		// Without people to look for the index still caches what each repeated text contains.
+		personIdx := detector.NewPersonIndex()
 		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
-			personIdx = detector.NewPersonIndex()
+			names := func(col int) bool {
+				return col < len(colTypes) && !disabledMap[col+1] &&
+					(colTypes[col] == ColFIO || colTypes[col] == ColLastName || colTypes[col] == ColFreeText)
+			}
 			idxRowNum := 1
-			for row := range sheet.Rows(false) {
-				select {
-				case <-ctx.Done():
+			for row := range sheet.RowsPrepared(names, nil) {
+				if ctx.Err() != nil {
 					return nil, ctx.Err()
-				default:
 				}
 				if idxRowNum > headerRowIndex+1 {
-					cols := make([]string, len(row))
-					for cIdx, cell := range row {
-						cols[cIdx] = sheet.FormatCell(cell)
-					}
-					IndexSheetRow(personIdx, colTypes, disabledMap, cols)
+					IndexSheetRow(personIdx, colTypes, disabledMap, row)
 				}
 				idxRowNum++
 			}
+			if sheet.Err != nil {
+				return nil, fmt.Errorf("error reading sheet %s: %w", sheetName, sheet.Err)
+			}
 		}
 
-		var pendingDataRows []pendingXlsbRow
-
-		rowNum := 1
-		for row := range sheet.Rows(false) {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			default:
+		// Find PII in free text ahead of time, in parallel: tokens are then assigned in row order.
+		var freeText []int
+		for i, ct := range colTypes {
+			if ct == ColFreeText && !disabledMap[i+1] {
+				freeText = append(freeText, i)
 			}
-
-			colValues := make([]string, len(row))
-			for cIdx, cell := range row {
-				colValues[cIdx] = sheet.FormatCell(cell)
-			}
-
-			cellCoordinate, err := excelize.CoordinatesToCellName(1, rowNum)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, err)
-			}
-
-			if rowNum < headerRowIndex+1 {
-				// Preamble row before table header: write unaltered
-				preambleCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					preambleCells[i] = v
-				}
-				if err := sw.SetRow(cellCoordinate, preambleCells); err != nil {
-					return nil, fmt.Errorf("failed to write preamble row %d: %w", rowNum, err)
-				}
-			} else if rowNum == headerRowIndex+1 {
-				// Header row: write unaltered
-				headerCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					headerCells[i] = v
-				}
-				if err := sw.SetRow(cellCoordinate, headerCells); err != nil {
-					return nil, fmt.Errorf("failed to write header row in sheet %s: %w", sheetName, err)
-				}
-			} else {
-				// Data row: anonymize according to detected column types
-				dataCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					var colType ColumnType
-					col1Based := i + 1
-					if i < len(colTypes) && !disabledMap[col1Based] {
-						colType = colTypes[i]
-					}
-					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
-					dataCells[i] = newVal
-
-					if changed && dm != nil {
-						var headerName string
-						if i < len(headers) {
-							headerName = headers[i]
-						}
-						dm.AddTargetHeader(headerName)
+		}
+		prepare := func(rows [][]string) {
+			for _, row := range rows {
+				for _, i := range freeText {
+					if i < len(row) {
+						_ = detector.FindTextMatchesInContext(row[i], nil, personIdx)
 					}
 				}
+			}
+		}
+
+		anonymizeRow := func(row []string) {
+			for i, v := range row {
+				var colType ColumnType
+				col1Based := i + 1
+				if i < len(colTypes) && !disabledMap[col1Based] {
+					colType = colTypes[i]
+				}
+				newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
+				row[i] = newVal
+				if changed && i < len(headers) {
+					dm.AddTargetHeader(headers[i])
+				}
+			}
+		}
+		countRow := func() {
+			totalProcessedRows++
+			if progressFn != nil && totalProcessedRows%50 == 0 {
+				progressFn(totalProcessedRows)
+			}
+		}
+
+		// Two pipelines run at once here, decoding and compression: share the cores.
+		half := (workload.Workers() + 1) / 2
+		sheet.workers = half
+		err = out.writeSheet(sheetPath(outFile, sheetName), half, func(add func(int, []string) error) error {
+			var pending [][]string
+			rowNum := 0
+			for row := range sheet.RowsPrepared(nil, prepare) {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				rowNum++
+				if rowNum <= headerRowIndex+1 {
+					// Preamble and header rows stay as they are.
+					if err := add(rowNum, row); err != nil {
+						return err
+					}
+					totalProcessedRows++
+					continue
+				}
+				anonymizeRow(row)
 				if shouldShuffle {
-					pendingDataRows = append(pendingDataRows, pendingXlsbRow{dataCells: dataCells})
-				} else {
-					if err := sw.SetRow(cellCoordinate, dataCells); err != nil {
-						return nil, fmt.Errorf("failed to write data row %d in sheet %s: %w", rowNum, sheetName, err)
-					}
+					pending = append(pending, row)
+					continue
 				}
+				if err := add(rowNum, row); err != nil {
+					return err
+				}
+				countRow()
 			}
-
-			if rowNum <= headerRowIndex+1 {
-				totalProcessedRows++
-			} else if !shouldShuffle {
-				totalProcessedRows++
-				if progressFn != nil && totalProcessedRows%50 == 0 {
-					progressFn(totalProcessedRows)
-				}
+			if sheet.Err != nil {
+				return fmt.Errorf("error reading sheet %s: %w", sheetName, sheet.Err)
 			}
-
-			rowNum++
-		}
-
-		if sheet.Err != nil {
-			return nil, fmt.Errorf("error reading sheet %s: %w", sheetName, sheet.Err)
-		}
-
-		if shouldShuffle && len(pendingDataRows) > 0 {
-			ShuffleRows(h.Anon, pendingDataRows)
-			for i, pr := range pendingDataRows {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				default:
-				}
-				targetRowNum := headerRowIndex + 2 + i
-				cellCoordinate, err := excelize.CoordinatesToCellName(1, targetRowNum)
-				if err != nil {
-					return nil, fmt.Errorf("failed to get cell coordinate for row %d: %w", targetRowNum, err)
-				}
-				if err := sw.SetRow(cellCoordinate, pr.dataCells); err != nil {
-					return nil, fmt.Errorf("failed to write shuffled data row %d in sheet %s: %w", targetRowNum, sheetName, err)
-				}
-				totalProcessedRows++
-				if progressFn != nil && totalProcessedRows%50 == 0 {
-					progressFn(totalProcessedRows)
-				}
+			if len(pending) > 0 {
+				ShuffleRows(h.Anon, pending)
 			}
-		}
-
-		if err := sw.Flush(); err != nil {
-			return nil, fmt.Errorf("failed to flush stream writer for sheet %s: %w", sheetName, err)
+			for i, row := range pending {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err := add(headerRowIndex+2+i, row); err != nil {
+					return err
+				}
+				countRow()
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to process sheet %s: %w", sheetName, err)
 		}
 	}
 
@@ -442,7 +406,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 
 	outFile.SetActiveSheet(0)
 
-	if err := outFile.Write(w); err != nil {
+	if err := out.finish(outFile); err != nil {
 		return nil, fmt.Errorf("failed to write output excel: %w", err)
 	}
 
@@ -458,7 +422,7 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 		return ctx.Err()
 	}
 
-	wb, err := xlsb.Open(path)
+	wb, err := openXLSB(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xlsb workbook: %w", err)
 	}
@@ -492,13 +456,9 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 	var sample [][]string
 	col0 := colIndex - 1
 	boundsResolved := false
-	for row := range sheet.Rows(false) {
+	for cols := range sheet.Rows {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
-		}
-		cols := make([]string, len(row))
-		for cIdx, cell := range row {
-			cols[cIdx] = sheet.FormatCell(cell)
 		}
 		if len(sample) < 40 {
 			sample = append(sample, cols)
@@ -552,7 +512,7 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 		return ctx.Err()
 	}
 
-	wb, err := xlsb.Open(path)
+	wb, err := openXLSB(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xlsb workbook: %w", err)
 	}
@@ -604,13 +564,9 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 		return nil
 	}
 
-	for row := range sheet.Rows(false) {
+	for cols := range sheet.Rows {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
-		}
-		cols := make([]string, len(row))
-		for cIdx, cell := range row {
-			cols[cIdx] = sheet.FormatCell(cell)
 		}
 		if len(sample) < 40 {
 			sample = append(sample, cols)

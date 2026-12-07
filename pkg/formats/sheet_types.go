@@ -20,33 +20,33 @@ func shouldScanCellForPII(v string) bool {
 	if len(v) < 5 {
 		return false
 	}
-	letters := 0
+	letter, hint := false, false
 	digits := 0
-	hasAtOrDot := false
-	hasUpper := false
-	hasSpace := false
 	for _, r := range v {
 		switch {
+		case r >= 'а' && r <= 'я' || r >= 'a' && r <= 'z':
+			letter = true
+		case r >= 'А' && r <= 'Я' || r >= 'A' && r <= 'Z':
+			letter, hint = true, true
+		case r >= '0' && r <= '9':
+			digits++
+			hint = true
+		case r == '@' || r == '.' || r == ' ':
+			hint = true
 		case unicode.IsLetter(r):
-			letters++
-			if unicode.IsUpper(r) {
-				hasUpper = true
-			}
+			letter = true
+			hint = hint || unicode.IsUpper(r)
 		case unicode.IsDigit(r):
 			digits++
-		case r == '@' || r == '.':
-			hasAtOrDot = true
+			hint = true
 		case unicode.IsSpace(r):
-			hasSpace = true
+			hint = true
+		}
+		if hint && (letter || digits >= 6) {
+			return true
 		}
 	}
-	if letters == 0 && digits < 6 {
-		return false
-	}
-	if digits == 0 && !hasAtOrDot && !hasSpace && !hasUpper {
-		return false
-	}
-	return true
+	return false
 }
 
 func hasModeForCol(raw interface{}, col1Based int) bool {

@@ -2,17 +2,24 @@ package detector
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
+// The set of column values that need not be parsed again starts over when it reaches
+// maxSeenColumnValues, so repeats are still skipped later in the table. Longer values than
+// maxSeenColumnValueLen are not remembered.
+const (
+	maxSeenColumnValues   = 200000
+	maxSeenColumnValueLen = 512
+)
+
 type personRecord struct {
-	surnameForms    map[string]struct{}
-	givenForms      map[string]struct{}
-	patronymicForms map[string]struct{}
-	init1           rune
-	init2           rune
+	patForms []string // shared between records with the same patronymic
+	init1    rune
+	init2    rune
 }
 
 // PersonIndex stores high-confidence FIO identities found within a single file
@@ -26,7 +33,9 @@ type PersonIndex struct {
 	seenCols     map[string]struct{}
 	seenPersons  map[string]struct{}
 	seenTexts    map[string]struct{}
+	patForms     map[string][]string
 	queue        personTextQueue
+	matches      matchCache
 }
 
 // NewPersonIndex creates an empty single-document person index.
@@ -38,6 +47,7 @@ func NewPersonIndex() *PersonIndex {
 		seenCols:     make(map[string]struct{}),
 		seenPersons:  make(map[string]struct{}),
 		seenTexts:    make(map[string]struct{}),
+		patForms:     make(map[string][]string),
 	}
 }
 
@@ -59,6 +69,9 @@ func (idx *PersonIndex) ensureInit() {
 	}
 	if idx.seenTexts == nil {
 		idx.seenTexts = make(map[string]struct{})
+	}
+	if idx.patForms == nil {
+		idx.patForms = make(map[string][]string)
 	}
 }
 
@@ -147,7 +160,10 @@ func (idx *PersonIndex) AddColumnValue(entityType EntityType, value string) {
 	if _, seen := idx.seenCols[key]; seen {
 		return
 	}
-	if len(idx.seenCols) < 20000 {
+	if len(key) <= maxSeenColumnValueLen {
+		if len(idx.seenCols) >= maxSeenColumnValues {
+			clear(idx.seenCols)
+		}
 		idx.seenCols[key] = struct{}{}
 	}
 	switch entityType {
@@ -185,9 +201,9 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 	if _, seen := idx.seenPersons[pKey]; seen {
 		return
 	}
-	if len(idx.seenPersons) < 20000 {
-		idx.seenPersons[pKey] = struct{}{}
-	}
+	// Not capped: a duplicate record costs far more memory than its key.
+	idx.seenPersons[pKey] = struct{}{}
+	idx.matches.reset()
 	ensureNamesLoaded()
 	gender := detectPersonGender(given, pat)
 	rec := &personRecord{
@@ -195,22 +211,18 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 		init2: i2,
 	}
 
+	hasSurname := false
 	if surname != "" {
 		forms := expandIndexedSurnameFormsForGender(surname, gender)
-		if len(forms) > 0 {
-			rec.surnameForms = make(map[string]struct{}, len(forms))
-			for _, f := range forms {
-				rec.surnameForms[f] = struct{}{}
-				idx.bySurname[f] = appendUniqueRecord(idx.bySurname[f], rec)
-			}
+		hasSurname = len(forms) > 0
+		for _, f := range forms {
+			idx.bySurname[f] = appendUniqueRecord(idx.bySurname[f], rec)
 		}
 	}
 	if given != "" {
 		gForms := buildGivenNameFormsForGender(given, gender == genderMale, gender == genderFemale)
 		if len(gForms) > 0 {
-			rec.givenForms = make(map[string]struct{}, len(gForms))
 			for _, f := range gForms {
-				rec.givenForms[f] = struct{}{}
 				idx.byGiven[f] = appendUniqueRecord(idx.byGiven[f], rec)
 			}
 			if rec.init1 == 0 {
@@ -220,11 +232,14 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 		}
 	}
 	if pat != "" {
-		pForms := buildPatronymicForms(pat)
+		pForms, known := idx.patForms[pat]
+		if !known {
+			pForms = buildPatronymicForms(pat)
+			idx.patForms[pat] = pForms
+		}
 		if len(pForms) > 0 {
-			rec.patronymicForms = make(map[string]struct{}, len(pForms))
+			rec.patForms = pForms
 			for _, f := range pForms {
-				rec.patronymicForms[f] = struct{}{}
 				idx.byPatronymic[f] = appendUniqueRecord(idx.byPatronymic[f], rec)
 			}
 			if rec.init2 == 0 {
@@ -234,7 +249,7 @@ func (idx *PersonIndex) addRecord(surname, given, pat string, i1, i2 rune) {
 		}
 	}
 
-	if len(rec.surnameForms) == 0 && len(rec.patronymicForms) == 0 {
+	if !hasSurname && len(rec.patForms) == 0 {
 		return
 	}
 	idx.records = append(idx.records, rec)
@@ -764,16 +779,12 @@ func (idx *PersonIndex) isBlockedStandaloneSurname(word string) bool {
 }
 
 func (idx *PersonIndex) sharesGivenAndPatronymic(n1, n2 string) bool {
-	givenRecs := idx.byGiven[n1]
-	patRecs := idx.byPatronymic[n2]
-	if len(givenRecs) == 0 || len(patRecs) == 0 {
+	if len(idx.byPatronymic[n2]) == 0 {
 		return false
 	}
-	for _, gr := range givenRecs {
-		for _, pr := range patRecs {
-			if gr == pr {
-				return true
-			}
+	for _, rec := range idx.byGiven[n1] {
+		if slices.Contains(rec.patForms, n2) {
+			return true
 		}
 	}
 	return false
@@ -893,7 +904,21 @@ func (idx *PersonIndex) findVariantCandidates(text string) []scoredCandidate {
 // FindTextMatchesInContext detects PII entities in text using both standard rules and
 // second-pass coreference mentions for people indexed in idx.
 // Passing nil for idx behaves identically to FindTextMatchesWithOptions.
+// Results are cached in idx: table columns often repeat the same few texts many times.
 func FindTextMatchesInContext(text string, disabled map[string]bool, idx *PersonIndex) []TextMatch {
+	if idx == nil || len(disabled) > 0 {
+		return findTextMatchesInContext(text, disabled, idx)
+	}
+	idx.flush()
+	if cached, ok := idx.matches.get(text); ok {
+		return slices.Clone(cached)
+	}
+	found := findTextMatchesInContext(text, nil, idx)
+	idx.matches.put(text, found)
+	return slices.Clone(found)
+}
+
+func findTextMatchesInContext(text string, disabled map[string]bool, idx *PersonIndex) []TextMatch {
 	if isEntityTypeDisabled(disabled, EntityFIO) || idx.Len() == 0 {
 		return FindTextMatchesWithOptions(text, disabled)
 	}

@@ -1,9 +1,12 @@
 package detector
 
 import (
-	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+
+	"dep_service/pkg/workload"
 )
 
 const (
@@ -53,7 +56,7 @@ func (idx *PersonIndex) drainLocked() {
 		return
 	}
 	found := make([][]string, len(texts))
-	workers := min(runtime.GOMAXPROCS(0), len(texts))
+	workers := min(workload.Workers(), len(texts))
 	if len(texts) < personIndexMinParallel {
 		workers = 1
 	}
@@ -62,22 +65,17 @@ func (idx *PersonIndex) drainLocked() {
 			found[i] = findFIOAnchors(t)
 		}
 	} else {
-		var next atomic.Int64
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for {
-					i := int(next.Add(1)) - 1
-					if i >= len(texts) {
-						return
-					}
-					found[i] = findFIOAnchors(texts[i])
-				}
-			}()
-		}
-		wg.Wait()
+		const span = 32 // texts per job
+		_ = workload.Ordered(workers, func(emit func(int) bool) error {
+			for i := 0; i < len(texts) && emit(i); i += span {
+			}
+			return nil
+		}, func(start int) struct{} {
+			for i := start; i < min(start+span, len(texts)); i++ {
+				found[i] = findFIOAnchors(texts[i])
+			}
+			return struct{}{}
+		}, func(struct{}) bool { return true })
 	}
 	for _, anchors := range found {
 		for _, a := range anchors {
@@ -107,4 +105,62 @@ func findFIOAnchors(text string) []string {
 		out[i] = a.Value
 	}
 	return out
+}
+
+const (
+	// matchCacheMaxText is the longest text worth caching; matchCacheMaxBytes bounds the cache.
+	matchCacheMaxText  = 4096
+	matchCacheMaxBytes = 24 << 20
+)
+
+// matchCache remembers the matches of texts already analyzed against the current index.
+// It lives in memory only, exactly as long as the index itself.
+type matchCache struct {
+	mu    sync.RWMutex
+	m     map[string][]TextMatch
+	bytes int
+}
+
+func (c *matchCache) get(text string) ([]TextMatch, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, ok := c.m[text]
+	return v, ok
+}
+
+func (c *matchCache) put(text string, v []TextMatch) {
+	if len(text) > matchCacheMaxText {
+		return
+	}
+	size := len(text) + 64 + 72*len(v)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.m[text]; ok || c.bytes+size > matchCacheMaxBytes {
+		return
+	}
+	if c.m == nil {
+		c.m = make(map[string][]TextMatch)
+	}
+	// The text may be a substring of a much larger buffer, which the cache must not keep alive.
+	text = strings.Clone(text)
+	v = slices.Clone(v)
+	for i := range v {
+		if m := &v[i]; m.Start >= 0 && m.Start <= m.End && m.End <= len(text) && text[m.Start:m.End] == m.Value {
+			m.Value = text[m.Start:m.End]
+		} else {
+			m.Value = strings.Clone(m.Value)
+			size += len(m.Value)
+		}
+	}
+	c.m[text] = v
+	c.bytes += size
+}
+
+// reset drops everything: a new person changes what the same text matches.
+func (c *matchCache) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m != nil {
+		c.m, c.bytes = nil, 0
+	}
 }
