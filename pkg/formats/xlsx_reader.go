@@ -1139,7 +1139,11 @@ func (d *xlsxDecoder) date(v string, style int) string {
 		layout = "2006-01-02 15:04:05Z"
 	}
 	if t, err := time.Parse(layout, strings.ReplaceAll(v, ",", ".")); err == nil {
-		days := t.Sub(time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)).Hours() / 24
+		epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+		if d.book.date04 {
+			epoch = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
+		}
+		days := t.Sub(epoch).Hours() / 24
 		v = strconv.FormatFloat(days, 'G', 15, 64)
 	}
 	return d.number([]byte(v), style)

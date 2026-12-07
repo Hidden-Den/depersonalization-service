@@ -370,7 +370,10 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 		}, nil
 	}
 
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return nil, err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {
@@ -592,7 +595,12 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	var allSheets []domain.SheetInfo
-	// Sheets are independent; those that cannot be read are left out.
+	type inspected struct {
+		info *domain.SheetInfo
+		err  error
+	}
+	var sheetErr error
+	// Sheets are independent of each other.
 	_ = workload.Ordered(min(workload.Workers(), len(sheets)), func(emit func(int) bool) error {
 		for idx := range sheets {
 			if !emit(idx) {
@@ -600,22 +608,23 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 			}
 		}
 		return nil
-	}, func(idx int) *domain.SheetInfo {
-		info, err := inspectSingleSheet(ctx, path, xl, sheets[idx], idx, anon)
-		if err != nil {
-			return nil
+	}, func(idx int) (r inspected) {
+		r.info, r.err = inspectSingleSheet(ctx, path, xl, sheets[idx], idx, anon)
+		return r
+	}, func(r inspected) bool {
+		if sheetErr = r.err; sheetErr != nil {
+			return false
 		}
-		return info
-	}, func(info *domain.SheetInfo) bool {
-		if info != nil {
-			allSheets = append(allSheets, *info)
-		}
+		allSheets = append(allSheets, *r.info)
 		return true
 	})
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 
+	if sheetErr != nil {
+		return nil, sheetErr
+	}
 	if len(allSheets) == 0 {
 		return nil, errors.New("xlsx file has no readable sheets")
 	}

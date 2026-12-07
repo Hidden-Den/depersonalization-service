@@ -483,16 +483,13 @@ func decodeMergeCells(dec *xml.Decoder) ([]string, error) {
 
 // ExtractMergeRanges returns the merged ranges of a worksheet. Their values are taken from sample,
 // the leading rows of the sheet.
-func ExtractMergeRanges(xl *XLSXFile, sheetName string, sample [][]string) []ExcelMergeRange {
-	if xl == nil {
-		return nil
-	}
+func ExtractMergeRanges(xl *XLSXFile, sheetName string, sample [][]string) ([]ExcelMergeRange, error) {
 	rawRefs, err := xl.MergeRefs(sheetName)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("failed to read merged cells of sheet %s: %w", sheetName, err)
 	}
 	if len(rawRefs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	ranges := make([]ExcelMergeRange, 0, len(rawRefs))
@@ -522,7 +519,7 @@ func ExtractMergeRanges(xl *XLSXFile, sheetName string, sample [][]string) []Exc
 			Value:    strings.TrimSpace(val),
 		})
 	}
-	return ranges
+	return ranges, nil
 }
 
 // BuildHierarchicalHeaders constructs unified column headers for multi-level/hierarchical

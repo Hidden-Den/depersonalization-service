@@ -148,6 +148,9 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		// Sample leading rows to locate the header row (skipping preamble metadata if present)
 		var sample [][]string
 		for row := range sheet.RowsPrepared(nil, nil) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if sample = append(sample, row); len(sample) >= sheetSampleRows {
 				break
 			}
@@ -159,7 +162,10 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 		if err != nil {
 			return fmt.Errorf("failed to read merged cells of sheet %s: %w", sheetName, err)
 		}
-		merges := ExtractMergeRanges(srcFile, sheetName, sample)
+		merges, err := ExtractMergeRanges(srcFile, sheetName, sample)
+		if err != nil {
+			return err
+		}
 		bounds := DetectHeaderBounds(sample, merges)
 
 		err = (&sheetJob{

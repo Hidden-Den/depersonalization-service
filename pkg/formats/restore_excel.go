@@ -222,9 +222,6 @@ func RestoreExcel(ctx context.Context, inputPath, outputPath string, dm *depmap.
 	}
 	// outputPath may be the source itself, which Windows does not replace while it is open.
 	_ = xl.Close()
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
-	}
 	if err := os.Rename(tmp.Name(), outputPath); err != nil {
 		return restoredCount, fmt.Errorf("failed to save restored excel file to %s: %w", outputPath, err)
 	}

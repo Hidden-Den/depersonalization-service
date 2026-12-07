@@ -3,9 +3,11 @@ package formats
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/xuri/excelize/v2"
+
+	"dep_service/pkg/depmap"
 )
 
 // excelizeRows and streamRows read every row of the first sheet.
@@ -210,6 +214,9 @@ func TestXLSXReader_ManyChunks(t *testing.T) {
 			t.Fatalf("row = %q", row)
 		}
 	}
+	if err := s.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestXLSXReader_ReportsCorruption(t *testing.T) {
@@ -249,5 +256,41 @@ func TestMergeCellsXML(t *testing.T) {
 	}
 	if got := mergeCellsXML(nil); got != "" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestXLSXReader_ISODateIn1904Workbook(t *testing.T) {
+	f := excelize.NewFile()
+	yes := true
+	if err := f.SetWorkbookProps(&excelize.WorkbookPropsOptions{Date1904: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	code := "dd.mm.yyyy"
+	style, err := f.NewStyle(&excelize.Style{CustomNumFmt: &code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := fmt.Sprintf(`<sheetData><row r="1"><c r="A1" s="%d" t="d"><v>2025-03-08T00:00:00Z</v></c></row></sheetData></worksheet>`, style)
+	if got := streamRows(t, xlsxWithSheet(t, f, testSheetHead+sheet)); len(got) != 1 || got[0][0] != "08.03.2025" {
+		t.Fatalf("rows = %q", got)
+	}
+}
+
+func TestRestoreExcel_FailureKeepsExistingFile(t *testing.T) {
+	// The second row is cut off: reading fails after the output file has been started.
+	data := xlsxWithSheet(t, excelize.NewFile(), testSheetHead+`<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2">`)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "in_place.xlsx")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreExcel(context.Background(), path, path, depmap.New("x"), nil); err == nil {
+		t.Fatal("expected an error")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("the file was changed: %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Fatalf("temporary files are left: %v", left)
 	}
 }

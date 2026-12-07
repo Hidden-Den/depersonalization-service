@@ -330,13 +330,19 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 		sample = append(sample, cols)
 	}
-	_ = sampleIter.Close()
+	// Close reports an error that cut the sample short.
+	if err := sampleIter.Close(); err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
 
 	if len(sample) == 0 {
 		return nil, nil
 	}
 
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return nil, err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {
@@ -498,6 +504,9 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 	}
 
+	if err := rowsIter.Error(); err != nil {
+		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
+	}
 	return result, nil
 }
 func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.FileInfo, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
@@ -1280,7 +1289,10 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		return nil
 	}
 
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {
@@ -1439,7 +1451,10 @@ func resolveXLSXBaseColumnTypes(ctx context.Context, path, sheetName string) ([]
 	if len(sample) == 0 {
 		return nil, nil
 	}
-	merges := formats.ExtractMergeRanges(xl, sheetName, sample)
+	merges, err := formats.ExtractMergeRanges(xl, sheetName, sample)
+	if err != nil {
+		return nil, err
+	}
 	bounds := formats.DetectHeaderBounds(sample, merges)
 	headers := formats.BuildHierarchicalHeaders(sample, bounds.LeafHeaderIdx, merges)
 	if len(headers) > 0 {

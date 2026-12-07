@@ -227,5 +227,9 @@ func testMergeRanges(t *testing.T, f *excelize.File, sheet string) []ExcelMergeR
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ExtractMergeRanges(x, sheet, rows)
+	ranges, err := ExtractMergeRanges(x, sheet, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ranges
 }
