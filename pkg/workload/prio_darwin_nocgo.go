@@ -2,4 +2,4 @@
 
 package workload
 
-func lowerThreadPriority() {}
+func lowerThreadPriority() (restore func() bool) { return func() bool { return true } }

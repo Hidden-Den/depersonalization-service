@@ -58,13 +58,27 @@ func ApplyMemoryLimit() {
 
 var totalRAM = sync.OnceValue(physicalMemory)
 
-// goLow runs fn in a goroutine on its own OS thread with lowered priority. The thread is
-// never unlocked, so the runtime destroys it afterwards and no other goroutine inherits
-// the priority.
+// unlockThread is runtime.UnlockOSThread; tests replace it to see that threads are kept.
+var unlockThread = runtime.UnlockOSThread
+
+// goLow runs fn in a goroutine on its own OS thread with lowered priority. Afterwards the
+// thread gets its priority back and returns to the runtime's pool.
+//
+// The thread must not be destroyed on macOS: a Go thread may earlier have run calls into
+// Wails' Objective-C code, and when it exits the system drains its autorelease pool, which
+// can release an object again and crash the whole app (objc_release in _pthread_exit). Only
+// when the priority cannot be restored (Linux refuses to lower niceness without privileges)
+// does the thread stay locked, so the runtime destroys it and no goroutine inherits the
+// lowered priority; there is no Objective-C there.
 func goLow(fn func()) {
 	go func() {
 		runtime.LockOSThread()
-		lowerThreadPriority()
+		restore := lowerThreadPriority()
+		defer func() {
+			if restore() {
+				unlockThread()
+			}
+		}()
 		fn()
 	}()
 }
