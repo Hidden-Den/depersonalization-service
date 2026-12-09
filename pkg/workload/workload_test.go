@@ -119,3 +119,35 @@ func TestOrderedStopsErrorsAndPanics(t *testing.T) {
 	}
 	t.Errorf("goroutines leaked: %d → %d", before, runtime.NumGoroutine())
 }
+
+// Background threads must go back to the runtime's pool instead of being destroyed: on
+// macOS a destroyed thread drains its autorelease pool, which crashed the app on «Удалить».
+func TestRunReusesThreads(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux cannot restore niceness without privileges, so threads are destroyed there")
+	}
+	start := threadsReturned.Load()
+	returned := func() int64 { return threadsReturned.Load() - start }
+
+	Run(func() {})
+	if err := Ordered(3, func(emit func(int) bool) error {
+		for i := range 6 {
+			if !emit(i) {
+				break
+			}
+		}
+		return nil
+	}, func(i int) int { return i }, func(int) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	// Run uses one thread, Ordered three workers and a producer. A thread is returned just
+	// after its work signals completion, so give the last ones a moment.
+	deadline := time.Now().Add(2 * time.Second)
+	for returned() < 5 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Threads still finishing from earlier tests may add to the count.
+	if got := returned(); got < 5 {
+		t.Fatalf("%d of 5 background threads were returned to the pool; the rest are destroyed", got)
+	}
+}
