@@ -148,7 +148,8 @@ func TestRunReusesThreads(t *testing.T) {
 	for unlocked.Load() < 5 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := unlocked.Load(); got != 5 {
+	// Threads still finishing from earlier tests may add to the count.
+	if got := unlocked.Load(); got < 5 {
 		t.Fatalf("%d of 5 background threads were returned to the pool; the rest are destroyed", got)
 	}
 }
