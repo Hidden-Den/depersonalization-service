@@ -218,6 +218,22 @@ type odsSheetPlan struct {
 	batch          *FreeTextBatch
 }
 
+// leading returns the plan for a row above the data (title or header): every cell is
+// searched as free text, see AnonymizeLeadingRow.
+func (p *odsSheetPlan) leading(row *odsRow) *odsSheetPlan {
+	width := 0
+	for _, c := range row.cells {
+		if c.colIdx >= width && strings.TrimSpace(c.fullText) != "" {
+			width = c.colIdx + 1
+		}
+	}
+	types := make([]ColumnType, width)
+	for i := range types {
+		types[i] = ColFreeText
+	}
+	return &odsSheetPlan{headerRowIndex: p.headerRowIndex, colTypes: types, personIdx: p.personIdx}
+}
+
 // rowCells returns the row values the free-text batch needs, or nil when the
 // sheet has no free-text columns.
 func (p *odsSheetPlan) rowCells(row *odsRow) []string {

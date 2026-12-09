@@ -373,10 +373,12 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 				if progressFn != nil && processedRows%50 == 0 {
 					progressFn(processedRows)
 				}
-				if r.idx > sh.plan.headerRowIndex {
-					if err := rw.apply(odsAnonymizeRow(r.row, sh.plan, ts, dm)); err != nil {
-						return err
-					}
+				plan := sh.plan
+				if r.idx <= plan.headerRowIndex {
+					plan = plan.leading(r.row)
+				}
+				if err := rw.apply(odsAnonymizeRow(r.row, plan, ts, dm)); err != nil {
+					return err
 				}
 				return rw.flushTo(r.end)
 			},
@@ -461,12 +463,19 @@ func (h *ODSHandler) ProcessToXLSX(ctx context.Context, r io.ReaderAt, size int6
 				if cIdx < len(plan.colTypes) {
 					colType = plan.colTypes[cIdx]
 				}
-				if r.idx <= plan.headerRowIndex || plan.disabledMap[col1Based] || colType == ColUnknown {
+				if r.idx <= plan.headerRowIndex {
+					// A title or header row: searched as free text (see AnonymizeLeadingRow).
+					colType = ColFreeText
+				} else if plan.disabledMap[col1Based] || colType == ColUnknown {
 					rowCells[cIdx] = val
 					continue
 				}
-				newVal, changed := ApplyCellExcludingInContext(ts, colType, val, dm, plan.exclusions[col1Based], plan.personIdx)
-				if changed {
+				exclusions := plan.exclusions[col1Based]
+				if r.idx <= plan.headerRowIndex {
+					exclusions = nil
+				}
+				newVal, changed := ApplyCellExcludingInContext(ts, colType, val, dm, exclusions, plan.personIdx)
+				if changed && r.idx > plan.headerRowIndex {
 					var headerName string
 					if cIdx < len(plan.headers) {
 						headerName = plan.headers[cIdx]

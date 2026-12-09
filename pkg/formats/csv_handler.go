@@ -160,15 +160,19 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	}
 	exclusions := FreeTextExclusions("", options)
 
-	// Write any preamble rows before the header
+	// Write any preamble rows before the header. They and the header itself may hold PII
+	// (a report title, or a data row taken for the header when the file has none).
 	for i := 0; i < headerIdx; i++ {
+		AnonymizeLeadingRow(ts, initialRows[i], depMap, nil)
 		if err := csvWriter.Write(initialRows[i]); err != nil {
 			return fmt.Errorf("failed to write preamble row %d: %w", i, err)
 		}
 	}
 
 	// Write header row
-	if err := csvWriter.Write(headers); err != nil {
+	outHeaders := append([]string(nil), headers...)
+	AnonymizeLeadingRow(ts, outHeaders, depMap, nil)
+	if err := csvWriter.Write(outHeaders); err != nil {
 		return fmt.Errorf("failed to write header row: %w", err)
 	}
 

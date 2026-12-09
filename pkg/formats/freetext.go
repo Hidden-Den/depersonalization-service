@@ -666,3 +666,16 @@ func BuildSheetPersonIndex(colTypes []ColumnType, disabledMap map[int]bool, excl
 	}
 	return idx
 }
+
+// AnonymizeLeadingRow replaces PII in a row above the table data, in place. Such rows are a
+// report title or a note ("Ответственный: Сидоров П.А., тел. …"), the header itself, or a data
+// row taken for the header when the table has none. They are written out with the file, so
+// every cell is searched as free text, whatever its column: column settings describe the data
+// below. Labels such as "ФИО" or "Телефон" contain no PII and stay as they are.
+func AnonymizeLeadingRow(ts *anonymizer.TokenSession, row []string, dm *depmap.DepMap, idx *detector.PersonIndex) {
+	for i, v := range row {
+		if newVal, changed := ApplyCellExcludingInContext(ts, ColFreeText, v, dm, nil, idx); changed {
+			row[i] = newVal
+		}
+	}
+}

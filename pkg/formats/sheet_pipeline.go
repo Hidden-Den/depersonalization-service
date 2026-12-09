@@ -29,7 +29,8 @@ type sheetJob struct {
 	name    string
 	sample  [][]string // leading rows, up to sheetSampleRows
 	headers []string
-	// dataStart is the number of leading rows that are copied as they are.
+	// dataStart is the number of leading rows (title, header) before the data: they are
+	// searched as free text, see AnonymizeLeadingRow.
 	dataStart int
 	options   map[string]interface{}
 
@@ -129,6 +130,8 @@ func (j *sheetJob) run(ctx context.Context) error {
 					pending = append(pending, row)
 					continue
 				}
+			} else {
+				AnonymizeLeadingRow(j.tokens, row, j.depMap, people)
 			}
 			if err := add(n, row); err != nil {
 				return err
