@@ -822,8 +822,11 @@ func hasMatchingSampleRatio(samples []string, matchFn func(string) bool) bool {
 
 // DetectColumnTypeWithSamples checks sample cell values (data-first) and header string to classify the column.
 func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
+	// Open-text columns (comments, complaints, notes) are left untouched by default:
+	// typing them by their samples would replace whole comments with one token.
+	// The user can switch such a column to free-text search in the preview.
 	if IsFreeTextHeader(header) {
-		return ColFreeText
+		return ColUnknown
 	}
 
 	// 1. Data-First Analysis: inspect data samples for high-confidence structured PII patterns
@@ -1073,9 +1076,6 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			if fb := detectFallbackColumnType(samples); fb != ColUnknown {
 				return fb
 			}
-		}
-		if isFreeTextByContent(samples) {
-			return ColFreeText
 		}
 	}
 

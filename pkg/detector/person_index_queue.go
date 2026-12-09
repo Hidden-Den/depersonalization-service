@@ -135,11 +135,14 @@ func (c *matchCache) put(text string, v []TextMatch) {
 	size := len(text) + 64 + 72*len(v)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.m[text]; ok || c.bytes+size > matchCacheMaxBytes {
+	if _, ok := c.m[text]; ok {
 		return
 	}
-	if c.m == nil {
+	if c.m == nil || c.bytes+size > matchCacheMaxBytes {
+		// Start over rather than freeze: rows are processed in order, so the
+		// recent values (and a batch prefetched for the next rows) matter most.
 		c.m = make(map[string][]TextMatch)
+		c.bytes = 0
 	}
 	// The text may be a substring of a much larger buffer, which the cache must not keep alive.
 	text = strings.Clone(text)
@@ -163,4 +166,13 @@ func (c *matchCache) reset() {
 	if c.m != nil {
 		c.m, c.bytes = nil, 0
 	}
+}
+
+// CachedTextMatches reports whether FindTextMatchesInContext(text, nil, idx) is cached.
+func (idx *PersonIndex) CachedTextMatches(text string) bool {
+	if idx == nil {
+		return false
+	}
+	_, ok := idx.matches.get(text)
+	return ok
 }

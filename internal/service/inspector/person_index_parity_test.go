@@ -11,6 +11,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"dep_service/internal/service/inspector"
+	"dep_service/internal/service/preview"
 )
 
 func TestWRK176_InspectorPDF_CrossPagePersonIndex(t *testing.T) {
@@ -60,15 +61,17 @@ func TestWRK176_InspectorTables_FreeTextPersonIndex(t *testing.T) {
 	}
 	_ = f.Close()
 
-	info, err := inspector.New().Inspect(ctx, xlsxPath)
+	// Free-text search is switched on by the user, so the preview is requested
+	// with column 2 in free-text mode, as the UI does.
+	xlsxRows, err := preview.New().GetSheetRowsWithModes(ctx, xlsxPath, "Sheet1", 0, 10, "salt-176", nil, []int{2})
 	if err != nil {
-		t.Fatalf("Inspect XLSX: %v", err)
+		t.Fatalf("preview XLSX: %v", err)
 	}
-	if len(info.PreviewRows) < 2 {
-		t.Fatalf("expected 2 preview rows, got %d", len(info.PreviewRows))
+	if len(xlsxRows) < 2 {
+		t.Fatalf("expected 2 preview rows, got %d", len(xlsxRows))
 	}
-	if strings.Contains(info.PreviewRows[0].After[1], "Петрову") || !strings.Contains(info.PreviewRows[0].After[1], "[ФИО_") || !strings.Contains(info.PreviewRows[0].After[1], "Передать ") {
-		t.Errorf("XLSX preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", info.PreviewRows[0].After[1])
+	if strings.Contains(xlsxRows[0].After[1], "Петрову") || !strings.Contains(xlsxRows[0].After[1], "[ФИО_") || !strings.Contains(xlsxRows[0].After[1], "Передать ") {
+		t.Errorf("XLSX preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", xlsxRows[0].After[1])
 	}
 
 	// 2. CSV with same cross-row person reference.
@@ -77,14 +80,14 @@ func TestWRK176_InspectorTables_FreeTextPersonIndex(t *testing.T) {
 	if err := os.WriteFile(csvPath, []byte(csvBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	csvInfo, err := inspector.New().Inspect(ctx, csvPath)
+	csvRows, err := preview.New().GetSheetRowsWithModes(ctx, csvPath, "", 0, 10, "salt-176", nil, []int{2})
 	if err != nil {
-		t.Fatalf("Inspect CSV: %v", err)
+		t.Fatalf("preview CSV: %v", err)
 	}
-	if len(csvInfo.PreviewRows) < 2 {
-		t.Fatalf("expected 2 CSV preview rows, got %d", len(csvInfo.PreviewRows))
+	if len(csvRows) < 2 {
+		t.Fatalf("expected 2 CSV preview rows, got %d", len(csvRows))
 	}
-	if strings.Contains(csvInfo.PreviewRows[0].After[1], "Петрову") || !strings.Contains(csvInfo.PreviewRows[0].After[1], "[ФИО_") || !strings.Contains(csvInfo.PreviewRows[0].After[1], "Выдать пропуск ") {
-		t.Errorf("CSV preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", csvInfo.PreviewRows[0].After[1])
+	if strings.Contains(csvRows[0].After[1], "Петрову") || !strings.Contains(csvRows[0].After[1], "[ФИО_") || !strings.Contains(csvRows[0].After[1], "Выдать пропуск ") {
+		t.Errorf("CSV preview row 1 should replace 'Петрову' with [ФИО_...] preserving surrounding text, got %q", csvRows[0].After[1])
 	}
 }

@@ -141,6 +141,10 @@ func TestFreeTextExclusions_SheetAndColumnIsolation(t *testing.T) {
 	out := new(bytes.Buffer)
 	opts := map[string]interface{}{
 		"salt": "salt-iso",
+		"column_modes_by_sheet": map[string]map[int]string{
+			"Sheet1": {1: "free_text", 2: "free_text"},
+			"Sheet2": {1: "free_text"},
+		},
 		"free_text_exclusions_by_sheet": map[string]map[int][]string{
 			"Sheet1": {1: {"DATE"}},
 		},

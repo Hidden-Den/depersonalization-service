@@ -195,40 +195,11 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}
 	colTypes, cached := formats.GetCachedSheetColumnTypes(path, "")
 	if !cached {
-		usedIter := false
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, func(yield func([]string) bool) error {
-			usedIter = true
-			for {
-				rec, readErr := csvReader.Read()
-				if readErr != nil {
-					if errors.Is(readErr, io.EOF) {
-						return nil
-					}
-					return fmt.Errorf("failed to read csv row: %w", readErr)
-				}
-				if !yield(rec) {
-					return nil
-				}
-			}
-		}, nil, nil)
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, nil, nil, nil)
 		if err != nil {
 			return nil, err
 		}
 		formats.SetCachedSheetColumnTypes(path, "", colTypes)
-		if usedIter {
-			if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
-				return nil, fmt.Errorf("failed to rewind csv file: %w", seekErr)
-			}
-			csvReader, _, err = formats.NewEncodingAwareCSVReader(file, 0)
-			if err != nil {
-				return nil, fmt.Errorf("failed to reinitialize csv reader: %w", err)
-			}
-			for i := 0; i < len(sample); i++ {
-				if _, skipErr := csvReader.Read(); skipErr != nil {
-					break
-				}
-			}
-		}
 	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
@@ -386,31 +357,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 	}
 	colTypes, cached := formats.GetCachedSheetColumnTypes(path, sheetName)
 	if !cached {
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
-			if len(sample) < xlsxInspectSampleRows {
-				return nil
-			}
-			scanIter, scanErr := xl.RowsOf(sheetName, formats.UnknownColumns(sheetName, headers, sampleData, nil))
-			if scanErr != nil {
-				return fmt.Errorf("failed to scan rows from sheet %s: %w", sheetName, scanErr)
-			}
-			defer scanIter.Close()
-			rIdx := 0
-			for scanIter.Next() {
-				rIdx++
-				if rIdx <= len(sample) {
-					continue
-				}
-				cols, colErr := scanIter.Columns()
-				if colErr != nil {
-					return fmt.Errorf("failed to read row %d from sheet %s: %w", rIdx, sheetName, colErr)
-				}
-				if !yield(cols) {
-					break
-				}
-			}
-			return scanIter.Error()
-		}, nil, nil)
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, nil, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -665,6 +612,12 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 	headers := formats.BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
 	if len(headers) > 0 {
 		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	}
+	// The handlers count every physical row; the UI shows data rows, as for
+	// XLSX and CSV, so the header block is not part of the count.
+	rowCount -= bounds.DataStartIdx
+	if rowCount < 0 {
+		rowCount = 0
 	}
 
 	var sampleData [][]string

@@ -154,52 +154,9 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 	}
 
-	var extraScannedRows [][]string
-	var extraScannedBytes int64
-	usedIter := false
-	colTypes, err := ResolveSheetColumnTypes(ctx, "", headers, initialRows[headerIdx+1:], func(yield func([]string) bool) error {
-		usedIter = true
-		for {
-			rec, readErr := csvReader.Read()
-			if readErr != nil {
-				if errors.Is(readErr, io.EOF) {
-					return nil
-				}
-				return fmt.Errorf("failed to read csv rows: %w", readErr)
-			}
-			if rs == nil {
-				for _, cell := range rec {
-					extraScannedBytes += int64(len(cell))
-				}
-				if extraScannedBytes > maxTXTIndexBufferBytes {
-					return fmt.Errorf("non-seekable csv stream exceeds %d-byte limit during column scan", maxTXTIndexBufferBytes)
-				}
-				extraScannedRows = append(extraScannedRows, rec)
-			}
-			if !yield(rec) {
-				return nil
-			}
-		}
-	}, options, disabledMap)
+	colTypes, err := ResolveSheetColumnTypes(ctx, "", headers, initialRows[headerIdx+1:], nil, options, disabledMap)
 	if err != nil {
 		return err
-	}
-	if usedIter && rs != nil {
-		if _, seekErr := rs.Seek(startPos, io.SeekStart); seekErr != nil {
-			return fmt.Errorf("failed rewinding csv stream: %w", seekErr)
-		}
-		csvReader, _, err = NewEncodingAwareCSVReader(rs, comma)
-		if err != nil {
-			return fmt.Errorf("failed to reinitialize csv reader: %w", err)
-		}
-		for i := 0; i < len(initialRows); i++ {
-			if _, skipErr := csvReader.Read(); skipErr != nil {
-				if errors.Is(skipErr, io.EOF) {
-					break
-				}
-				return fmt.Errorf("failed skipping initial csv rows: %w", skipErr)
-			}
-		}
 	}
 	exclusions := FreeTextExclusions("", options)
 
@@ -278,6 +235,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				return fmt.Errorf("failed skipping csv header on pass 2: %w", err)
 			}
 		}
+		batch, batchIdx := NewFreeTextBatch(colTypes, disabledMap, personIdx)
 		for {
 			select {
 			case <-ctx.Done():
@@ -291,13 +249,21 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				}
 				return fmt.Errorf("failed reading csv row: %w", err)
 			}
-			if err := csvWriter.Write(transformRow(record, personIdx)); err != nil {
-				return fmt.Errorf("failed writing csv row: %w", err)
+			if err := batch.Do(record, func() error {
+				if err := csvWriter.Write(transformRow(record, batchIdx)); err != nil {
+					return fmt.Errorf("failed writing csv row: %w", err)
+				}
+				rowCount++
+				if progressFn != nil && rowCount%50 == 0 {
+					progressFn(rowCount)
+				}
+				return nil
+			}); err != nil {
+				return err
 			}
-			rowCount++
-			if progressFn != nil && rowCount%50 == 0 {
-				progressFn(rowCount)
-			}
+		}
+		if err := batch.Flush(); err != nil {
+			return err
 		}
 		if progressFn != nil && rowCount%50 != 0 {
 			progressFn(rowCount)
@@ -313,12 +279,6 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 			}
 			rawDataRows = append(rawDataRows, initialRows[i])
 			for _, cell := range initialRows[i] {
-				bufferedBytes += int64(len(cell))
-			}
-		}
-		for _, record := range extraScannedRows {
-			rawDataRows = append(rawDataRows, record)
-			for _, cell := range record {
 				bufferedBytes += int64(len(cell))
 			}
 		}
@@ -353,10 +313,19 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		type pendingCSVRow struct {
 			outRow []string
 		}
+		batch, batchIdx := NewFreeTextBatch(colTypes, disabledMap, personIdx)
 		if shouldShuffle {
 			allDataRows := make([]pendingCSVRow, len(rawDataRows))
 			for i, rec := range rawDataRows {
-				allDataRows[i] = pendingCSVRow{outRow: transformRow(rec, personIdx)}
+				if err := batch.Do(rec, func() error {
+					allDataRows[i] = pendingCSVRow{outRow: transformRow(rec, batchIdx)}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+			if err := batch.Flush(); err != nil {
+				return err
 			}
 			ShuffleRows(h.Anon, allDataRows)
 			for _, pr := range allDataRows {
@@ -380,13 +349,21 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 					return ctx.Err()
 				default:
 				}
-				if err := csvWriter.Write(transformRow(rec, personIdx)); err != nil {
-					return fmt.Errorf("failed writing csv row: %w", err)
+				if err := batch.Do(rec, func() error {
+					if err := csvWriter.Write(transformRow(rec, batchIdx)); err != nil {
+						return fmt.Errorf("failed writing csv row: %w", err)
+					}
+					rowCount++
+					if progressFn != nil && rowCount%50 == 0 {
+						progressFn(rowCount)
+					}
+					return nil
+				}); err != nil {
+					return err
 				}
-				rowCount++
-				if progressFn != nil && rowCount%50 == 0 {
-					progressFn(rowCount)
-				}
+			}
+			if err := batch.Flush(); err != nil {
+				return err
 			}
 		}
 
@@ -395,28 +372,22 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 	} else {
 		// Write already-buffered data rows directly (streaming mode)
-		for i := headerIdx + 1; i < len(initialRows); i++ {
-			outRow := transformRow(initialRows[i], nil)
-			if err := csvWriter.Write(outRow); err != nil {
-				return fmt.Errorf("failed writing csv row: %w", err)
-			}
-			rowCount++
-			if progressFn != nil && rowCount%50 == 0 {
-				progressFn(rowCount)
-			}
+		batch, batchIdx := NewFreeTextBatch(colTypes, disabledMap, nil)
+		writeRecord := func(record []string) error {
+			return batch.Do(record, func() error {
+				if err := csvWriter.Write(transformRow(record, batchIdx)); err != nil {
+					return fmt.Errorf("failed writing csv row: %w", err)
+				}
+				rowCount++
+				if progressFn != nil && rowCount%50 == 0 {
+					progressFn(rowCount)
+				}
+				return nil
+			})
 		}
-		for _, record := range extraScannedRows {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-			if err := csvWriter.Write(transformRow(record, nil)); err != nil {
-				return fmt.Errorf("failed writing csv row: %w", err)
-			}
-			rowCount++
-			if progressFn != nil && rowCount%50 == 0 {
-				progressFn(rowCount)
+		for i := headerIdx + 1; i < len(initialRows); i++ {
+			if err := writeRecord(initialRows[i]); err != nil {
+				return err
 			}
 		}
 
@@ -436,14 +407,12 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				return fmt.Errorf("failed reading csv row: %w", err)
 			}
 
-			if err := csvWriter.Write(transformRow(record, nil)); err != nil {
-				return fmt.Errorf("failed writing csv row: %w", err)
+			if err := writeRecord(record); err != nil {
+				return err
 			}
-
-			rowCount++
-			if progressFn != nil && rowCount%50 == 0 {
-				progressFn(rowCount)
-			}
+		}
+		if err := batch.Flush(); err != nil {
+			return err
 		}
 	}
 
