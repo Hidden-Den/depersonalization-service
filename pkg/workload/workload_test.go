@@ -126,10 +126,8 @@ func TestRunReusesThreads(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("Linux cannot restore niceness without privileges, so threads are destroyed there")
 	}
-	var unlocked atomic.Int32
-	orig := unlockThread
-	unlockThread = func() { unlocked.Add(1); orig() }
-	t.Cleanup(func() { unlockThread = orig })
+	start := threadsReturned.Load()
+	returned := func() int64 { return threadsReturned.Load() - start }
 
 	Run(func() {})
 	if err := Ordered(3, func(emit func(int) bool) error {
@@ -145,11 +143,11 @@ func TestRunReusesThreads(t *testing.T) {
 	// Run uses one thread, Ordered three workers and a producer. A thread is returned just
 	// after its work signals completion, so give the last ones a moment.
 	deadline := time.Now().Add(2 * time.Second)
-	for unlocked.Load() < 5 && time.Now().Before(deadline) {
+	for returned() < 5 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	// Threads still finishing from earlier tests may add to the count.
-	if got := unlocked.Load(); got < 5 {
+	if got := returned(); got < 5 {
 		t.Fatalf("%d of 5 background threads were returned to the pool; the rest are destroyed", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -58,8 +59,8 @@ func ApplyMemoryLimit() {
 
 var totalRAM = sync.OnceValue(physicalMemory)
 
-// unlockThread is runtime.UnlockOSThread; tests replace it to see that threads are kept.
-var unlockThread = runtime.UnlockOSThread
+// threadsReturned counts background threads given back to the runtime's pool; tests read it.
+var threadsReturned atomic.Int64
 
 // goLow runs fn in a goroutine on its own OS thread with lowered priority. Afterwards the
 // thread gets its priority back and returns to the runtime's pool.
@@ -76,7 +77,8 @@ func goLow(fn func()) {
 		restore := lowerThreadPriority()
 		defer func() {
 			if restore() {
-				unlockThread()
+				threadsReturned.Add(1)
+				runtime.UnlockOSThread()
 			}
 		}()
 		fn()
