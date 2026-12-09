@@ -98,9 +98,9 @@ func (t *odsTokenizer) fill() (bool, error) {
 		copy(nb, t.buf)
 		t.buf = nb
 	}
-	n, err := io.ReadFull(t.r, t.buf[len(t.buf):cap(t.buf)])
+	n, err := readFullStream(t.r, t.buf[len(t.buf):cap(t.buf)])
 	t.buf = t.buf[:len(t.buf)+n]
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
+	if err == io.EOF {
 		t.eof = true
 		return n > 0, nil
 	}

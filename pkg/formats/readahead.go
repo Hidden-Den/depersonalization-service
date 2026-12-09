@@ -70,6 +70,26 @@ func (r *readAheadReaderAt) fill(pos int64) error {
 	return err
 }
 
+// readFullStream fills buf from r like io.ReadFull, but returns io.EOF only when
+// r itself ended cleanly: an error of r, io.ErrUnexpectedEOF from a truncated
+// deflate stream included, is passed on as is rather than turned into EOF.
+func readFullStream(r io.Reader, buf []byte) (int, error) {
+	n, empty := 0, 0
+	for n < len(buf) {
+		m, err := r.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		if m > 0 {
+			empty = 0
+		} else if empty++; empty >= 100 {
+			return n, io.ErrNoProgress
+		}
+	}
+	return n, nil
+}
+
 // asyncReadChunk is the size of the blocks asyncReader reads ahead.
 const asyncReadChunk = 1 << 20
 
@@ -115,10 +135,7 @@ func (a *asyncReader) fill() {
 		case <-a.stop:
 			return
 		}
-		n, err := io.ReadFull(a.rc, buf)
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
-		}
+		n, err := readFullStream(a.rc, buf)
 		select {
 		case a.ch <- asyncBlock{data: buf[:n], err: err}:
 		case <-a.stop:

@@ -76,3 +76,37 @@ func TestPersonIndexSeenColumnsStartOver(t *testing.T) {
 		t.Errorf("len(seenCols) = %d, want 10", n)
 	}
 }
+
+// A full cache keeps the generation filled last, so a batch analyzed just before
+// the rotation is still served.
+func TestMatchCacheRotatesGenerations(t *testing.T) {
+	var c matchCache
+	big := strings.Repeat("я", matchCacheMaxText/4) // 2 bytes a rune: under matchCacheMaxText
+	n := 0
+	put := func() string {
+		n++
+		s := big + strconv.Itoa(n)
+		c.put(s, nil)
+		return s
+	}
+	first := put()
+	for c.prev == nil {
+		put()
+	}
+	if _, ok := c.get(first); !ok {
+		t.Fatal("the previous generation must still be readable after one rotation")
+	}
+	recent := put()
+	for {
+		if _, ok := c.m[recent]; !ok {
+			break // rotated into the previous generation
+		}
+		put()
+	}
+	if _, ok := c.get(recent); !ok {
+		t.Fatal("a value put just before a rotation must still be readable")
+	}
+	if _, ok := c.get(first); ok {
+		t.Fatal("two rotations must drop the oldest generation")
+	}
+}

@@ -109,7 +109,13 @@ type odsStreamPass struct {
 
 func (p *odsStreamPass) run(t *odsTokenizer) error {
 	var cur *odsStreamSheet
+	var skippedRow func() error
+	if p.skipped != nil {
+		// Write a skipped sheet out row by row instead of holding it until its end.
+		skippedRow = func() error { return p.skipped(t.offset()) }
+	}
 	return scanODSTokens(t, true, true, odsScanVisitor{
+		onSkippedRow: skippedRow,
 		onSheet: func(idx int, name string) error {
 			cur = &odsStreamSheet{idx: idx, name: name}
 			if p.targetSheet != "" && name != p.targetSheet {

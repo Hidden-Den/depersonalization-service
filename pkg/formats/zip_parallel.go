@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math"
+	"sync/atomic"
 
 	"dep_service/pkg/workload"
 )
@@ -29,6 +30,8 @@ type parallelDeflateWriter struct {
 	sent chan chan deflatedChunk
 	done chan error
 	err  error
+	// failed is set by drain on the first output error, so Write stops early.
+	failed atomic.Pointer[error]
 }
 
 // createParallelDeflate adds the entry name to zw and returns its writer. Close
@@ -58,13 +61,15 @@ func (w *parallelDeflateWriter) drain(sent <-chan chan deflatedChunk, out io.Wri
 		if err != nil {
 			continue
 		}
-		if err = c.err; err != nil {
-			continue
+		if err = c.err; err == nil {
+			_, _ = sum.Write(c.raw)
+			w.fh.UncompressedSize64 += uint64(len(c.raw))
+			w.fh.CompressedSize64 += uint64(len(c.comp))
+			_, err = out.Write(c.comp)
 		}
-		_, _ = sum.Write(c.raw)
-		w.fh.UncompressedSize64 += uint64(len(c.raw))
-		w.fh.CompressedSize64 += uint64(len(c.comp))
-		_, err = out.Write(c.comp)
+		if err != nil {
+			w.failed.Store(&err)
+		}
 	}
 	w.fh.CRC32 = sum.Sum32()
 	w.done <- err
@@ -94,6 +99,9 @@ func (w *parallelDeflateWriter) submit(data []byte, last bool) {
 func (w *parallelDeflateWriter) Write(p []byte) (int, error) {
 	if w.err != nil {
 		return 0, w.err
+	}
+	if e := w.failed.Load(); e != nil {
+		return 0, *e
 	}
 	n := len(p)
 	for len(p) > 0 {

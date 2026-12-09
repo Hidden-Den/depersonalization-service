@@ -21,6 +21,9 @@ var errCountODSRows = errors.New("count remaining ods rows")
 type odsScanVisitor struct {
 	// onSheet is called when a table starts.
 	onSheet func(sheetIdx int, name string) error
+	// onSkippedRow is called at the end of each row of a sheet skipped with
+	// errSkipODSSheet (may be nil), so a rewriter can pass it on as it goes.
+	onSkippedRow func() error
 	// onRow is called when a row ends. The row is not reused after the call.
 	onRow func(sheetIdx int, name string, rowIdx int, row *odsRow) error
 	// onSheetEnd is called when a table ends, with its row count.
@@ -60,6 +63,7 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 	cellColIdx := 0
 	skipSheet := false
 	countRows := false
+	depth := 0 // open elements, to tell a complete document from a cut-off one
 
 	stop := func(err error) error {
 		if errors.Is(err, errStopODSScan) {
@@ -132,12 +136,21 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 	for {
 		err := t.next()
 		if err == io.EOF {
+			if depth > 0 || inSheet {
+				return errors.New("content.xml ends before the document is complete")
+			}
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("xml decode error: %w", err)
 		}
 		offsetBefore, offsetAfter := t.start, t.end
+		switch {
+		case t.kind == odsTokStart && !t.selfClose:
+			depth++
+		case t.kind == odsTokEnd:
+			depth--
+		}
 
 		if countRows {
 			// Only rows and the end of the sheet matter; cells are not parsed.
@@ -156,6 +169,11 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 		}
 		if skipSheet {
 			// Pass over the rows of a sheet the visitor does not want, down to its end tag.
+			if t.kind == odsTokEnd && t.is("table", "table-row") && v.onSkippedRow != nil {
+				if err := v.onSkippedRow(); err != nil {
+					return stop(err)
+				}
+			}
 			if t.kind == odsTokEnd && t.is("table", "table") {
 				skipSheet = false
 				if err := endTag(offsetBefore, offsetAfter); err != nil {

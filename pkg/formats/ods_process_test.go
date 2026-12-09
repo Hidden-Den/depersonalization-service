@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -164,5 +165,70 @@ func TestODSStreamProcessToXLSX_WindowSlides(t *testing.T) {
 	}
 	if !strings.Contains(big, "## Лист2") || strings.Contains(big, "Иванов Иван Петрович") {
 		t.Fatalf("unexpected xlsx output:\n%.300s", big)
+	}
+}
+
+// errAfterReader returns err once the data is used up, as a truncated deflate stream does.
+type errAfterReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e errAfterReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		return n, e.err
+	}
+	return n, err
+}
+
+// A content.xml that breaks off must fail, not yield a cut-off document.
+func TestODSScan_TruncatedContentFails(t *testing.T) {
+	src := buildODSFixture(t, 50)
+	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := readZipEntry(zr, "content.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := content[:len(content)*2/3]
+	for name, r := range map[string]io.Reader{
+		"clean EOF":        bytes.NewReader(cut),
+		"unexpected EOF":   errAfterReader{bytes.NewReader(cut), io.ErrUnexpectedEOF},
+		"async, early EOF": newAsyncReader(io.NopCloser(errAfterReader{bytes.NewReader(cut), io.ErrUnexpectedEOF})),
+	} {
+		if err := scanODSTokens(newODSTokenizer(r), false, false, odsScanVisitor{}); err == nil {
+			t.Errorf("%s: truncated content.xml scanned without an error", name)
+		}
+	}
+	if err := scanODSTokens(newODSTokenizer(bytes.NewReader(content)), false, false, odsScanVisitor{}); err != nil {
+		t.Fatalf("complete content.xml: %v", err)
+	}
+}
+
+// A sheet left out with the "sheet" option is copied unchanged, row by row.
+func TestODSStreamProcess_SkippedSheetUnchanged(t *testing.T) {
+	src := buildODSFixture(t, 300)
+	var out bytes.Buffer
+	withODSReadChunk(97, func() {
+		_, err := NewODSHandler(anonymizer.New("s")).Process(context.Background(), bytes.NewReader(src), int64(len(src)), &out,
+			map[string]interface{}{"salt": "s", "sheet": "Лист2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	sheet1 := func(content string) string {
+		i := strings.Index(content, `<table:table table:name="Лист1"`)
+		j := strings.Index(content, `<table:table table:name="Лист2"`)
+		return content[i:j]
+	}
+	orig, got := odsContentOf(t, src), odsContentOf(t, out.Bytes())
+	if sheet1(orig) != sheet1(got) {
+		t.Fatal("the skipped sheet was changed")
+	}
+	if orig == got {
+		t.Fatal("the target sheet was not anonymized")
 	}
 }
