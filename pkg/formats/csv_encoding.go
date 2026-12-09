@@ -150,7 +150,7 @@ const csvDelimiterSampleBytes = 16384
 // csvDelimiterSampleLines is how many non-empty lines detectCSVDelimiter looks at.
 const csvDelimiterSampleLines = 20
 
-// detectCSVDelimiter picks ';', '\t' or ',' from the leading lines of a file: the candidate
+// detectCSVDelimiter picks ';', '\t', '|' or ',' from the leading lines of a file: the candidate
 // that occurs the same number of times in the most lines. Looking at one line is not enough:
 // a report title above the table ("Отчёт за май") has no delimiter at all, and the whole file
 // would then be read as a single column and left as it is. Quoted text is not counted.
@@ -160,7 +160,7 @@ func detectCSVDelimiter(sample string, truncated bool) rune {
 	if truncated && len(lines) > 1 {
 		lines = lines[:len(lines)-1]
 	}
-	candidates := []rune{';', '\t', ','}
+	candidates := []rune{';', '\t', '|', ','}
 	counts := make([][]int, len(candidates))
 	n := 0
 	inQuotes := false
