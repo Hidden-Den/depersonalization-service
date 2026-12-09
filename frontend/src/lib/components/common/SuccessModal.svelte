@@ -11,6 +11,13 @@
   type SecretKind = 'archive' | 'key';
   let copiedKind = $state<SecretKind | null>(null);
 
+  // Те же форматы, что открывает бэкенд (openableExtensions в internal/desktop/shellopen.go).
+  const OPENABLE_EXTENSIONS = new Set([
+    'xlsx', 'xlsm', 'xlsb', 'xls', 'ods', 'xods', 'csv', 'tsv',
+    'docx', 'odt', 'txt', 'text', 'pdf', 'zip'
+  ]);
+  const isOpenable = (filePath: string) => OPENABLE_EXTENSIONS.has(splitPath(filePath).ext);
+
   const getDirectory = (filePath: string) => splitPath(filePath).dir;
   const getFileName = (filePath: string) => splitPath(filePath).filename;
 
@@ -47,7 +54,7 @@
     if (!res) return [];
     const files: { path: string; icon: IconName; iconClass: string; title: string; openable: boolean }[] = [];
     if (res.outputPath) {
-      files.push({ path: res.outputPath, icon: 'document', iconClass: 'text-emerald-700', title: 'Показать файл в папке', openable: true });
+      files.push({ path: res.outputPath, icon: 'document', iconClass: 'text-emerald-700', title: 'Показать файл в папке', openable: isOpenable(res.outputPath) });
     }
     if (!isRestore && res.archivePath) {
       files.push({ path: res.archivePath, icon: 'archive', iconClass: 'text-amber-600', title: 'Показать архив в папке', openable: false });

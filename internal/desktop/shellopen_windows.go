@@ -5,6 +5,7 @@ package desktop
 import (
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -30,7 +31,23 @@ func revealInFileManager(path string) error {
 }
 
 // openWithDefaultApp opens path in the application registered for its type.
+//
+// The handler may be a shell extension, so Microsoft asks for COM to be
+// initialized on the calling thread first. Wails runs bindings on arbitrary
+// goroutines, hence the locked OS thread.
 func openWithDefaultApp(path string) error {
+	goruntime.LockOSThread()
+	defer goruntime.UnlockOSThread()
+	switch err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err {
+	case nil, syscall.Errno(windows.S_FALSE):
+		// S_FALSE: COM was already initialized here; the call still has to be balanced.
+		defer windows.CoUninitialize()
+	case syscall.Errno(windows.RPC_E_CHANGED_MODE):
+		// The thread already has another apartment; ShellExecute works in it.
+	default:
+		return err
+	}
+
 	verb, err := windows.UTF16PtrFromString("open")
 	if err != nil {
 		return err
