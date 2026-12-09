@@ -25,6 +25,9 @@ type odsStreamRewriter struct {
 	t    *odsTokenizer
 	w    io.Writer
 	last int
+	// hidden, when set, holds edits outside cell values (annotation authors and
+	// text, link targets), queued in document order and written out on flush.
+	hidden *odsHiddenEdits
 }
 
 func newODSStreamRewriter(t *odsTokenizer, w io.Writer) *odsStreamRewriter {
@@ -52,8 +55,32 @@ func (rw *odsStreamRewriter) apply(reps []textReplacement) error {
 	return nil
 }
 
-// flushTo writes the unchanged bytes up to the absolute offset off.
+// flushTo writes the bytes up to the absolute offset off, applying the queued
+// hidden-data edits that end there or before.
 func (rw *odsStreamRewriter) flushTo(off int) error {
+	if h := rw.hidden; h != nil {
+		for len(h.queue) > 0 && h.queue[0].end <= off {
+			e := h.queue[0]
+			h.queue = h.queue[1:]
+			if e.start < rw.last {
+				// Overlaps a cell edit already written: that edit wins.
+				continue
+			}
+			if err := rw.write(e.start); err != nil {
+				return err
+			}
+			if _, err := rw.w.Write(e.newText); err != nil {
+				return err
+			}
+			rw.last = e.end
+			rw.t.keep = e.end
+		}
+	}
+	return rw.write(off)
+}
+
+// write writes the unchanged bytes up to the absolute offset off.
+func (rw *odsStreamRewriter) write(off int) error {
 	if off <= rw.last {
 		return nil
 	}
@@ -105,6 +132,8 @@ type odsStreamPass struct {
 	skipped func(end int) error
 	// sheetEnd is called after the last row of a processed sheet (may be nil).
 	sheetEnd func(sh *odsStreamSheet) error
+	// hidden, when set, collects edits of hidden data from every token.
+	hidden *odsHiddenEdits
 }
 
 func (p *odsStreamPass) run(t *odsTokenizer) error {
@@ -115,6 +144,7 @@ func (p *odsStreamPass) run(t *odsTokenizer) error {
 		skippedRow = func() error { return p.skipped(t.offset()) }
 	}
 	return scanODSTokens(t, true, true, odsScanVisitor{
+		hidden:       p.hidden,
 		onSkippedRow: skippedRow,
 		onSheet: func(idx int, name string) error {
 			cur = &odsStreamSheet{idx: idx, name: name}
@@ -320,6 +350,7 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		return nil, err
 	}
 	dm, ts, targetSheet, progressFn := odsProcessSetup(options)
+	hidden := newODSAnonymizeHiddenEdits(options, ts, dm)
 
 	processedRows := 0
 	err = repackODSZip(zr, w, func(cw io.Writer) error {
@@ -330,11 +361,13 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		defer rc.Close()
 		t := newODSTokenizer(rc)
 		rw := newODSStreamRewriter(t, cw)
+		rw.hidden = hidden
 		pass := &odsStreamPass{
 			ctx:         ctx,
 			options:     options,
 			targetSheet: targetSheet,
 			open:        open,
+			hidden:      hidden,
 			row: func(sh *odsStreamSheet, r odsStreamRow) error {
 				processedRows++
 				if progressFn != nil && processedRows%50 == 0 {

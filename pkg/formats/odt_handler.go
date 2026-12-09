@@ -96,6 +96,9 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 	tblDepth := 0
 	trDepth := 0
 	tcDepth := 0
+	// authorText counts open author elements of annotations (dc:creator, dc:date,
+	// initials): their text is metadata, not paragraph text.
+	authorText := 0
 
 	var curTable odtTable
 	var curRow odtRow
@@ -114,6 +117,9 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if inParaDepth > 0 && isODFAuthorElement(t.Name) {
+				authorText++
+			}
 			if t.Name.Local == "table-header-rows" {
 				inHeaderRowsDepth++
 			} else if t.Name.Local == "table" {
@@ -169,6 +175,9 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 			}
 
 		case xml.EndElement:
+			if authorText > 0 && isODFAuthorElement(t.Name) {
+				authorText--
+			}
 			if inParaDepth > 0 {
 				inParaDepth--
 				if inParaDepth == 0 && curPara != nil {
@@ -221,7 +230,7 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 			}
 
 		case xml.CharData:
-			if inParaDepth > 0 && curPara != nil {
+			if inParaDepth > 0 && curPara != nil && authorText == 0 {
 				textVal := string(t)
 				curPara.nodes = append(curPara.nodes, odtTextNode{
 					startOffset: startOffset,
@@ -675,7 +684,24 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		}
 
 		newXML := applyReplacements(data, replacements)
-		updatedXMLs[part.name] = newXML
+		updatedXMLs[part.name] = sanitizeODFXML(newXML, !disabledTypes["EMAIL"], !disabledTypes["PHONE"])
+	}
+
+	remainingPackageXML := maxArchiveTotalXMLBytes
+	for _, f := range zr.File {
+		if !isODFSanitizedEntry(f.Name) {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("failed to open %s: %w", f.Name, err)
+		}
+		raw, err := readLimitedWithBudget(rc, maxArchiveEntryBytes, &remainingPackageXML, f.Name)
+		_ = rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", f.Name, err)
+		}
+		updatedXMLs[f.Name], _ = sanitizeODFPackageEntry(f.Name, raw)
 	}
 
 	// Repack output zip
@@ -720,8 +746,8 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 		default:
 		}
 
-		if f.Name == "mimetype" {
-			continue // Already written
+		if f.Name == "mimetype" || isODFThumbnail(f.Name) {
+			continue // Already written, or a preview of the original first page
 		}
 
 		if updatedData, ok := updatedXMLs[f.Name]; ok {
