@@ -386,6 +386,8 @@ func (h *ODSHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 			return err
 		}
 		return rw.finish()
+	}, func(styles []byte) ([]byte, error) {
+		return anonymizeODFStyles(styles, getDisabledEntityTypes(options), ts, dm)
 	})
 	if err != nil {
 		if ctx.Err() != nil {

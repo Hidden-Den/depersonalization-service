@@ -46,6 +46,12 @@ const odfTestManifestXML = `<?xml version="1.0" encoding="UTF-8"?>
 // buildODFArchive packs an ODF document with meta.xml, a thumbnail and a manifest.
 func buildODFArchive(t *testing.T, mimetype, contentXML string) []byte {
 	t.Helper()
+	return buildODFArchiveWith(t, mimetype, contentXML, nil)
+}
+
+// buildODFArchiveWith is buildODFArchive with extra entries (name to content).
+func buildODFArchiveWith(t *testing.T, mimetype, contentXML string, extra map[string]string) []byte {
+	t.Helper()
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
 	write := func(name string, method uint16, data string) {
@@ -62,6 +68,9 @@ func buildODFArchive(t *testing.T, mimetype, contentXML string) []byte {
 	write("meta.xml", zip.Deflate, odfTestMetaXML)
 	write("Thumbnails/thumbnail.png", zip.Store, "PNG-WITH-Иванов Иван Иванович")
 	write("META-INF/manifest.xml", zip.Deflate, strings.Replace(odfTestManifestXML, "%s", mimetype, 1))
+	for name, data := range extra {
+		write(name, zip.Deflate, data)
+	}
 	if err := zw.Close(); err != nil {
 		t.Fatalf("close zip: %v", err)
 	}
@@ -114,20 +123,7 @@ func assertPackageCleaned(t *testing.T, entries map[string]string) {
 	if !strings.Contains(manifest, `manifest:full-path="content.xml"`) {
 		t.Errorf("manifest lost its other entries: %s", manifest)
 	}
-	for name, body := range entries {
-		if !strings.HasSuffix(name, ".xml") {
-			continue
-		}
-		dec := xml.NewDecoder(strings.NewReader(body))
-		for {
-			if _, err := dec.Token(); err == io.EOF {
-				break
-			} else if err != nil {
-				t.Errorf("%s is not well-formed XML: %v", name, err)
-				break
-			}
-		}
-	}
+	assertWellFormedXML(t, entries)
 	meta := entries["meta.xml"]
 	for _, keep := range []string{"<meta:generator>LibreOffice/7.6</meta:generator>", "<dc:date>2026-01-01T00:00:00</dc:date>"} {
 		if !strings.Contains(meta, keep) {
@@ -440,5 +436,23 @@ func TestWRK195_ManifestAndLinkForms(t *testing.T) {
 	}
 	if _, ok := setTagAttrValue([]byte(`<text:a my-xlink:href="x">`), "xlink:href", "#"); ok {
 		t.Error("must not match a longer attribute name")
+	}
+}
+
+func assertWellFormedXML(t *testing.T, entries map[string]string) {
+	t.Helper()
+	for name, body := range entries {
+		if !strings.HasSuffix(name, ".xml") && !strings.HasSuffix(name, ".rels") {
+			continue
+		}
+		dec := xml.NewDecoder(strings.NewReader(body))
+		for {
+			if _, err := dec.Token(); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Errorf("%s is not well-formed XML: %v", name, err)
+				break
+			}
+		}
 	}
 }

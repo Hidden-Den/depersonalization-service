@@ -8,7 +8,6 @@ import (
 	"io"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"dep_service/pkg/anonymizer"
@@ -80,7 +79,7 @@ func sanitizeODFMeta(data []byte) []byte {
 		"description": true, "keyword": true, "printed-by": true,
 	}
 	data = sanitizeDocxLeafElements(data, func(n xml.Name) bool { return targets[n.Local] })
-	data = removeODFElements(data, func(se xml.StartElement) bool { return se.Name.Local == "user-defined" })
+	data = removeXMLElements(data, func(se xml.StartElement) bool { return se.Name.Local == "user-defined" })
 	// The template path and title often name the user (/home/ivanov/...).
 	return rewriteODFStartTags(data, func(se xml.StartElement) ([]xml.Attr, bool) {
 		if se.Name.Local != "template" {
@@ -102,7 +101,7 @@ func sanitizeODFMeta(data []byte) []byte {
 // sanitizeODFManifest drops the manifest entries of the removed thumbnail, so
 // the package stays consistent and opens without a repair prompt.
 func sanitizeODFManifest(data []byte) []byte {
-	return removeODFElements(data, func(se xml.StartElement) bool {
+	return removeXMLElements(data, func(se xml.StartElement) bool {
 		if se.Name.Local != "file-entry" {
 			return false
 		}
@@ -115,9 +114,9 @@ func sanitizeODFManifest(data []byte) []byte {
 	})
 }
 
-// removeODFElements removes the elements match selects, with their content
+// removeXMLElements removes the elements match selects, with their content
 // and the whitespace before them. Malformed XML is returned as it is.
-func removeODFElements(data []byte, match func(xml.StartElement) bool) []byte {
+func removeXMLElements(data []byte, match func(xml.StartElement) bool) []byte {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var reps []textReplacement
 	depth, from := 0, 0
@@ -155,6 +154,61 @@ func removeODFElements(data []byte, match func(xml.StartElement) bool) []byte {
 	return applyReplacements(data, reps)
 }
 
+// odfPersonalSettings are the settings.xml items that name people or their
+// files: the printer (its name and driver setup, often with a network path or
+// the user's name) and the mail-merge data source.
+var odfPersonalSettings = map[string]bool{
+	"PrinterName":               true,
+	"PrinterSetup":              true,
+	"CurrentDatabaseDataSource": true,
+	"CurrentDatabaseCommand":    true,
+}
+
+// sanitizeODFSettings empties the personal items of settings.xml. All of them
+// are strings or base64Binary, for which an empty value is valid.
+func sanitizeODFSettings(data []byte) []byte {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var reps []textReplacement
+	clear, from, to := false, 0, 0
+	for {
+		off := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return data
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			clear, from, to = false, 0, 0
+			if t.Name.Local == "config-item" {
+				for _, a := range t.Attr {
+					if a.Name.Local == "name" && odfPersonalSettings[a.Value] {
+						clear = true
+					}
+				}
+			}
+		case xml.CharData:
+			if clear {
+				if to == 0 {
+					from = off
+				}
+				to = int(dec.InputOffset())
+			}
+		case xml.EndElement:
+			if clear && to > from {
+				reps = append(reps, textReplacement{start: from, end: to})
+			}
+			clear = false
+		}
+	}
+	if len(reps) == 0 {
+		return data
+	}
+	return applyReplacements(data, reps)
+}
+
 // sanitizeODFPackageEntry returns the cleaned bytes of a package entry that
 // carries hidden data, or ok=false for entries copied as they are.
 func sanitizeODFPackageEntry(name string, data []byte) ([]byte, bool) {
@@ -163,13 +217,15 @@ func sanitizeODFPackageEntry(name string, data []byte) ([]byte, bool) {
 		return sanitizeODFMeta(data), true
 	case "META-INF/manifest.xml":
 		return sanitizeODFManifest(data), true
+	case "settings.xml":
+		return sanitizeODFSettings(data), true
 	}
 	return nil, false
 }
 
 // isODFSanitizedEntry reports whether sanitizeODFPackageEntry rewrites name.
 func isODFSanitizedEntry(name string) bool {
-	return name == "meta.xml" || name == "META-INF/manifest.xml"
+	return name == "meta.xml" || name == "META-INF/manifest.xml" || name == "settings.xml"
 }
 
 // sanitizeODFXML replaces authors of annotations and tracked changes and the
@@ -485,18 +541,7 @@ func anonymizeODFText(text string, disabled map[string]bool, ts *anonymizer.Toke
 
 // newODSRestoreHiddenEdits restores the tokens of annotation text.
 func newODSRestoreHiddenEdits(dm *depmap.DepMap) *odsHiddenEdits {
-	var pairs []tokenOrigPair
-	for k, v := range dm.Mapping {
-		if k != "" {
-			pairs = append(pairs, tokenOrigPair{token: k, orig: v})
-		}
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if len(pairs[i].token) == len(pairs[j].token) {
-			return pairs[i].token < pairs[j].token
-		}
-		return len(pairs[i].token) > len(pairs[j].token)
-	})
+	pairs := odtRestorePairs(dm)
 	return &odsHiddenEdits{
 		annotationText: func(text string) (string, bool) {
 			out, n := restoreRunSplitTokens([]string{text}, pairs)
@@ -506,14 +551,16 @@ func newODSRestoreHiddenEdits(dm *depmap.DepMap) *odsHiddenEdits {
 }
 
 // copyODFPackageEntries copies the entries of an ODF package to zw, except the
-// skipped ones and the thumbnail, cleaning meta.xml and the manifest.
-func copyODFPackageEntries(zr *zip.Reader, zw *zip.Writer, skip ...string) error {
+// skipped ones and the thumbnail, cleaning meta.xml, settings.xml and the
+// manifest. styles, when set, rewrites styles.xml (headers and footers).
+func copyODFPackageEntries(zr *zip.Reader, zw *zip.Writer, styles func([]byte) ([]byte, error), skip ...string) error {
 	budget := maxArchiveTotalXMLBytes
 	for _, f := range zr.File {
 		if slices.Contains(skip, f.Name) || isODFThumbnail(f.Name) {
 			continue
 		}
-		if !isODFSanitizedEntry(f.Name) {
+		isStyles := styles != nil && f.Name == "styles.xml"
+		if !isODFSanitizedEntry(f.Name) && !isStyles {
 			if err := zw.Copy(f); err != nil {
 				return fmt.Errorf("failed to copy entry %s: %w", f.Name, err)
 			}
@@ -528,7 +575,13 @@ func copyODFPackageEntries(zr *zip.Reader, zw *zip.Writer, skip ...string) error
 		if err != nil {
 			return fmt.Errorf("failed to read %s: %w", f.Name, err)
 		}
-		data, _ = sanitizeODFPackageEntry(f.Name, data)
+		if isStyles {
+			if data, err = styles(data); err != nil {
+				return fmt.Errorf("failed to process %s: %w", f.Name, err)
+			}
+		} else {
+			data, _ = sanitizeODFPackageEntry(f.Name, data)
+		}
 		fw, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate})
 		if err != nil {
 			return fmt.Errorf("failed to create zip entry %s: %w", f.Name, err)
@@ -538,4 +591,31 @@ func copyODFPackageEntries(zr *zip.Reader, zw *zip.Writer, skip ...string) error
 		}
 	}
 	return nil
+}
+
+// anonymizeODFStyles anonymizes the header and footer text of an ODS
+// styles.xml like ODT text: fields such as the page number stay in place.
+func anonymizeODFStyles(data []byte, disabled map[string]bool, ts *anonymizer.TokenSession, dm *depmap.DepMap) ([]byte, error) {
+	blocks, err := parseODTXML(data)
+	if err != nil {
+		return nil, err
+	}
+	paras := extractODTParagraphsFromBlocks(blocks)
+	var personIdx *detector.PersonIndex
+	if !disabled["FIO"] {
+		personIdx = buildODTPersonIndex([]odtParsedPart{{paras: paras}})
+	}
+	return applyReplacements(data, anonymizeODTParagraphs(paras, personIdx, disabled, ts, dm)), nil
+}
+
+// restoreODFStyles puts the originals back into the header and footer text.
+// styles.xml the parser cannot read is kept as it is: restore must not fail
+// over a part that may hold no tokens at all.
+func restoreODFStyles(data []byte, pairs []tokenOrigPair) ([]byte, error) {
+	blocks, err := parseODTXML(data)
+	if err != nil {
+		return data, nil
+	}
+	reps, _ := restoreODTParagraphs(extractODTParagraphsFromBlocks(blocks), pairs)
+	return applyReplacements(data, reps), nil
 }
