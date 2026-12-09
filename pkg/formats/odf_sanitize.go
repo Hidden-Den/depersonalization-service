@@ -71,13 +71,16 @@ func odfStripLink(target string, stripEmail, stripPhone bool) bool {
 }
 
 // sanitizeODFMeta clears the people and descriptions in meta.xml. The
-// generator, dates, statistics and the names of user-defined fields stay.
+// generator, dates and statistics stay. User-defined fields are removed whole:
+// their names can name people too, and an emptied typed value (date, float,
+// boolean) would not be valid.
 func sanitizeODFMeta(data []byte) []byte {
 	targets := map[string]bool{
 		"creator": true, "initial-creator": true, "title": true, "subject": true,
-		"description": true, "keyword": true, "printed-by": true, "user-defined": true,
+		"description": true, "keyword": true, "printed-by": true,
 	}
 	data = sanitizeDocxLeafElements(data, func(n xml.Name) bool { return targets[n.Local] })
+	data = removeODFElements(data, func(se xml.StartElement) bool { return se.Name.Local == "user-defined" })
 	// The template path and title often name the user (/home/ivanov/...).
 	return rewriteODFStartTags(data, func(se xml.StartElement) ([]xml.Attr, bool) {
 		if se.Name.Local != "template" {
@@ -96,12 +99,60 @@ func sanitizeODFMeta(data []byte) []byte {
 	})
 }
 
-var reODFThumbnailEntry = regexp.MustCompile(`\s*<manifest:file-entry\b[^>]*manifest:full-path="Thumbnails/[^"]*"[^>]*/>`)
-
 // sanitizeODFManifest drops the manifest entries of the removed thumbnail, so
 // the package stays consistent and opens without a repair prompt.
 func sanitizeODFManifest(data []byte) []byte {
-	return reODFThumbnailEntry.ReplaceAll(data, nil)
+	return removeODFElements(data, func(se xml.StartElement) bool {
+		if se.Name.Local != "file-entry" {
+			return false
+		}
+		for _, a := range se.Attr {
+			if a.Name.Local == "full-path" && isODFThumbnail(a.Value) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// removeODFElements removes the elements match selects, with their content
+// and the whitespace before them. Malformed XML is returned as it is.
+func removeODFElements(data []byte, match func(xml.StartElement) bool) []byte {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var reps []textReplacement
+	depth, from := 0, 0
+	for {
+		off := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return data
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth > 0 {
+				depth++
+			} else if match(t) {
+				depth, from = 1, off
+				for from > 0 && isXMLSpace(data[from-1]) {
+					from--
+				}
+			}
+		case xml.EndElement:
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					reps = append(reps, textReplacement{start: from, end: int(dec.InputOffset())})
+				}
+			}
+		}
+	}
+	if len(reps) == 0 {
+		return data
+	}
+	return applyReplacements(data, reps)
 }
 
 // sanitizeODFPackageEntry returns the cleaned bytes of a package entry that
@@ -236,9 +287,12 @@ func rewriteODFStartTags(data []byte, fn func(xml.StartElement) ([]xml.Attr, boo
 // feeds it every token; it queues edits in document order, which the stream
 // rewriter applies as it writes the bytes out.
 type odsHiddenEdits struct {
-	authors    bool // replace annotation authors with odfAuthorName
-	stripEmail bool
-	stripPhone bool
+	authors bool // replace annotation authors with odfAuthorName
+	// dropTrackedChanges removes table:tracked-changes, the change history
+	// with the authors of changes and the previous cell contents.
+	dropTrackedChanges bool
+	stripEmail         bool
+	stripPhone         bool
 	// annotationText maps the text of an annotation paragraph to its new
 	// text; nil leaves annotation text as it is.
 	annotationText func(text string) (string, bool)
@@ -252,10 +306,31 @@ type odsHiddenEdits struct {
 	annPStart  int
 	annPText   []byte
 	annPCDATA  bool
+
+	inTracked    bool
+	trackedStart int
 }
 
 // observe inspects the current token of t.
 func (h *odsHiddenEdits) observe(t *odsTokenizer) {
+	if h.dropTrackedChanges {
+		// The whole history goes as one edit; no other edit may start inside it.
+		if h.inTracked {
+			if t.kind == odsTokEnd && t.is("table", "tracked-changes") {
+				h.inTracked = false
+				h.queue = append(h.queue, textReplacement{start: h.trackedStart, end: t.end})
+			}
+			return
+		}
+		if t.kind == odsTokStart && t.is("table", "tracked-changes") {
+			if t.selfClose {
+				h.queue = append(h.queue, textReplacement{start: t.start, end: t.end})
+			} else {
+				h.inTracked, h.trackedStart = true, t.start
+			}
+			return
+		}
+	}
 	switch t.kind {
 	case odsTokStart:
 		// Most start tags are cells: look for href before parsing attributes.
@@ -326,25 +401,40 @@ func (h *odsHiddenEdits) endAnnotationParagraph(end int) {
 }
 
 func (h *odsHiddenEdits) observeLink(t *odsTokenizer) {
-	var name, value []byte
+	var name []byte
 	t.eachAttr(func(prefix, local, raw []byte) {
 		if name == nil && string(local) == "href" && odfStripLink(odsUnescape(raw), h.stripEmail, h.stripPhone) {
 			name = append(append(append([]byte(nil), prefix...), ':'), local...)
 			if len(prefix) == 0 {
 				name = append([]byte(nil), local...)
 			}
-			value = raw
 		}
 	})
 	if name == nil {
 		return
 	}
-	tag := bytes.Clone(t.slice(t.start, t.end))
-	newTag := updateAttrInTag(tag, string(name), string(value), "#")
-	if bytes.Equal(newTag, tag) {
+	newTag, ok := setTagAttrValue(t.slice(t.start, t.end), string(name), "#")
+	if !ok {
 		return
 	}
 	h.queue = append(h.queue, textReplacement{start: t.start, end: t.end, newText: newTag})
+}
+
+// setTagAttrValue returns a copy of a raw start tag with the value of attribute
+// name set to value, allowing whitespace around '=' and either quote.
+func setTagAttrValue(tag []byte, name, value string) ([]byte, bool) {
+	re := regexp.MustCompile(`(\s` + regexp.QuoteMeta(name) + `\s*=\s*)("[^"]*"|'[^']*')`)
+	loc := re.FindSubmatchIndex(tag)
+	if loc == nil {
+		return nil, false
+	}
+	out := make([]byte, 0, len(tag)+len(value))
+	out = append(out, tag[:loc[4]]...)
+	out = append(out, '"')
+	out = append(out, xmlEscapeAttr(value)...)
+	out = append(out, '"')
+	out = append(out, tag[loc[5]:]...)
+	return out, true
 }
 
 // newODSAnonymizeHiddenEdits clears hidden data while anonymizing an ODS:
@@ -353,9 +443,10 @@ func (h *odsHiddenEdits) observeLink(t *odsTokenizer) {
 func newODSAnonymizeHiddenEdits(options map[string]interface{}, ts *anonymizer.TokenSession, dm *depmap.DepMap) *odsHiddenEdits {
 	disabled := getDisabledEntityTypes(options)
 	return &odsHiddenEdits{
-		authors:    true,
-		stripEmail: !disabled["EMAIL"],
-		stripPhone: !disabled["PHONE"],
+		authors:            true,
+		dropTrackedChanges: true,
+		stripEmail:         !disabled["EMAIL"],
+		stripPhone:         !disabled["PHONE"],
 		annotationText: func(text string) (string, bool) {
 			return anonymizeODFText(text, disabled, ts, dm)
 		},

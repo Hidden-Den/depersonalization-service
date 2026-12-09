@@ -200,7 +200,9 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 			}
 			continue
 		}
-		if t.kind == odsTokStart && t.is("office", "annotation") && curCell != nil && pDepth == 0 {
+		// Also inside a cell paragraph: the annotation's own text:p ends are
+		// skipped with it, so pDepth stays balanced.
+		if t.kind == odsTokStart && t.is("office", "annotation") && curCell != nil {
 			if !t.selfClose {
 				annDepth = 1
 			}

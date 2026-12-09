@@ -129,10 +129,13 @@ func assertPackageCleaned(t *testing.T, entries map[string]string) {
 		}
 	}
 	meta := entries["meta.xml"]
-	for _, keep := range []string{"<meta:generator>LibreOffice/7.6</meta:generator>", "<dc:date>2026-01-01T00:00:00</dc:date>", `meta:name="Клиент"`} {
+	for _, keep := range []string{"<meta:generator>LibreOffice/7.6</meta:generator>", "<dc:date>2026-01-01T00:00:00</dc:date>"} {
 		if !strings.Contains(meta, keep) {
 			t.Errorf("meta.xml lost %q: %s", keep, meta)
 		}
+	}
+	if strings.Contains(meta, "user-defined") {
+		t.Errorf("user-defined fields must be removed whole: %s", meta)
 	}
 }
 
@@ -367,5 +370,75 @@ func TestWRK195_ODSSelfClosingAnnotation(t *testing.T) {
 	}
 	if got := doc.sheets[0].rows[2].cells[0].fullText; got != "Петров Пётр Петрович" {
 		t.Errorf("cell = %q", got)
+	}
+}
+
+// The change history of an ODS keeps the authors of changes and the previous
+// cell values: it is removed.
+func TestWRK195_ODSTrackedChangesRemoved(t *testing.T) {
+	content := strings.Replace(odsHiddenContentXML, "<office:spreadsheet>", `<office:spreadsheet>
+   <table:tracked-changes>
+    <table:cell-content-change table:id="ct1">
+     <table:cell-address table:column="0" table:row="2" table:table="0"/>
+     <office:change-info><dc:creator>Кузнецова Мария</dc:creator><dc:date>2026-01-02T10:00:00</dc:date></office:change-info>
+     <table:previous><table:change-track-table-cell office:value-type="string"><text:p>Смирнов Олег Петрович 4510 123890</text:p></table:change-track-table-cell></table:previous>
+    </table:cell-content-change>
+   </table:tracked-changes>`, 1)
+	raw := buildODFArchive(t, "application/vnd.oasis.opendocument.spreadsheet", content)
+	h := NewODSHandler(anonymizer.New("wrk195-ods"))
+	var out bytes.Buffer
+	if _, err := h.Process(context.Background(), bytes.NewReader(raw), int64(len(raw)), &out, nil); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	got := odfEntries(t, out.Bytes())["content.xml"]
+	assertNoLeak(t, map[string]string{"content.xml": got}, "tracked-changes", "Кузнецова", "Смирнов", "4510 123890", "Сидоров")
+	if _, err := parseODSDoc([]byte(got)); err != nil {
+		t.Fatalf("output does not parse: %v", err)
+	}
+}
+
+// An annotation inside the cell paragraph is not part of the value either.
+func TestWRK195_ODSAnnotationInsideParagraph(t *testing.T) {
+	content := strings.Replace(odsHiddenContentXML,
+		`<text:p>Петров Пётр Петрович</text:p>`,
+		`<text:p>Петров Пётр Петрович<office:annotation><dc:creator>Сидоров Алексей</dc:creator><text:p>Звонить +7 916 222-33-44</text:p></office:annotation></text:p>`, 1)
+	doc, err := parseODSDoc([]byte(content))
+	if err != nil {
+		t.Fatalf("parseODSDoc: %v", err)
+	}
+	if got := doc.sheets[0].rows[2].cells[0].fullText; got != "Петров Пётр Петрович" {
+		t.Errorf("cell = %q", got)
+	}
+	raw := buildODFArchive(t, "application/vnd.oasis.opendocument.spreadsheet", content)
+	var out bytes.Buffer
+	if _, err := NewODSHandler(anonymizer.New("wrk195-ods")).Process(context.Background(), bytes.NewReader(raw), int64(len(raw)), &out, nil); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	got := odfEntries(t, out.Bytes())["content.xml"]
+	assertNoLeak(t, map[string]string{"content.xml": got}, "Сидоров", "222-33-44", "Петров Пётр")
+}
+
+func TestWRK195_ManifestAndLinkForms(t *testing.T) {
+	manifest := []byte(`<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+ <manifest:file-entry manifest:full-path='Thumbnails/thumbnail.png' manifest:media-type='image/png'></manifest:file-entry>
+ <m:file-entry xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:full-path="Thumbnails/" m:media-type=""/>
+ <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>`)
+	got := string(sanitizeODFManifest(manifest))
+	if strings.Contains(got, "Thumbnails") || !strings.Contains(got, `"content.xml"`) {
+		t.Errorf("manifest = %s", got)
+	}
+
+	for _, tag := range []string{
+		`<text:a xlink:href = "mailto:ivanov@mail.ru">`,
+		`<text:a xlink:type="simple" xlink:href='tel:+79161234567'>`,
+	} {
+		out, ok := setTagAttrValue([]byte(tag), "xlink:href", "#")
+		if !ok || strings.Contains(string(out), "ivanov") || strings.Contains(string(out), "7916") || !strings.Contains(string(out), `"#"`) {
+			t.Errorf("setTagAttrValue(%s) = %s, %v", tag, out, ok)
+		}
+	}
+	if _, ok := setTagAttrValue([]byte(`<text:a my-xlink:href="x">`), "xlink:href", "#"); ok {
+		t.Error("must not match a longer attribute name")
 	}
 }
