@@ -19,6 +19,9 @@ var errCountODSRows = errors.New("count remaining ods rows")
 
 // odsScanVisitor receives the tables and rows of an ODS content.xml in document order.
 type odsScanVisitor struct {
+	// hidden, when set, is fed every token to find hidden data (annotation
+	// authors and text, link targets), in sheets skipped or not.
+	hidden *odsHiddenEdits
 	// onSheet is called when a table starts.
 	onSheet func(sheetIdx int, name string) error
 	// onSkippedRow is called at the end of each row of a sheet skipped with
@@ -63,7 +66,8 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 	cellColIdx := 0
 	skipSheet := false
 	countRows := false
-	depth := 0 // open elements, to tell a complete document from a cut-off one
+	annDepth := 0 // open office:annotation elements inside the current cell
+	depth := 0    // open elements, to tell a complete document from a cut-off one
 
 	stop := func(err error) error {
 		if errors.Is(err, errStopODSScan) {
@@ -151,6 +155,9 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 		case t.kind == odsTokEnd:
 			depth--
 		}
+		if v.hidden != nil {
+			v.hidden.observe(t)
+		}
 
 		if countRows {
 			// Only rows and the end of the sheet matter; cells are not parsed.
@@ -179,6 +186,23 @@ func scanODSTokens(t *odsTokenizer, offsets, cloneTags bool, v odsScanVisitor) e
 				if err := endTag(offsetBefore, offsetAfter); err != nil {
 					return stop(err)
 				}
+			}
+			continue
+		}
+
+		if annDepth > 0 {
+			// An annotation is not part of the cell value.
+			switch {
+			case t.kind == odsTokStart && t.is("office", "annotation") && !t.selfClose:
+				annDepth++
+			case t.kind == odsTokEnd && t.is("office", "annotation"):
+				annDepth--
+			}
+			continue
+		}
+		if t.kind == odsTokStart && t.is("office", "annotation") && curCell != nil && pDepth == 0 {
+			if !t.selfClose {
+				annDepth = 1
 			}
 			continue
 		}

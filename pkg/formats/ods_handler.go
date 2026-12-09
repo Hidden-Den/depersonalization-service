@@ -178,15 +178,9 @@ func repackODSZip(zr *zip.Reader, w io.Writer, writeContent func(io.Writer) erro
 		return fmt.Errorf("failed to compress content.xml: %w", err)
 	}
 
-	// 3. Write all other entries intact
-	for _, f := range zr.File {
-		if f.Name == "mimetype" || f.Name == "content.xml" {
-			continue
-		}
-
-		if err := zw.Copy(f); err != nil {
-			return fmt.Errorf("failed to copy entry %s: %w", f.Name, err)
-		}
+	// 3. Write all other entries intact, except the hidden data of the package.
+	if err := copyODFPackageEntries(zr, zw, "mimetype", "content.xml"); err != nil {
+		return err
 	}
 
 	return zw.Close()

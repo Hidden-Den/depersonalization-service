@@ -55,7 +55,9 @@ func RestoreODS(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		defer rc.Close()
 		t := newODSTokenizer(rc)
 		rw := newODSStreamRewriter(t, cw)
+		rw.hidden = newODSRestoreHiddenEdits(dm)
 		scanErr := scanODSTokens(t, true, true, odsScanVisitor{
+			hidden: rw.hidden,
 			onRow: func(_ int, _ string, _ int, row *odsRow) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
