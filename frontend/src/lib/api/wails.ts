@@ -64,6 +64,8 @@ interface DesktopApp {
   InspectKeyFile(keyPath: string, password: string): Promise<KeyFileInfo>;
   RestoreFileTo(inputPath: string, keyPath: string, password: string, destPath: string): Promise<RestoreResult>;
   OpenContainingFolder(targetPath: string): Promise<void>;
+  /** Открывает файл результата в программе, связанной с его типом. */
+  OpenResultFile(targetPath: string): Promise<void>;
   GetAuditRecords(limit: number): Promise<AuditRecord[]>;
   ExportAuditLog(destPath: string): Promise<void>;
   SetClipboardText(text: string): Promise<boolean>;
@@ -128,6 +130,7 @@ export const SaveAuditFileDialog = bind('SaveAuditFileDialog');
 export const InspectKeyFile = bind('InspectKeyFile');
 export const RestoreFileTo = bind('RestoreFileTo');
 export const OpenContainingFolder = bind('OpenContainingFolder');
+export const OpenResultFile = bind('OpenResultFile');
 export const GetAuditRecords = bind('GetAuditRecords');
 export const ExportAuditLog = bind('ExportAuditLog');
 export const SetClipboardText = bind('SetClipboardText');

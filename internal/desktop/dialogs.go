@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -75,6 +74,21 @@ func parseSavePath(inputPath string) (dir, file string) {
 	return "", trimmed
 }
 
+// saveDialogDefaults splits defaultName for a save dialog. The folder is kept
+// only if it exists: on Windows Wails refuses to show the dialog at all for a
+// missing folder, so a path typed by hand into a new folder would make the
+// «Обзор...» button do nothing. Without a folder the dialog opens at the last
+// used location with the suggested file name.
+func saveDialogDefaults(defaultName string) (dir, file string) {
+	dir, file = parseSavePath(defaultName)
+	if dir != "" {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			dir = ""
+		}
+	}
+	return dir, file
+}
+
 // SaveFileDialog opens a native system file save dialog with defaultFilename
 // and returns the user-selected destination path.
 func (a *DesktopApp) SaveFileDialog(defaultName string) (string, error) {
@@ -122,7 +136,7 @@ func (a *DesktopApp) SaveFileDialog(defaultName string) (string, error) {
 		}
 	}
 
-	defaultDir, defaultFile := parseSavePath(defaultName)
+	defaultDir, defaultFile := saveDialogDefaults(defaultName)
 
 	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:            "Сохранить обработанный файл",
@@ -175,7 +189,7 @@ func (a *DesktopApp) SaveKeyFileDialog(defaultName string) (string, error) {
 		}
 	}
 
-	defaultDir, defaultFile := parseSavePath(defaultName)
+	defaultDir, defaultFile := saveDialogDefaults(defaultName)
 
 	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:            "Сохранить ключ восстановления (.depmap)",
@@ -207,7 +221,7 @@ func (a *DesktopApp) SaveAuditFileDialog(defaultName string) (string, error) {
 		}
 	}
 
-	defaultDir, defaultFile := parseSavePath(defaultName)
+	defaultDir, defaultFile := saveDialogDefaults(defaultName)
 
 	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:            "Экспорт журнала аудита",
@@ -235,7 +249,7 @@ func (a *DesktopApp) SaveArchiveFileDialog(defaultName string) (string, error) {
 		}
 	}
 
-	defaultDir, defaultFile := parseSavePath(defaultName)
+	defaultDir, defaultFile := saveDialogDefaults(defaultName)
 
 	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:            "Сохранить защищённый ZIP-архив",
@@ -247,36 +261,6 @@ func (a *DesktopApp) SaveArchiveFileDialog(defaultName string) (string, error) {
 		return "", fmt.Errorf("failed to open archive save dialog: %w", err)
 	}
 	return selected, nil
-}
-
-// OpenContainingFolder opens the folder containing targetPath in the OS file manager.
-func (a *DesktopApp) OpenContainingFolder(targetPath string) error {
-	if strings.TrimSpace(targetPath) == "" {
-		return errors.New("path cannot be empty")
-	}
-	cleanPath := filepath.Clean(targetPath)
-	if cleanPath == "." {
-		return errors.New("path cannot be empty")
-	}
-	if _, err := os.Stat(cleanPath); err != nil {
-		return fmt.Errorf("path not found: %w", err)
-	}
-
-	dir := filepath.Dir(cleanPath)
-	var cmd *exec.Cmd
-	switch goruntime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", "-R", cleanPath)
-	case "windows":
-		cmd = exec.Command("explorer.exe", "/select,"+filepath.FromSlash(cleanPath))
-	default:
-		cmd = exec.Command("xdg-open", dir)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
 }
 
 func detectOS() string {

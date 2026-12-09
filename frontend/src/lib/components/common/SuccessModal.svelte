@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appState } from '../../stores/appState.svelte';
-  import { OpenContainingFolder } from '../../api/wails';
+  import { OpenContainingFolder, OpenResultFile } from '../../api/wails';
   import { copyToClipboard } from '../../services/clipboard';
   import { splitPath } from '../../utils/path';
 
@@ -10,6 +10,13 @@
 
   type SecretKind = 'archive' | 'key';
   let copiedKind = $state<SecretKind | null>(null);
+
+  // Те же форматы, что открывает бэкенд (openableExtensions в internal/desktop/shellopen.go).
+  const OPENABLE_EXTENSIONS = new Set([
+    'xlsx', 'xlsm', 'xlsb', 'xls', 'ods', 'xods', 'csv', 'tsv',
+    'docx', 'odt', 'txt', 'text', 'pdf', 'zip'
+  ]);
+  const isOpenable = (filePath: string) => OPENABLE_EXTENSIONS.has(splitPath(filePath).ext);
 
   const getDirectory = (filePath: string) => splitPath(filePath).dir;
   const getFileName = (filePath: string) => splitPath(filePath).filename;
@@ -45,15 +52,15 @@
   const savedFiles = $derived.by(() => {
     const res = appState.successResult;
     if (!res) return [];
-    const files: { path: string; icon: IconName; iconClass: string; title: string }[] = [];
+    const files: { path: string; icon: IconName; iconClass: string; title: string; openable: boolean }[] = [];
     if (res.outputPath) {
-      files.push({ path: res.outputPath, icon: 'document', iconClass: 'text-emerald-700', title: 'Показать файл в папке' });
+      files.push({ path: res.outputPath, icon: 'document', iconClass: 'text-emerald-700', title: 'Показать файл в папке', openable: isOpenable(res.outputPath) });
     }
     if (!isRestore && res.archivePath) {
-      files.push({ path: res.archivePath, icon: 'archive', iconClass: 'text-amber-600', title: 'Показать архив в папке' });
+      files.push({ path: res.archivePath, icon: 'archive', iconClass: 'text-amber-600', title: 'Показать архив в папке', openable: false });
     }
     if (!isRestore && res.keyPath) {
-      files.push({ path: res.keyPath, icon: 'key', iconClass: 'text-stone-500', title: 'Показать ключ в папке' });
+      files.push({ path: res.keyPath, icon: 'key', iconClass: 'text-stone-500', title: 'Показать ключ в папке', openable: false });
     }
     return files;
   });
@@ -120,6 +127,15 @@
     }
   }
 
+  async function handleOpenFile(targetPath: string) {
+    try {
+      await OpenResultFile(targetPath);
+    } catch (err) {
+      console.error('Failed to open result file:', err);
+      appState.showToast('Не удалось открыть файл', 'error');
+    }
+  }
+
   async function handleRevealFolder() {
     const path = appState.successResult?.outputPath || appState.successResult?.archivePath || appState.successResult?.keyPath;
     await handleRevealFile(path);
@@ -160,6 +176,18 @@
                   </div>
                 </div>
               </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+              {#if file.openable}
+                <button
+                  id="btn-open-result"
+                  type="button"
+                  onclick={() => handleOpenFile(file.path)}
+                  class="px-2 py-1 bg-[#FAF9F5] hover:bg-[#F5F5F4] border border-[#E8E7E3] hover:border-[#1C1917] text-[#1C1917] text-[0.6875rem] font-medium rounded shadow-2xs pressable shrink-0 cursor-pointer"
+                  title="Открыть файл"
+                >
+                  Открыть
+                </button>
+              {/if}
               <button
                 type="button"
                 onclick={() => handleRevealFile(file.path)}
@@ -168,6 +196,7 @@
               >
                 Показать
               </button>
+              </div>
             </div>
           {/each}
         </div>

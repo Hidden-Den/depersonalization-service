@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"path/filepath"
 	"testing"
 )
 
@@ -58,5 +59,21 @@ func TestParseSavePath(t *testing.T) {
 			t.Errorf("parseSavePath(%q) = (%q, %q), expected (%q, %q)",
 				tt.input, dir, file, tt.expectedDir, tt.expectedFile)
 		}
+	}
+}
+
+func TestSaveDialogDefaults_DropsMissingFolder(t *testing.T) {
+	existing := t.TempDir()
+	dir, file := saveDialogDefaults(filepath.Join(existing, "out.xlsx"))
+	if dir != existing || file != "out.xlsx" {
+		t.Errorf("existing folder: got (%q, %q)", dir, file)
+	}
+	dir, file = saveDialogDefaults(filepath.Join(existing, "new folder", "out.depmap"))
+	if dir != "" || file != "out.depmap" {
+		t.Errorf("missing folder: got (%q, %q), want (\"\", \"out.depmap\")", dir, file)
+	}
+	dir, file = saveDialogDefaults("audit.jsonl")
+	if dir != "" || file != "audit.jsonl" {
+		t.Errorf("bare name: got (%q, %q)", dir, file)
 	}
 }
