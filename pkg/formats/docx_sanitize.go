@@ -1,10 +1,13 @@
 package formats
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -369,4 +372,106 @@ func docxTextTagReplacement(isDelText bool, newText string) []byte {
 		return []byte("<" + tag + "></" + tag + ">")
 	}
 	return []byte("<" + tag + ` xml:space="preserve">` + escapeXMLAttr(newText) + "</" + tag + ">")
+}
+
+const docxThumbnailRelType = "/metadata/thumbnail"
+
+// isDocxDefaultThumbnail reports whether name is where Word stores the
+// thumbnail, a render of the first page with the original data.
+func isDocxDefaultThumbnail(name string) bool {
+	return strings.HasPrefix(strings.ToLower(name), "docprops/thumbnail.")
+}
+
+// docxThumbnailParts returns the thumbnail parts of a DOCX: the targets of
+// thumbnail relationships in _rels/.rels, and docProps/thumbnail.* whatever
+// the relationships say.
+func docxThumbnailParts(files []*zip.File) map[string]bool {
+	parts := make(map[string]bool)
+	for _, f := range files {
+		if isDocxDefaultThumbnail(f.Name) {
+			parts[f.Name] = true
+		}
+	}
+	names := make(map[string]string, len(files)) // lower-cased name to zip name
+	for _, f := range files {
+		names[strings.ToLower(f.Name)] = f.Name
+	}
+	for _, f := range files {
+		if f.Name != "_rels/.rels" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		data, err := readLimited(rc, maxArchiveEntryBytes, f.Name)
+		_ = rc.Close()
+		if err != nil {
+			continue
+		}
+		dec := xml.NewDecoder(bytes.NewReader(data))
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			se, ok := tok.(xml.StartElement)
+			if !ok || se.Name.Local != "Relationship" || !strings.HasSuffix(startTagAttr(se, "Type"), docxThumbnailRelType) {
+				continue
+			}
+			target := startTagAttr(se, "Target")
+			if unescaped, err := url.PathUnescape(target); err == nil {
+				target = unescaped
+			}
+			name := strings.TrimPrefix(path.Clean("/"+target), "/")
+			// A thumbnail is an image: a relationship that names an XML part
+			// would make the package lose a part it needs.
+			ext := strings.ToLower(path.Ext(name))
+			if name == "" || ext == ".xml" || ext == ".rels" {
+				continue
+			}
+			if zipName, ok := names[strings.ToLower(name)]; ok {
+				parts[zipName] = true
+			}
+		}
+	}
+	return parts
+}
+
+func startTagAttr(se xml.StartElement, local string) string {
+	for _, a := range se.Attr {
+		if a.Name.Local == local {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// sanitizeDocxRootRels drops the thumbnail relationships of _rels/.rels.
+func sanitizeDocxRootRels(data []byte) []byte {
+	return removeXMLElements(data, func(se xml.StartElement) bool {
+		return se.Name.Local == "Relationship" && strings.HasSuffix(startTagAttr(se, "Type"), docxThumbnailRelType)
+	})
+}
+
+// sanitizeDocxContentTypes drops the content-type overrides of removed parts.
+func sanitizeDocxContentTypes(data []byte, removed map[string]bool) []byte {
+	return removeXMLElements(data, func(se xml.StartElement) bool {
+		if se.Name.Local != "Override" {
+			return false
+		}
+		part := strings.TrimPrefix(startTagAttr(se, "PartName"), "/")
+		if unescaped, err := url.PathUnescape(part); err == nil {
+			part = unescaped
+		}
+		if isDocxDefaultThumbnail(part) {
+			return true
+		}
+		for name := range removed {
+			if strings.EqualFold(name, part) {
+				return true
+			}
+		}
+		return false
+	})
 }

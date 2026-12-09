@@ -128,7 +128,10 @@ func readZipEntry(zr *zip.Reader, name string) ([]byte, error) {
 	return nil, fmt.Errorf("%s not found in ods archive", name)
 }
 
-func repackODSZip(zr *zip.Reader, w io.Writer, writeContent func(io.Writer) error) error {
+// repackODSZip writes the ODS package: mimetype, content.xml from
+// writeContent, then the other entries with their hidden data cleared. styles,
+// when set, rewrites styles.xml.
+func repackODSZip(zr *zip.Reader, w io.Writer, writeContent func(io.Writer) error, styles func([]byte) ([]byte, error)) error {
 	zw := zip.NewWriter(w)
 
 	// 1. Write mimetype first uncompressed (zip.Store)
@@ -179,7 +182,7 @@ func repackODSZip(zr *zip.Reader, w io.Writer, writeContent func(io.Writer) erro
 	}
 
 	// 3. Write all other entries intact, except the hidden data of the package.
-	if err := copyODFPackageEntries(zr, zw, "mimetype", "content.xml"); err != nil {
+	if err := copyODFPackageEntries(zr, zw, styles, "mimetype", "content.xml"); err != nil {
 		return err
 	}
 

@@ -1202,6 +1202,7 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 
 	stripEmail := !disabledTypes["EMAIL"]
 	stripPhone := !disabledTypes["PHONE"]
+	thumbnails := docxThumbnailParts(zr.File)
 	for _, f := range zr.File {
 		select {
 		case <-ctx.Done():
@@ -1221,6 +1222,10 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 			sanitizeFn = sanitizeDocxCustomProps
 		case f.Name == "word/people.xml":
 			sanitizeFn = sanitizeDocxPeopleXML
+		case f.Name == "_rels/.rels":
+			sanitizeFn = sanitizeDocxRootRels
+		case f.Name == "[Content_Types].xml":
+			sanitizeFn = func(b []byte) []byte { return sanitizeDocxContentTypes(b, thumbnails) }
 		case strings.HasPrefix(f.Name, "word/_rels/") && strings.HasSuffix(f.Name, ".rels"):
 			sanitizeFn = func(b []byte) []byte { return sanitizeDocxRels(b, stripEmail, stripPhone) }
 		case strings.HasPrefix(f.Name, "word/") && strings.HasSuffix(f.Name, ".xml"):
@@ -1251,6 +1256,9 @@ func (h *DOCXHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w 
 		default:
 		}
 
+		if thumbnails[f.Name] {
+			continue // a render of the original first page
+		}
 		if updatedData, ok := updatedXMLs[f.Name]; ok {
 			h := &zip.FileHeader{
 				Name:   f.Name,

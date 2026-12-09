@@ -43,27 +43,7 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		return 0, fmt.Errorf("failed to open odt zip: %w", err)
 	}
 
-	// Collect token-to-original mappings
-	mapping := make(map[string]string)
-	if dm.Mapping != nil {
-		for k, v := range dm.Mapping {
-			if k != "" {
-				mapping[k] = v
-			}
-		}
-	}
-
-	var pairs []tokenOrigPair
-	for k, v := range mapping {
-		pairs = append(pairs, tokenOrigPair{token: k, orig: v})
-	}
-
-	sort.Slice(pairs, func(i, j int) bool {
-		if len(pairs[i].token) == len(pairs[j].token) {
-			return pairs[i].token < pairs[j].token
-		}
-		return len(pairs[i].token) > len(pairs[j].token)
-	})
+	pairs := odtRestorePairs(dm)
 
 	restoredCount := 0
 	updatedXMLs := make(map[string][]byte)
@@ -96,46 +76,8 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		}
 
 		paras := extractODTParagraphsFromBlocks(blocks)
-		var replacements []textReplacement
-
-		for _, p := range paras {
-			if len(p.nodes) == 0 || len(pairs) == 0 {
-				continue
-			}
-			// Process contiguous non-element text runs so element nodes (<text:s/>, <text:tab/>, etc.) stay intact.
-			for start := 0; start < len(p.nodes); {
-				if p.nodes[start].isElement {
-					start++
-					continue
-				}
-				end := start + 1
-				for end < len(p.nodes) && !p.nodes[end].isElement {
-					end++
-				}
-				spanNodes := p.nodes[start:end]
-				origTexts := make([]string, len(spanNodes))
-				for i, n := range spanNodes {
-					origTexts[i] = n.text
-				}
-				newTexts, count := restoreRunSplitTokens(origTexts, pairs)
-				if count > 0 {
-					restoredCount += count
-					for i, n := range spanNodes {
-						if newTexts[i] == n.text {
-							continue
-						}
-						var escBuf bytes.Buffer
-						_ = xml.EscapeText(&escBuf, []byte(newTexts[i]))
-						replacements = append(replacements, textReplacement{
-							start:   int(n.startOffset),
-							end:     int(n.endOffset),
-							newText: escBuf.Bytes(),
-						})
-					}
-				}
-				start = end
-			}
-		}
+		replacements, count := restoreODTParagraphs(paras, pairs)
+		restoredCount += count
 
 		newXML := applyReplacements(data, replacements)
 		updatedXMLs[f.Name] = newXML
@@ -214,4 +156,68 @@ func RestoreODT(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 	}
 
 	return restoredCount, nil
+}
+
+// odtRestorePairs lists the key's tokens, longest first, so a token is never
+// restored inside a longer one.
+func odtRestorePairs(dm *depmap.DepMap) []tokenOrigPair {
+	var pairs []tokenOrigPair
+	for k, v := range dm.Mapping {
+		if k != "" {
+			pairs = append(pairs, tokenOrigPair{token: k, orig: v})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if len(pairs[i].token) == len(pairs[j].token) {
+			return pairs[i].token < pairs[j].token
+		}
+		return len(pairs[i].token) > len(pairs[j].token)
+	})
+	return pairs
+}
+
+// restoreODTParagraphs returns the replacements that put the originals back
+// into the text nodes of ODT paragraphs, and the number of tokens restored.
+func restoreODTParagraphs(paras []odtParagraph, pairs []tokenOrigPair) ([]textReplacement, int) {
+	var replacements []textReplacement
+	restored := 0
+	for _, p := range paras {
+		if len(p.nodes) == 0 || len(pairs) == 0 {
+			continue
+		}
+		// Process contiguous non-element text runs so element nodes (<text:s/>, <text:tab/>, etc.) stay intact.
+		for start := 0; start < len(p.nodes); {
+			if p.nodes[start].isElement {
+				start++
+				continue
+			}
+			end := start + 1
+			for end < len(p.nodes) && !p.nodes[end].isElement {
+				end++
+			}
+			spanNodes := p.nodes[start:end]
+			origTexts := make([]string, len(spanNodes))
+			for i, n := range spanNodes {
+				origTexts[i] = n.text
+			}
+			newTexts, count := restoreRunSplitTokens(origTexts, pairs)
+			if count > 0 {
+				restored += count
+				for i, n := range spanNodes {
+					if newTexts[i] == n.text {
+						continue
+					}
+					var escBuf bytes.Buffer
+					_ = xml.EscapeText(&escBuf, []byte(newTexts[i]))
+					replacements = append(replacements, textReplacement{
+						start:   int(n.startOffset),
+						end:     int(n.endOffset),
+						newText: escBuf.Bytes(),
+					})
+				}
+			}
+			start = end
+		}
+	}
+	return replacements, restored
 }

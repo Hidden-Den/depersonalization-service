@@ -166,6 +166,10 @@ func RestoreODS(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 			return scanErr
 		}
 		return rw.finish()
+	}, func(styles []byte) ([]byte, error) {
+		restored, n := restoreODFStyles(styles, odtRestorePairs(dm))
+		restoredCount += n
+		return restored, nil
 	})
 	if err != nil {
 		if ctx.Err() != nil {

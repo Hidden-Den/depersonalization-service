@@ -566,122 +566,7 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 
 		data := part.data
 		paras := part.paras
-		var replacements []textReplacement
-
-		for _, p := range paras {
-			if len(p.nodes) == 0 {
-				continue
-			}
-
-			// 1. Build combined paragraph text and rune mapping
-			var paraTextBuf strings.Builder
-			nodeRuneStarts := make([]int, len(p.nodes))
-			nodeRuneEnds := make([]int, len(p.nodes))
-
-			curRuneIdx := 0
-			for idx, n := range p.nodes {
-				nodeRuneStarts[idx] = curRuneIdx
-				rCount := utf8.RuneCountInString(n.text)
-				nodeRuneEnds[idx] = curRuneIdx + rCount
-				curRuneIdx += rCount
-				paraTextBuf.WriteString(n.text)
-			}
-
-			paraText := paraTextBuf.String()
-			paraRunes := []rune(paraText)
-			totalRunes := len(paraRunes)
-
-			// 2. Map byte offsets in paraText to rune offsets
-			byteToRune := make([]int, len(paraText)+1)
-			rIdx := 0
-			for bIdx := range paraText {
-				byteToRune[bIdx] = rIdx
-				rIdx++
-			}
-			byteToRune[len(paraText)] = rIdx
-
-			// 3. Find sensitive matches in paragraph text
-			matches := findDocxSensitiveMatches(paraText, personIdx)
-
-			type entityRuneSpan struct {
-				runeStart   int
-				runeEnd     int
-				replacement string
-			}
-
-			var spans []entityRuneSpan
-			for _, m := range matches {
-				if disabledTypes[strings.ToUpper(m.entityType)] {
-					continue
-				}
-				rStart := byteToRune[m.start]
-				rEnd := byteToRune[m.end]
-				if rStart >= rEnd || rStart >= totalRunes {
-					continue
-				}
-				if rEnd > totalRunes {
-					rEnd = totalRunes
-				}
-
-				origVal := string(paraRunes[rStart:rEnd])
-				tokenType := entityTypeToTokenType(m.entityType)
-				replVal := ts.GenerateToken(tokenType, origVal)
-				dm.Put(replVal, origVal)
-
-				spans = append(spans, entityRuneSpan{
-					runeStart:   rStart,
-					runeEnd:     rEnd,
-					replacement: replVal,
-				})
-			}
-
-			if len(spans) == 0 {
-				continue
-			}
-
-			// 4. Project replacements onto nodes
-			for idx, n := range p.nodes {
-				if n.isElement {
-					continue
-				}
-				nStart := nodeRuneStarts[idx]
-				nEnd := nodeRuneEnds[idx]
-
-				var newNodeBuf strings.Builder
-				nodeModified := false
-
-				for r := nStart; r < nEnd; r++ {
-					spanIdx := -1
-					for sIdx, sp := range spans {
-						if r >= sp.runeStart && r < sp.runeEnd {
-							spanIdx = sIdx
-							break
-						}
-					}
-
-					if spanIdx == -1 {
-						newNodeBuf.WriteRune(paraRunes[r])
-					} else {
-						nodeModified = true
-						if r == spans[spanIdx].runeStart {
-							newNodeBuf.WriteString(spans[spanIdx].replacement)
-						}
-					}
-				}
-
-				if nodeModified {
-					newText := newNodeBuf.String()
-					var escBuf bytes.Buffer
-					_ = xml.EscapeText(&escBuf, []byte(newText))
-
-					replacements = append(replacements, textReplacement{
-						start:   int(n.startOffset),
-						end:     int(n.endOffset),
-						newText: escBuf.Bytes(),
-					})
-				}
-			}
-		}
+		replacements := anonymizeODTParagraphs(paras, personIdx, disabledTypes, ts, dm)
 
 		newXML := applyReplacements(data, replacements)
 		updatedXMLs[part.name] = sanitizeODFXML(newXML, !disabledTypes["EMAIL"], !disabledTypes["PHONE"])
@@ -777,4 +662,126 @@ func (h *ODTHandler) Process(ctx context.Context, r io.ReaderAt, size int64, w i
 	}
 
 	return dm, nil
+}
+
+// anonymizeODTParagraphs finds personal data in ODT paragraphs (content.xml,
+// styles.xml, or ODS styles.xml) and returns the replacements of their text
+// nodes, keeping element nodes such as fields and spaces in place.
+func anonymizeODTParagraphs(paras []odtParagraph, personIdx *detector.PersonIndex, disabledTypes map[string]bool, ts *anonymizer.TokenSession, dm *depmap.DepMap) []textReplacement {
+	var replacements []textReplacement
+	for _, p := range paras {
+		if len(p.nodes) == 0 {
+			continue
+		}
+
+		// 1. Build combined paragraph text and rune mapping
+		var paraTextBuf strings.Builder
+		nodeRuneStarts := make([]int, len(p.nodes))
+		nodeRuneEnds := make([]int, len(p.nodes))
+
+		curRuneIdx := 0
+		for idx, n := range p.nodes {
+			nodeRuneStarts[idx] = curRuneIdx
+			rCount := utf8.RuneCountInString(n.text)
+			nodeRuneEnds[idx] = curRuneIdx + rCount
+			curRuneIdx += rCount
+			paraTextBuf.WriteString(n.text)
+		}
+
+		paraText := paraTextBuf.String()
+		paraRunes := []rune(paraText)
+		totalRunes := len(paraRunes)
+
+		// 2. Map byte offsets in paraText to rune offsets
+		byteToRune := make([]int, len(paraText)+1)
+		rIdx := 0
+		for bIdx := range paraText {
+			byteToRune[bIdx] = rIdx
+			rIdx++
+		}
+		byteToRune[len(paraText)] = rIdx
+
+		// 3. Find sensitive matches in paragraph text
+		matches := findDocxSensitiveMatches(paraText, personIdx)
+
+		type entityRuneSpan struct {
+			runeStart   int
+			runeEnd     int
+			replacement string
+		}
+
+		var spans []entityRuneSpan
+		for _, m := range matches {
+			if disabledTypes[strings.ToUpper(m.entityType)] {
+				continue
+			}
+			rStart := byteToRune[m.start]
+			rEnd := byteToRune[m.end]
+			if rStart >= rEnd || rStart >= totalRunes {
+				continue
+			}
+			if rEnd > totalRunes {
+				rEnd = totalRunes
+			}
+
+			origVal := string(paraRunes[rStart:rEnd])
+			tokenType := entityTypeToTokenType(m.entityType)
+			replVal := ts.GenerateToken(tokenType, origVal)
+			dm.Put(replVal, origVal)
+
+			spans = append(spans, entityRuneSpan{
+				runeStart:   rStart,
+				runeEnd:     rEnd,
+				replacement: replVal,
+			})
+		}
+
+		if len(spans) == 0 {
+			continue
+		}
+
+		// 4. Project replacements onto nodes
+		for idx, n := range p.nodes {
+			if n.isElement {
+				continue
+			}
+			nStart := nodeRuneStarts[idx]
+			nEnd := nodeRuneEnds[idx]
+
+			var newNodeBuf strings.Builder
+			nodeModified := false
+
+			for r := nStart; r < nEnd; r++ {
+				spanIdx := -1
+				for sIdx, sp := range spans {
+					if r >= sp.runeStart && r < sp.runeEnd {
+						spanIdx = sIdx
+						break
+					}
+				}
+
+				if spanIdx == -1 {
+					newNodeBuf.WriteRune(paraRunes[r])
+				} else {
+					nodeModified = true
+					if r == spans[spanIdx].runeStart {
+						newNodeBuf.WriteString(spans[spanIdx].replacement)
+					}
+				}
+			}
+
+			if nodeModified {
+				newText := newNodeBuf.String()
+				var escBuf bytes.Buffer
+				_ = xml.EscapeText(&escBuf, []byte(newText))
+
+				replacements = append(replacements, textReplacement{
+					start:   int(n.startOffset),
+					end:     int(n.endOffset),
+					newText: escBuf.Bytes(),
+				})
+			}
+		}
+	}
+	return replacements
 }
