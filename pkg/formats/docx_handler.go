@@ -347,6 +347,59 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 	var curNoteId string
 	inSpecialNote := false
 
+	// A paragraph may hold other paragraphs: a text box (w:txbxContent) anchored in a run.
+	// Each becomes a paragraph of its own; gluing its text to the outer one would let a
+	// match run across the boundary ("страницыПетров") and leave part of a name open.
+	type paraState struct {
+		nodes                                   []docxTextNode
+		isHeading                               bool
+		headingLevel                            int
+		align                                   string
+		firstLineIndent, isList                 bool
+		rDepth                                  int
+		bold, italic, underline, strike, isCode bool
+	}
+	var outerParas []paraState
+	curPSplit := false // the current paragraph was split by a nested one
+
+	emitParagraph := func() {
+		if !inSpecialNote {
+			isHeading := curPIsHeading
+			var sb strings.Builder
+			for _, n := range curNodes {
+				sb.WriteString(n.text)
+			}
+			str := strings.TrimSpace(sb.String())
+			if !isHeading && tblDepth == 0 {
+				if isDocxHeadingText(str) {
+					isHeading = true
+					curPHeadingLevel = 1
+				}
+			}
+			p := docxParagraph{
+				nodes:           curNodes,
+				isHeading:       isHeading,
+				headingLevel:    curPHeadingLevel,
+				alignment:       curPAlign,
+				firstLineIndent: curPFirstLineIndent,
+				isList:          curPIsList,
+				isEmpty:         len(str) == 0,
+			}
+			if tblDepth > 0 && tcDepth > 0 {
+				curCell.paragraphs = append(curCell.paragraphs, p)
+			} else {
+				bType := docxBlockTypeParagraph
+				if isHeading {
+					bType = docxBlockTypeHeading
+				}
+				blocks = append(blocks, docxBlock{
+					blockType: bType,
+					paragraph: p,
+				})
+			}
+		}
+	}
+
 	for {
 		offsetBefore := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -398,14 +451,28 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 					curCellAlign = a
 				}
 			} else if isWordElement(t.Name, "p") {
-				if pDepth == 0 {
-					curNodes = nil
-					curPIsHeading = false
-					curPHeadingLevel = 0
-					curPAlign = ""
-					curPFirstLineIndent = false
-					curPIsList = false
+				if pDepth > 0 {
+					// The outer text so far is a segment of its own: text before and after
+					// the box must not be glued together either ("Фото" + "Петров").
+					if len(curNodes) > 0 {
+						emitParagraph()
+					}
+					outerParas = append(outerParas, paraState{
+						isHeading: curPIsHeading, headingLevel: curPHeadingLevel,
+						align: curPAlign, firstLineIndent: curPFirstLineIndent, isList: curPIsList,
+						rDepth: rDepth, bold: curRBold, italic: curRItalic, underline: curRUnderline,
+						strike: curRStrike, isCode: curRCode,
+					})
+					rDepth = 0
+					curRBold, curRItalic, curRUnderline, curRStrike, curRCode = false, false, false, false, false
 				}
+				curNodes = nil
+				curPIsHeading = false
+				curPHeadingLevel = 0
+				curPAlign = ""
+				curPFirstLineIndent = false
+				curPIsList = false
+				curPSplit = false
 				pDepth++
 			} else if pDepth > 0 && isWordElement(t.Name, "pStyle") {
 				valLower := strings.ToLower(getAttrVal(t.Attr, "val"))
@@ -529,50 +596,27 @@ func parseDocxXML(xmlData []byte) ([]docxBlock, error) {
 					curRStrike = false
 					curRCode = false
 				}
-			} else if isWordElement(t.Name, "p") {
+			} else if isWordElement(t.Name, "p") && pDepth > 0 {
 				pDepth--
-				if pDepth == 0 {
-					if !inSpecialNote {
-						isHeading := curPIsHeading
-						var sb strings.Builder
-						for _, n := range curNodes {
-							sb.WriteString(n.text)
-						}
-						str := strings.TrimSpace(sb.String())
-						if !isHeading && tblDepth == 0 {
-							if isDocxHeadingText(str) {
-								isHeading = true
-								curPHeadingLevel = 1
-							}
-						}
-						p := docxParagraph{
-							nodes:           curNodes,
-							isHeading:       isHeading,
-							headingLevel:    curPHeadingLevel,
-							alignment:       curPAlign,
-							firstLineIndent: curPFirstLineIndent,
-							isList:          curPIsList,
-							isEmpty:         len(str) == 0,
-						}
-						if tblDepth > 0 && tcDepth > 0 {
-							curCell.paragraphs = append(curCell.paragraphs, p)
-						} else {
-							bType := docxBlockTypeParagraph
-							if isHeading {
-								bType = docxBlockTypeHeading
-							}
-							blocks = append(blocks, docxBlock{
-								blockType: bType,
-								paragraph: p,
-							})
-						}
-					}
-					curNodes = nil
-					curPIsHeading = false
-					curPHeadingLevel = 0
-					curPAlign = ""
-					curPFirstLineIndent = false
-					curPIsList = false
+				// An outer paragraph whose text all went to earlier segments adds nothing.
+				if !curPSplit || len(curNodes) > 0 {
+					emitParagraph()
+				}
+				curPSplit = false
+				curNodes = nil
+				curPIsHeading = false
+				curPHeadingLevel = 0
+				curPAlign = ""
+				curPFirstLineIndent = false
+				curPIsList = false
+				if n := len(outerParas); n > 0 {
+					// The rest of the outer paragraph starts a new segment (see paraState).
+					o := outerParas[n-1]
+					outerParas = outerParas[:n-1]
+					curPSplit = true
+					curPIsHeading, curPHeadingLevel = o.isHeading, o.headingLevel
+					curPAlign, curPFirstLineIndent, curPIsList = o.align, o.firstLineIndent, o.isList
+					rDepth, curRBold, curRItalic, curRUnderline, curRStrike, curRCode = o.rDepth, o.bold, o.italic, o.underline, o.strike, o.isCode
 				}
 			} else if isWordElement(t.Name, "tc") {
 				tcDepth--
