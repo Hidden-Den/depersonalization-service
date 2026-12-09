@@ -102,9 +102,10 @@ func TestFreeTextRoundTrip_XLSX(t *testing.T) {
 	outBuf := new(bytes.Buffer)
 
 	opts := map[string]interface{}{
-		"strategy": domain.StrategySemanticTokens,
-		"salt":     "salt-xlsx-ft",
-		"depmap":   dm,
+		"strategy":              domain.StrategySemanticTokens,
+		"salt":                  "salt-xlsx-ft",
+		"depmap":                dm,
+		"column_modes_by_sheet": map[string]map[int]string{"Sheet1": {2: "free_text"}},
 	}
 	if err := handler.Process(context.Background(), bytes.NewReader(rawXLSX), outBuf, opts); err != nil {
 		t.Fatalf("Process failed: %v", err)
@@ -171,9 +172,10 @@ func TestFreeTextRoundTrip_CSV(t *testing.T) {
 	outBuf := new(bytes.Buffer)
 
 	opts := map[string]interface{}{
-		"strategy": domain.StrategySemanticTokens,
-		"salt":     "salt-csv-ft",
-		"depmap":   dm,
+		"strategy":              domain.StrategySemanticTokens,
+		"salt":                  "salt-csv-ft",
+		"depmap":                dm,
+		"column_modes_by_sheet": map[string]map[int]string{"": {2: "free_text"}},
 	}
 	if err := handler.Process(context.Background(), bytes.NewReader(csvBuf.Bytes()), outBuf, opts); err != nil {
 		t.Fatalf("CSV Process failed: %v", err)
@@ -218,9 +220,10 @@ func TestFreeTextRoundTrip_ODS(t *testing.T) {
 	outBuf := new(bytes.Buffer)
 
 	opts := map[string]interface{}{
-		"strategy": domain.StrategySemanticTokens,
-		"salt":     "salt-ods-ft",
-		"depmap":   dm,
+		"strategy":              domain.StrategySemanticTokens,
+		"salt":                  "salt-ods-ft",
+		"depmap":                dm,
+		"column_modes_by_sheet": map[string]map[int]string{"Sheet1": {2: "free_text"}},
 	}
 	if _, err := handler.Process(context.Background(), bytes.NewReader(rawODS), int64(len(rawODS)), outBuf, opts); err != nil {
 		t.Fatalf("ODS Process failed: %v", err)

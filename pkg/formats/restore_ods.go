@@ -1,7 +1,6 @@
 package formats
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -41,131 +40,135 @@ func RestoreODS(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, dm 
 		return 0, errors.New("invalid file size")
 	}
 
-	zr, err := zip.NewReader(r, size)
-	if err != nil {
-		return 0, fmt.Errorf("failed to open ods zip: %w", err)
-	}
-
-	contentBytes, err := readZipEntry(zr, "content.xml")
+	zr, open, err := odsOpenArchive(r, size)
 	if err != nil {
 		return 0, err
 	}
 
-	doc, err := parseODSDoc(contentBytes)
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse content.xml: %w", err)
-	}
-
-	var replacements []textReplacement
+	// content.xml is streamed and rewritten row by row, never held in memory whole.
 	restoredCount := 0
-
-	for _, sheet := range doc.sheets {
-		select {
-		case <-ctx.Done():
-			return restoredCount, ctx.Err()
-		default:
+	err = repackODSZip(zr, w, func(cw io.Writer) error {
+		rc, err := open()
+		if err != nil {
+			return err
 		}
-
-		for _, row := range sheet.rows {
-			for _, cell := range row.cells {
-				val := cell.fullText
-				if len(val) == 0 {
-					continue
+		defer rc.Close()
+		t := newODSTokenizer(rc)
+		rw := newODSStreamRewriter(t, cw)
+		scanErr := scanODSTokens(t, true, true, odsScanVisitor{
+			onRow: func(_ int, _ string, _ int, row *odsRow) error {
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
+				var replacements []textReplacement
+				for _, cell := range row.cells {
+					val := cell.fullText
+					if len(val) == 0 {
+						continue
+					}
 
-				orig, ok := RestoreCellString(val, dm)
+					orig, ok := RestoreCellString(val, dm)
 
-				dateRestored := false
-				var origDateAttr string
+					dateRestored := false
+					var origDateAttr string
 
-				// Check if office:date-value is on the cell tag and can be restored
-				if len(cell.tagBytes) > 0 && strings.Contains(string(cell.tagBytes), "office:date-value") {
-					curDateAttr := extractAttrValue(cell.tagBytes, "office:date-value")
-					if curDateAttr != "" {
-						if origDate, found := dm.Get(curDateAttr); found {
-							origDateAttr = origDate
-							dateRestored = true
+					// Check if office:date-value is on the cell tag and can be restored
+					if len(cell.tagBytes) > 0 && strings.Contains(string(cell.tagBytes), "office:date-value") {
+						curDateAttr := extractAttrValue(cell.tagBytes, "office:date-value")
+						if curDateAttr != "" {
+							if origDate, found := dm.Get(curDateAttr); found {
+								origDateAttr = origDate
+								dateRestored = true
+							}
 						}
 					}
-				}
 
-				if ok || dateRestored {
-					restoredCount++
+					if ok || dateRestored {
+						restoredCount++
 
-					if ok && len(cell.paragraphs) > 0 {
-						p := cell.paragraphs[0]
-						var buf bytes.Buffer
-						xml.EscapeText(&buf, []byte(orig))
-						replacements = append(replacements, textReplacement{
-							start:   p.startOffset,
-							end:     p.endOffset,
-							newText: buf.Bytes(),
-						})
-						for _, extraP := range cell.paragraphs[1:] {
+						if ok && len(cell.paragraphs) > 0 {
+							p := cell.paragraphs[0]
+							var buf bytes.Buffer
+							xml.EscapeText(&buf, []byte(orig))
 							replacements = append(replacements, textReplacement{
-								start:   extraP.startOffset,
-								end:     extraP.endOffset,
-								newText: nil,
+								start:   p.startOffset,
+								end:     p.endOffset,
+								newText: buf.Bytes(),
 							})
-						}
-					}
-
-					// Update tag attributes if present
-					if len(cell.tagBytes) > 0 {
-						newTag := cell.tagBytes
-						tagModified := false
-
-						tagStr := string(cell.tagBytes)
-						if ok && strings.Contains(tagStr, "office:string-value") {
-							oldAttr := extractAttrValue(cell.tagBytes, "office:string-value")
-							if oldAttr != "" {
-								newTag = updateAttrInTag(newTag, "office:string-value", oldAttr, orig)
-								tagModified = true
+							for _, extraP := range cell.paragraphs[1:] {
+								replacements = append(replacements, textReplacement{
+									start:   extraP.startOffset,
+									end:     extraP.endOffset,
+									newText: nil,
+								})
 							}
 						}
 
-						if strings.Contains(tagStr, "office:date-value") {
-							curDateAttr := extractAttrValue(cell.tagBytes, "office:date-value")
-							if curDateAttr != "" {
-								targetDate := origDateAttr
-								if targetDate == "" && ok {
-									// Fallback: if orig date text was restored, try parsing to ISO format
-									targetDate, _ = parseODSDateText(orig)
-								}
-								if targetDate != "" && targetDate != curDateAttr {
-									newTag = updateAttrInTag(newTag, "office:date-value", curDateAttr, targetDate)
+						// Update tag attributes if present
+						if len(cell.tagBytes) > 0 {
+							newTag := cell.tagBytes
+							tagModified := false
+
+							tagStr := string(cell.tagBytes)
+							if ok && strings.Contains(tagStr, "office:string-value") {
+								oldAttr := extractAttrValue(cell.tagBytes, "office:string-value")
+								if oldAttr != "" {
+									newTag = updateAttrInTag(newTag, "office:string-value", oldAttr, orig)
 									tagModified = true
 								}
 							}
-						}
 
-						// Anonymization turns date cells into string cells holding a token and
-						// keeps the exact date value in the key. Give the restored cell its date back.
-						if ok && !strings.Contains(tagStr, "office:date-value") &&
-							extractAttrValue(cell.tagBytes, "office:value-type") == "string" {
-							if dateValue, found := dm.GetDateValue(val); found {
-								newTag = updateAttrInTag(newTag, "office:value-type", "string", "date")
-								newTag = addAttrToTag(newTag, "office:date-value", dateValue)
-								tagModified = true
+							if strings.Contains(tagStr, "office:date-value") {
+								curDateAttr := extractAttrValue(cell.tagBytes, "office:date-value")
+								if curDateAttr != "" {
+									targetDate := origDateAttr
+									if targetDate == "" && ok {
+										// Fallback: if orig date text was restored, try parsing to ISO format
+										targetDate, _ = parseODSDateText(orig)
+									}
+									if targetDate != "" && targetDate != curDateAttr {
+										newTag = updateAttrInTag(newTag, "office:date-value", curDateAttr, targetDate)
+										tagModified = true
+									}
+								}
 							}
-						}
 
-						if tagModified {
-							replacements = append(replacements, textReplacement{
-								start:   cell.startOffset,
-								end:     cell.startOffset + len(cell.tagBytes),
-								newText: newTag,
-							})
+							// Anonymization turns date cells into string cells holding a token and
+							// keeps the exact date value in the key. Give the restored cell its date back.
+							if ok && !strings.Contains(tagStr, "office:date-value") &&
+								extractAttrValue(cell.tagBytes, "office:value-type") == "string" {
+								if dateValue, found := dm.GetDateValue(val); found {
+									newTag = updateAttrInTag(newTag, "office:value-type", "string", "date")
+									newTag = addAttrToTag(newTag, "office:date-value", dateValue)
+									tagModified = true
+								}
+							}
+
+							if tagModified {
+								replacements = append(replacements, textReplacement{
+									start:   cell.startOffset,
+									end:     cell.startOffset + len(cell.tagBytes),
+									newText: newTag,
+								})
+							}
 						}
 					}
 				}
-			}
+				if err := rw.apply(replacements); err != nil {
+					return err
+				}
+				return rw.flushTo(t.offset())
+			},
+		})
+		if scanErr != nil {
+			return scanErr
 		}
-	}
-
-	restoredContent := applyReplacements(contentBytes, replacements)
-
-	if err := repackODSZip(zr, w, restoredContent); err != nil {
+		return rw.finish()
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return restoredCount, ctx.Err()
+		}
 		return restoredCount, fmt.Errorf("failed to repack restored ods zip: %w", err)
 	}
 

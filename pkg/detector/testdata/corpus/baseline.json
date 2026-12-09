@@ -556,8 +556,8 @@
   ],
   "columns": {
     "accuracy": 1,
-    "correct": 104,
-    "total": 104,
+    "correct": 109,
+    "total": 109,
     "passing_ids": [
       "col-account-login-handle",
       "col-account-samples",
@@ -603,6 +603,11 @@
       "col-iddoc-zagran",
       "col-innovator-scores",
       "col-long-nonpii",
+      "col-m10_1-wrk191-1",
+      "col-m10_1-wrk191-2",
+      "col-m10_1-wrk191-3",
+      "col-m10_1-wrk191-4",
+      "col-m10_1-wrk191-5",
       "col-m9-birthplace",
       "col-m9-contact-phone",
       "col-m9-digits10-invalid",

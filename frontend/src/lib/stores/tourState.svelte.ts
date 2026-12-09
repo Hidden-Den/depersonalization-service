@@ -209,6 +209,12 @@ class TourState {
       headers.findIndex((h) => h.trim().toLowerCase().includes('коммент')) + 1 ||
       3;
 
+    // Free-text search is never switched on automatically: the tour turns it on for
+    // the comment column the way the user would, from the column menu.
+    if (!entities.some((e) => e.type === 'FREE_TEXT' && e.columnIndex === ftCol)) {
+      tableState.setColumnMode(sheetName, ftCol, 'free_text');
+    }
+
     const th = document.querySelector<HTMLElement>(`#preview-table th[data-col="${ftCol}"]`);
     th?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 

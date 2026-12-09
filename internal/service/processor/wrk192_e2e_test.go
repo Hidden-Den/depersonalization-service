@@ -349,7 +349,7 @@ func buildWRK192XLS(t *testing.T, dir string, rows [][]string) string {
 	return p
 }
 
-func TestWRK192_DeepColumnScan_AllFormats(t *testing.T) {
+func TestWRK192_ManualFreeTextDeepRows_AllFormats(t *testing.T) {
 	dir := t.TempDir()
 	rows := wrk192Rows()
 
@@ -376,18 +376,19 @@ func TestWRK192_DeepColumnScan_AllFormats(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Inspect(%s) failed: %v", tc.name, err)
 			}
-			foundFreeText := false
+			// Opening a file never switches free-text search on by itself, even when
+			// PII shows up deep below the sample.
 			for _, e := range info.Entities {
-				if e.ColumnName == "Поле_1" && e.Type == "FREE_TEXT" {
-					foundFreeText = true
+				if e.ColumnName == "Поле_1" {
+					t.Fatalf("Inspect(%s): Поле_1 must not be typed automatically, got entities=%+v", tc.name, info.Entities)
 				}
 			}
-			if !foundFreeText {
-				t.Fatalf("Inspect(%s): expected Поле_1 to be detected as FREE_TEXT, got entities=%+v", tc.name, info.Entities)
-			}
 
-			// Preview at row 44+ (0-based data offset 43 -> rows 45..48)
-			prevRows, err := prev.GetSheetRowsWithOptions(context.Background(), tc.path, tc.sheetName, 43, 10, "salt-192", domain.PreviewOptions{})
+			// With the column switched to free-text mode by the user, rows far below
+			// the sample (0-based data offset 43 -> rows 45..48) are masked.
+			prevRows, err := prev.GetSheetRowsWithOptions(context.Background(), tc.path, tc.sheetName, 43, 10, "salt-192", domain.PreviewOptions{
+				FreeTextCols: []int{1},
+			})
 			if err != nil {
 				t.Fatalf("GetSheetRowsWithOptions(%s) failed: %v", tc.name, err)
 			}
@@ -403,9 +404,10 @@ func TestWRK192_DeepColumnScan_AllFormats(t *testing.T) {
 			// Process to output file
 			outPath := filepath.Join(dir, "out_"+tc.name+tc.outExt)
 			_, err = proc.Process(context.Background(), domain.ProcessOptions{
-				InputPath:  tc.path,
-				OutputPath: outPath,
-				Salt:       "salt-192",
+				InputPath:          tc.path,
+				OutputPath:         outPath,
+				Salt:               "salt-192",
+				ColumnModesBySheet: map[string]map[int]string{tc.sheetName: {1: "free_text"}},
 			}, nil)
 			if err != nil {
 				t.Fatalf("Process(%s) failed: %v", tc.name, err)
@@ -425,9 +427,10 @@ func TestWRK192_DeepColumnScan_AllFormats(t *testing.T) {
 				}
 			}
 
-			// Disabled column ("Не обрабатывать") must override deep scan
+			// Disabled column ("Не обрабатывать") must override free-text mode
 			disabledPrev, err := prev.GetSheetRowsWithOptions(context.Background(), tc.path, tc.sheetName, 43, 10, "salt-192", domain.PreviewOptions{
 				DisabledCols: []int{1},
+				FreeTextCols: []int{1},
 			})
 			if err != nil {
 				t.Fatalf("Disabled preview(%s) failed: %v", tc.name, err)

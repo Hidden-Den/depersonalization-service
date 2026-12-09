@@ -114,17 +114,23 @@ const (
 )
 
 // matchCache remembers the matches of texts already analyzed against the current index.
-// It lives in memory only, exactly as long as the index itself.
+// It lives in memory only, exactly as long as the index itself. It has two generations:
+// when the current one is full it becomes the previous one, so values analyzed just
+// before (a batch prefetched for the next rows) are not lost; the older ones are dropped.
 type matchCache struct {
 	mu    sync.RWMutex
 	m     map[string][]TextMatch
+	prev  map[string][]TextMatch
 	bytes int
 }
 
 func (c *matchCache) get(text string) ([]TextMatch, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	v, ok := c.m[text]
+	if v, ok := c.m[text]; ok {
+		return v, true
+	}
+	v, ok := c.prev[text]
 	return v, ok
 }
 
@@ -135,11 +141,15 @@ func (c *matchCache) put(text string, v []TextMatch) {
 	size := len(text) + 64 + 72*len(v)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.m[text]; ok || c.bytes+size > matchCacheMaxBytes {
+	if _, ok := c.m[text]; ok {
 		return
 	}
-	if c.m == nil {
+	if c.m == nil || c.bytes+size > matchCacheMaxBytes {
+		// Rotate rather than freeze: rows are processed in order, so the recent
+		// values (and a batch prefetched for the next rows) matter most.
+		c.prev = c.m
 		c.m = make(map[string][]TextMatch)
+		c.bytes = 0
 	}
 	// The text may be a substring of a much larger buffer, which the cache must not keep alive.
 	text = strings.Clone(text)
@@ -160,7 +170,16 @@ func (c *matchCache) put(text string, v []TextMatch) {
 func (c *matchCache) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.m != nil {
-		c.m, c.bytes = nil, 0
+	if c.m != nil || c.prev != nil {
+		c.m, c.prev, c.bytes = nil, nil, 0
 	}
+}
+
+// CachedTextMatches reports whether FindTextMatchesInContext(text, nil, idx) is cached.
+func (idx *PersonIndex) CachedTextMatches(text string) bool {
+	if idx == nil {
+		return false
+	}
+	_, ok := idx.matches.get(text)
+	return ok
 }

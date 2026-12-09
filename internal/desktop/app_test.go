@@ -825,6 +825,7 @@ func TestDesktopApp_FreeTextCategoriesAndPreviewOptions(t *testing.T) {
 	}
 
 	rows, err := app.GetSheetRowsWithOptions(csvPath, "", 0, 10, "salt-app", domain.PreviewOptions{
+		FreeTextCols:       []int{2},
 		FreeTextExclusions: map[int][]string{2: {"DATE"}},
 	})
 	if err != nil {

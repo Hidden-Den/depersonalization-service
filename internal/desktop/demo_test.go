@@ -41,21 +41,26 @@ func TestPrepareDemoFile(t *testing.T) {
 	for _, e := range info.Entities {
 		types[string(e.Type)] = true
 	}
-	for _, want := range []string{"FIO", "FREE_TEXT", "PHONE", "EMAIL", "PASSPORT", "SNILS", "INN", "ADDRESS"} {
+	for _, want := range []string{"FIO", "PHONE", "EMAIL", "PASSPORT", "SNILS", "INN", "ADDRESS"} {
 		if !types[want] {
 			t.Errorf("demo file must expose PD category %s, got %v", want, types)
 		}
 	}
 
+	// Free-text search is switched on by the user (the tour does it from the column
+	// menu), so the comment column must not be typed automatically.
+	if types["FREE_TEXT"] {
+		t.Errorf("demo file must not auto-detect FREE_TEXT, got %v", types)
+	}
 	commentCol := 0
-	for _, e := range info.Entities {
-		if e.ColumnName == "Комментарий" && e.Type == "FREE_TEXT" {
-			commentCol = e.ColumnIndex
+	for i, h := range info.Headers {
+		if h == "Комментарий" {
+			commentCol = i + 1
 			break
 		}
 	}
 	if commentCol != 3 {
-		t.Fatalf("expected Комментарий as FREE_TEXT at col 3, got %d (entities=%+v)", commentCol, info.Entities)
+		t.Fatalf("expected Комментарий at col 3, got %d (headers=%v)", commentCol, info.Headers)
 	}
 	cats, err := app.GetFreeTextCategories(path, "", commentCol)
 	if err != nil {

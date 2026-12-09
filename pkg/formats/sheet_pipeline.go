@@ -52,22 +52,7 @@ func (j *sheetJob) run(ctx context.Context) error {
 	if j.dataStart < len(j.sample) {
 		sampleData = j.sample[j.dataStart:]
 	}
-	unknown := UnknownColumns(j.name, j.headers, sampleData, j.options)
-	colTypes, err := ResolveSheetColumnTypes(ctx, j.name, j.headers, sampleData, func(yield func([]string) bool) error {
-		if len(j.sample) < sheetSampleRows {
-			return nil
-		}
-		n := 0
-		for row := range j.src.RowsPrepared(unknown, nil) {
-			if n++; n <= len(j.sample) {
-				continue
-			}
-			if !yield(row) {
-				break
-			}
-		}
-		return j.src.Err()
-	}, j.options, disabled)
+	colTypes, err := ResolveSheetColumnTypes(ctx, j.name, j.headers, sampleData, nil, j.options, disabled)
 	if err != nil {
 		return err
 	}
@@ -180,13 +165,6 @@ func addOutputSheet(f *excelize.File, index int, name string) error {
 		return fmt.Errorf("failed to create sheet %s: %w", name, err)
 	}
 	return nil
-}
-
-// UnknownColumns reports which columns (0-based) ResolveSheetColumnTypes will look into.
-func UnknownColumns(sheetName string, headers []string, sampleRows [][]string, options map[string]interface{}) func(col int) bool {
-	known := ResolveColumnTypesWithSamples(headers, sampleRows, options)
-	ApplyColumnModes(sheetName, known, options)
-	return func(col int) bool { return col >= len(known) || known[col] == ColUnknown }
 }
 
 // PersonColumns reports which columns (0-based) IndexSheetRow looks into.

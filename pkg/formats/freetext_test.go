@@ -156,17 +156,19 @@ func TestApplyColumnModes(t *testing.T) {
 	}
 }
 
-func TestDetect_FreeTextHeaderBeatsSamples(t *testing.T) {
+// Open-text columns are never typed automatically: the user switches them to
+// free-text search in the preview, and their samples must not turn them into FIO.
+func TestDetect_FreeTextHeaderLeftToUser(t *testing.T) {
 	samples := []string{"Иванов Иван Иванович", "Петров Пётр Петрович просил перезвонить"}
-	if got := DetectColumnTypeWithSamples("Комментарий", samples); got != ColFreeText {
-		t.Fatalf("got %v, want ColFreeText", got)
+	if got := DetectColumnTypeWithSamples("Комментарий", samples); got != ColUnknown {
+		t.Fatalf("got %v, want ColUnknown", got)
 	}
 	if got := DetectColumnTypeWithSamples("ФИО", samples[:1]); got != ColFIO {
 		t.Fatalf("got %v, want ColFIO", got)
 	}
 }
 
-func TestDetect_FreeTextByContent(t *testing.T) {
+func TestDetect_ProseColumnLeftToUser(t *testing.T) {
 	samples := []string{
 		"Клиент просил перезвонить по номеру 8-916-123-45-67 завтра",
 		"Заявка принята в работу без замечаний",
@@ -174,8 +176,8 @@ func TestDetect_FreeTextByContent(t *testing.T) {
 		"Уточнить детали у менеджера отдела продаж",
 		"Срок",
 	}
-	if got := DetectColumnTypeWithSamples("Поле 7", samples); got != ColFreeText {
-		t.Fatalf("got %v, want ColFreeText", got)
+	if got := DetectColumnTypeWithSamples("Поле 7", samples); got != ColUnknown {
+		t.Fatalf("got %v, want ColUnknown", got)
 	}
 }
 

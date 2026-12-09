@@ -11,11 +11,6 @@ import (
 	"dep_service/pkg/detector"
 )
 
-const (
-	freeTextMinWords = 4
-	freeTextMinShare = 0.6
-)
-
 var freeTextHeaderStems = []string{
 	"коммент", "описан", "примечан", "пояснен", "обращен",
 	"сообщен", "жалоб", "текст", "суть", "заметк",
@@ -91,32 +86,6 @@ func isFreeTextHeaderExact(header string) bool {
 	return false
 }
 
-func isFreeTextByContent(samples []string) bool {
-	if len(samples) == 0 {
-		return false
-	}
-	nonEmpty := 0
-	longCount := 0
-	hasPII := false
-	for _, s := range samples {
-		v := strings.TrimSpace(s)
-		if v == "" {
-			continue
-		}
-		nonEmpty++
-		if len(strings.Fields(v)) >= freeTextMinWords {
-			longCount++
-		}
-		if !hasPII && len(detector.FindTextMatches(v)) > 0 {
-			hasPII = true
-		}
-	}
-	if nonEmpty == 0 || !hasPII {
-		return false
-	}
-	return float64(longCount)/float64(nonEmpty) >= freeTextMinShare
-}
-
 func nonSpaceRuneCount(s string) int {
 	n := 0
 	for _, r := range s {
@@ -174,12 +143,17 @@ func entityTypeToColumnType(et detector.EntityType) ColumnType {
 	}
 }
 
+// mixedValueMaxWords is the longest cell, in words, still treated as a labelled
+// value ("тел 89000000001") rather than prose when classifying mixed columns.
+const mixedValueMaxWords = 4
+
 // detectFallbackColumnType runs as a safety pass for columns still classified as
 // ColUnknown after structured sample checks and header rules. Using detector.FindTextMatches
-// on sample cells, it returns ColFreeText immediately if 2+ distinct categories each appear
-// in >=20% of non-empty cells, and otherwise upgrades columns with >=50% (or >=3) PII-bearing
-// cells either to a single structured ColumnType (one category covering >=80% of non-whitespace
-// runes in each matched cell) or to ColFreeText.
+// on sample cells it upgrades a column whose PII-bearing cells (>=50%, or >=3) are one
+// category, each covering >=80% of the cell, to that structured ColumnType. A column of
+// short values of 2+ categories (>=80% of cells) is handled cell by cell as ColFreeText.
+// Anything else, prose with scattered PII included, stays ColUnknown: free-text search
+// in such columns is switched on by the user.
 func detectFallbackColumnType(samples []string) ColumnType {
 	if len(samples) == 0 {
 		return ColUnknown
@@ -187,6 +161,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	nonEmpty := 0
 	hitCount := 0
 	allSingleCovered80 := true
+	allHitsShortValues := true
 	categories := make(map[detector.EntityType]int)
 	categoryCells := make(map[detector.EntityType]int)
 
@@ -218,8 +193,12 @@ func detectFallbackColumnType(samples []string) ColumnType {
 				categoryCells[cat]++
 			}
 		}
-		if len(matches) != 1 || nonSpaceRuneCount(matches[0].Value)*5 < nonSpaceRuneCount(v)*4 {
+		covered := len(matches) == 1 && nonSpaceRuneCount(matches[0].Value)*5 >= nonSpaceRuneCount(v)*4
+		if !covered {
 			allSingleCovered80 = false
+			if len(strings.Fields(v)) > mixedValueMaxWords {
+				allHitsShortValues = false
+			}
 		}
 	}
 
@@ -233,7 +212,14 @@ func detectFallbackColumnType(samples []string) ColumnType {
 		}
 	}
 	if significantCategories >= 2 {
-		return ColFreeText
+		// A column of short values where each cell is one whole PII value of a
+		// different kind (e.g. "Контакты" with phones and e-mails) is still a data
+		// column: it is handled cell by cell. Prose with scattered PII is left to the
+		// user, who can switch the column to free-text search in the preview.
+		if allHitsShortValues && hitCount*5 >= nonEmpty*4 {
+			return ColFreeText
+		}
+		return ColUnknown
 	}
 	if hitCount*2 < nonEmpty && hitCount < 3 {
 		return ColUnknown
@@ -245,7 +231,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 			}
 		}
 	}
-	return ColFreeText
+	return ColUnknown
 }
 
 // ProcessFreeTextCell replaces only detected PII fragments inside val with semantic tokens

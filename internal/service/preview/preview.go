@@ -354,31 +354,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 	}
 	colTypes, cached := formats.GetCachedSheetColumnTypes(path, sheetName)
 	if !cached {
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, func(yield func([]string) bool) error {
-			if len(sample) < 40 {
-				return nil
-			}
-			scanIter, scanErr := xl.RowsOf(sheetName, formats.UnknownColumns(sheetName, headers, sampleData, nil))
-			if scanErr != nil {
-				return fmt.Errorf("failed to scan rows: %w", scanErr)
-			}
-			defer scanIter.Close()
-			rIdx := 0
-			for scanIter.Next() {
-				rIdx++
-				if rIdx <= len(sample) {
-					continue
-				}
-				cols, colErr := scanIter.Columns()
-				if colErr != nil {
-					break
-				}
-				if !yield(cols) {
-					break
-				}
-			}
-			return scanIter.Error()
-		}, nil, nil)
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, nil, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -439,6 +415,11 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 	}
 
+	// Skipped rows warm the token session in batches whose free-text cells are
+	// analyzed in parallel, so deep pages of a free-text column open quickly.
+	var warm *formats.FreeTextBatch
+	warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+
 	rowsIter, err := xl.Rows(sheetName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to iterate rows: %w", err)
@@ -458,19 +439,23 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 			if currentIdx > bounds.DataStartIdx {
 				cols, err := rowsIter.Columns()
 				if err == nil {
-					for j := 0; j < len(headers) && j < len(cols); j++ {
-						col1Based := j + 1
-						if j < len(colTypes) && !disabledMap[col1Based] {
-							ct := colTypes[j]
-							if ct != formats.ColUnknown {
-								_, _ = formats.ApplyCellExcludingInContext(ts, ct, cols[j], nil, exclusions[col1Based], personIdx)
+					_ = warm.Do(cols, func() error {
+						for j := 0; j < len(headers) && j < len(cols); j++ {
+							col1Based := j + 1
+							if j < len(colTypes) && !disabledMap[col1Based] {
+								ct := colTypes[j]
+								if ct != formats.ColUnknown {
+									_, _ = formats.ApplyCellExcludingInContext(ts, ct, cols[j], nil, exclusions[col1Based], personIdx)
+								}
 							}
 						}
-					}
+						return nil
+					})
 				}
 			}
 			continue
 		}
+		_ = warm.Flush()
 
 		cols, err := rowsIter.Columns()
 		if err != nil {
@@ -552,38 +537,11 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 	}
 	colTypes, cached := formats.GetCachedSheetColumnTypes(path, "")
 	if !cached {
-		usedIter := false
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, func(yield func([]string) bool) error {
-			usedIter = true
-			for {
-				rec, readErr := csvReader.Read()
-				if readErr != nil {
-					break
-				}
-				if !yield(rec) {
-					break
-				}
-			}
-			return nil
-		}, nil, nil)
+		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, nil, nil, nil)
 		if err != nil {
 			return nil, err
 		}
 		formats.SetCachedSheetColumnTypes(path, "", colTypes)
-		if usedIter {
-			if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
-				return nil, fmt.Errorf("failed to seek csv file: %w", seekErr)
-			}
-			csvReader, _, err = formats.NewEncodingAwareCSVReader(file, comma)
-			if err != nil {
-				return nil, fmt.Errorf("failed to recreate csv reader: %w", err)
-			}
-			for i := 0; i < len(sample); i++ {
-				if _, skipErr := csvReader.Read(); skipErr != nil {
-					break
-				}
-			}
-		}
 	}
 	applyFreeTextModes("", colTypes, freeTextCols)
 
@@ -635,6 +593,9 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 		return nil, fmt.Errorf("failed to recreate csv reader: %w", err)
 	}
 
+	var warm *formats.FreeTextBatch
+	warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+
 	targetSkip := bounds.DataStartIdx + offset
 	currentIdx := 0
 
@@ -650,18 +611,22 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 		currentIdx++
 		if currentIdx <= targetSkip {
 			if currentIdx > bounds.DataStartIdx {
-				for j := 0; j < len(headers) && j < len(rec); j++ {
-					col1Based := j + 1
-					if j < len(colTypes) && !disabledMap[col1Based] {
-						ct := colTypes[j]
-						if ct != formats.ColUnknown {
-							_, _ = formats.ApplyCellExcludingInContext(ts, ct, rec[j], nil, exclusions[col1Based], personIdx)
+				_ = warm.Do(rec, func() error {
+					for j := 0; j < len(headers) && j < len(rec); j++ {
+						col1Based := j + 1
+						if j < len(colTypes) && !disabledMap[col1Based] {
+							ct := colTypes[j]
+							if ct != formats.ColUnknown {
+								_, _ = formats.ApplyCellExcludingInContext(ts, ct, rec[j], nil, exclusions[col1Based], personIdx)
+							}
 						}
 					}
-				}
+					return nil
+				})
 			}
 			continue
 		}
+		_ = warm.Flush()
 
 		before := make([]string, len(headers))
 		after := make([]string, len(headers))
@@ -766,77 +731,22 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 }
 
 func (s *PreviewService) getXLSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
 	handler := formats.NewXLSHandler(nil)
-	fetchLimit := offset + limit + 100
-	sheets, samples, err := handler.InspectRows(path, fetchLimit)
-	if err != nil {
-		return nil, fmt.Errorf("failed to inspect xls: %w", err)
-	}
-	if len(sheets) == 0 {
-		return nil, errors.New("xls file has no sheets")
-	}
-
-	sheetName := sheets[0].Name
-	if targetSheet != "" {
-		for _, s := range sheets {
-			if s.Name == targetSheet {
-				sheetName = s.Name
-				break
-			}
-		}
-	}
-
-	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
-		return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
-	}
-	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
-	if err != nil {
-		return nil, err
-	}
-	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, colTypes, disabledCols, freeTextCols, exclusions, streamFn)
-	if err != nil {
-		return nil, err
-	}
-
-	return paginateSampleRows(sheetName, samples[sheetName], colTypes, offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
+		})
 }
 
 func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
 	handler := formats.NewXLSBHandler(nil)
-	fetchLimit := offset + limit + 100
-	sheetName, sample, err := handler.SampleSheet(path, targetSheet, fetchLimit)
-	if err != nil {
-		return nil, fmt.Errorf("failed to inspect xlsb: %w", err)
-	}
-
-	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
-		return handler.ForEachSheetDataRow(ctx, path, sheetName, onHeader, onRow)
-	}
-	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, sample, streamFn)
-	if err != nil {
-		return nil, err
-	}
-	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, colTypes, disabledCols, freeTextCols, exclusions, streamFn)
-	if err != nil {
-		return nil, err
-	}
-
-	return paginateSampleRows(sheetName, sample, colTypes, offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
+		})
 }
 
 func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open ods file: %w", err)
@@ -844,111 +754,126 @@ func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, st
 	defer f.Close()
 
 	handler := formats.NewODSHandler(nil)
-	fetchLimit := offset + limit + 100
-	sheets, samples, err := handler.InspectRows(f, stat.Size(), fetchLimit)
-	if err != nil {
-		return nil, fmt.Errorf("failed to inspect ods: %w", err)
-	}
-	if len(sheets) == 0 {
-		return nil, errors.New("ods file has no sheets")
-	}
-
-	sheetName := sheets[0].Name
-	if targetSheet != "" {
-		for _, s := range sheets {
-			if s.Name == targetSheet {
-				sheetName = s.Name
-				break
-			}
-		}
-	}
-
-	streamFn := func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
-		return handler.ForEachSheetDataRow(ctx, f, stat.Size(), sheetName, onHeader, onRow)
-	}
-	colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, sheetName, samples[sheetName], streamFn)
-	if err != nil {
-		return nil, err
-	}
-	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, colTypes, disabledCols, freeTextCols, exclusions, streamFn)
-	if err != nil {
-		return nil, err
-	}
-
-	return paginateSampleRows(sheetName, samples[sheetName], colTypes, offset, limit, salt, disabledCols, freeTextCols, exclusions, personIdx)
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+			return handler.ForEachSheetDataRow(ctx, f, stat.Size(), targetSheet, onHeader, onRow)
+		})
 }
 
-func paginateSampleRows(sheetName string, sampleRows [][]string, resolvedColTypes []formats.ColumnType, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool, personIdx *detector.PersonIndex) ([]domain.PreviewRow, error) {
-	if len(sampleRows) == 0 {
+// errPreviewPageFull stops a sheet stream once the requested page is filled.
+var errPreviewPageFull = errors.New("preview page full")
+
+// getStreamedSheetRows returns one preview page of a sheet that streamFn
+// reads row by row (XLS, XLSB, ODS; an empty sheet name means the first
+// sheet). Only the requested page is kept in memory and reading stops right
+// after it; rows before offset only warm the token session so token numbers
+// match the full file.
+func (s *PreviewService) getStreamedSheetRows(
+	ctx context.Context,
+	path string,
+	stat os.FileInfo,
+	sheetName string,
+	offset, limit int,
+	salt string,
+	disabledCols, freeTextCols []int,
+	exclusions map[int]map[string]bool,
+	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+) ([]domain.PreviewRow, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
 		return nil, nil
 	}
 
-	bounds := formats.DetectHeaderBounds(sampleRows, nil)
-	headers := formats.BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
-	if len(headers) > 0 {
-		headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
+	resolvedColTypes, err := formats.ResolveSheetTypesFromStream(ctx, path, sheetName, streamFn)
+	if err != nil {
+		return nil, err
 	}
-	var sampleData [][]string
-	if bounds.DataStartIdx < len(sampleRows) {
-		sampleData = sampleRows[bounds.DataStartIdx:]
+	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, resolvedColTypes, disabledCols, freeTextCols, exclusions, streamFn)
+	if err != nil {
+		return nil, err
 	}
-	var colTypes []formats.ColumnType
-	if len(resolvedColTypes) > 0 {
-		colTypes = make([]formats.ColumnType, len(resolvedColTypes))
-		copy(colTypes, resolvedColTypes)
-	} else {
-		colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
-	}
-	applyFreeTextModes(sheetName, colTypes, freeTextCols)
 
 	disabledMap := make(map[int]bool, len(disabledCols))
 	for _, col := range disabledCols {
 		disabledMap[col] = true
 	}
-
 	ts := anonymizer.NewTokenSession(salt)
-	startRow := bounds.DataStartIdx + offset
 
-	// Warm the token session with skipped rows so token numbering matches the full file.
-	for r := bounds.DataStartIdx; r < startRow && r < len(sampleRows); r++ {
-		cols := sampleRows[r]
-		for j := 0; j < len(headers) && j < len(cols); j++ {
-			col1Based := j + 1
-			if j < len(colTypes) && !disabledMap[col1Based] {
-				ct := colTypes[j]
-				if ct != formats.ColUnknown {
-					_, _ = formats.ApplyCellExcludingInContext(ts, ct, cols[j], nil, exclusions[col1Based], personIdx)
+	var (
+		headers  []string
+		colTypes []formats.ColumnType
+		result   []domain.PreviewRow
+		warm     *formats.FreeTextBatch
+	)
+	dataIdx := 0
+	err = streamFn(
+		func(h []string, sampleData [][]string) error {
+			headers = h
+			if len(resolvedColTypes) > 0 {
+				colTypes = make([]formats.ColumnType, len(resolvedColTypes))
+				copy(colTypes, resolvedColTypes)
+			} else {
+				colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+			}
+			applyFreeTextModes(sheetName, colTypes, freeTextCols)
+			warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+			return nil
+		},
+		func(cols []string) error {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			idx := dataIdx
+			dataIdx++
+			if idx < offset {
+				// Warm the token session with skipped rows so token numbering matches the full file.
+				return warm.Do(cols, func() error {
+					for j := 0; j < len(headers) && j < len(cols); j++ {
+						col1Based := j + 1
+						if j < len(colTypes) && !disabledMap[col1Based] && colTypes[j] != formats.ColUnknown {
+							_, _ = formats.ApplyCellExcludingInContext(ts, colTypes[j], cols[j], nil, exclusions[col1Based], personIdx)
+						}
+					}
+					return nil
+				})
+			}
+			if err := warm.Flush(); err != nil {
+				return err
+			}
+			before := make([]string, len(headers))
+			after := make([]string, len(headers))
+			for j := 0; j < len(headers); j++ {
+				val := ""
+				if j < len(cols) {
+					val = cols[j]
 				}
+				before[j] = val
+				var ct formats.ColumnType
+				col1Based := j + 1
+				if j < len(colTypes) && !disabledMap[col1Based] {
+					ct = colTypes[j]
+				}
+				after[j] = previewCellValue(ts, ct, val, exclusions[col1Based], personIdx)
 			}
-		}
+			result = append(result, domain.PreviewRow{
+				Index:  offset + len(result) + 1,
+				Before: before,
+				After:  after,
+			})
+			if len(result) >= limit {
+				return errPreviewPageFull
+			}
+			return nil
+		},
+	)
+	if err != nil && !errors.Is(err, errPreviewPageFull) {
+		return nil, err
 	}
-
-	var result []domain.PreviewRow
-	for r := startRow; r < len(sampleRows) && len(result) < limit; r++ {
-		cols := sampleRows[r]
-		before := make([]string, len(headers))
-		after := make([]string, len(headers))
-		for j := 0; j < len(headers); j++ {
-			val := ""
-			if j < len(cols) {
-				val = cols[j]
-			}
-			before[j] = val
-			var ct formats.ColumnType
-			col1Based := j + 1
-			if j < len(colTypes) && !disabledMap[col1Based] {
-				ct = colTypes[j]
-			}
-			after[j] = previewCellValue(ts, ct, val, exclusions[col1Based], personIdx)
-		}
-
-		result = append(result, domain.PreviewRow{
-			Index:  offset + len(result) + 1,
-			Before: before,
-			After:  after,
-		})
-	}
-
 	return result, nil
 }
 

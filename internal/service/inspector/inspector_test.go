@@ -19,6 +19,7 @@ import (
 
 	"dep_service/internal/domain"
 	"dep_service/internal/service/inspector"
+	"dep_service/internal/service/preview"
 	"dep_service/pkg/formats"
 )
 
@@ -1248,7 +1249,7 @@ func TestInspect_RealUserXLSXFiles(t *testing.T) {
 	}
 }
 
-func TestInspect_FreeTextColumnEntity(t *testing.T) {
+func TestInspect_FreeTextColumnLeftToUser(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "freetext.xlsx")
 
@@ -1272,20 +1273,28 @@ func TestInspect_FreeTextColumnEntity(t *testing.T) {
 		t.Fatal("expected at least 1 sheet")
 	}
 
-	var foundFreeText bool
+	// Free-text search is never switched on automatically: the comment column stays
+	// untouched until the user picks the «Текст» mode in the preview.
 	for _, e := range info.Sheets[0].Entities {
-		if e.ColumnIndex == 2 && e.Type == "FREE_TEXT" {
-			foundFreeText = true
+		if e.ColumnIndex == 2 {
+			t.Fatalf("comment column must not be typed automatically, got %+v", info.Sheets[0].Entities)
 		}
 	}
-	if !foundFreeText {
-		t.Fatalf("expected FREE_TEXT entity for column 2, got %+v", info.Sheets[0].Entities)
-	}
-
 	if len(info.Sheets[0].PreviewRows) == 0 {
 		t.Fatal("expected preview rows")
 	}
-	afterComment := info.Sheets[0].PreviewRows[0].After[1]
+	if got := info.Sheets[0].PreviewRows[0].After[1]; got != "Перезвоните Иванову Петру, тел. 8-916-123-45-67" {
+		t.Fatalf("comment column changed without free-text mode: %q", got)
+	}
+
+	rows, err := preview.New().GetSheetRowsWithModes(context.Background(), path, sheet, 0, 10, "salt-ft", nil, []int{2})
+	if err != nil {
+		t.Fatalf("GetSheetRowsWithModes: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("expected preview rows with free-text mode")
+	}
+	afterComment := rows[0].After[1]
 	if !strings.Contains(afterComment, "Перезвоните") || !strings.Contains(afterComment, "[ФИО_") || !strings.Contains(afterComment, "[Тел_") {
 		t.Fatalf("expected partial tokenization preserving non-PII text, got %q", afterComment)
 	}

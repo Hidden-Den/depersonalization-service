@@ -1,6 +1,7 @@
 package formats
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"dep_service/internal/domain"
 	"dep_service/pkg/anonymizer"
 	"dep_service/pkg/depmap"
-	"dep_service/pkg/detector"
 )
 
 // XLSHandler implements inspection and anonymization for Microsoft Excel Binary (.xls) files.
@@ -26,6 +26,27 @@ type XLSHandler struct {
 // NewXLSHandler creates a new XLSHandler with the provided Anonymizer.
 func NewXLSHandler(anon *anonymizer.Anonymizer) *XLSHandler {
 	return &XLSHandler{Anon: anon}
+}
+
+// maxXLSInputBytes caps the .xls file loaded into memory. BIFF8 sheets stop at
+// 65 536 rows, so real workbooks stay far below it.
+var maxXLSInputBytes int64 = 1024 * 1024 * 1024
+
+// openXLSReader loads the whole .xls file into memory. The xls/ole2 readers
+// seek and read the underlying stream a few bytes at a time; on an *os.File
+// that is one pair of syscalls per record field and makes a 40 MB workbook
+// take tens of seconds to parse.
+func openXLSReader(path string) (*bytes.Reader, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := readLimited(f, maxXLSInputBytes, filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(data), nil
 }
 
 // SupportedExtensions returns the file extensions supported by this handler.
@@ -74,11 +95,10 @@ func getXLSRowValues(row *xls.Row) []string {
 
 // Inspect examines the sheets in the .xls workbook, detecting column headers and row counts.
 func (h *XLSHandler) Inspect(path string) ([]SheetInfo, error) {
-	f, err := os.Open(path)
+	f, err := openXLSReader(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xls file: %w", err)
 	}
-	defer f.Close()
 
 	wb, err := xls.OpenReader(f, "utf-8")
 	if err != nil {
@@ -128,11 +148,10 @@ func (h *XLSHandler) Inspect(path string) ([]SheetInfo, error) {
 
 // InspectRows returns sheet metadata and up to sampleLimit rows per sheet.
 func (h *XLSHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map[string][][]string, error) {
-	f, err := os.Open(path)
+	f, err := openXLSReader(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open xls file: %w", err)
 	}
-	defer f.Close()
 
 	wb, err := xls.OpenReader(f, "utf-8")
 	if err != nil {
@@ -206,11 +225,10 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 	default:
 	}
 
-	f, err := os.Open(path)
+	f, err := openXLSReader(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open xls file: %w", err)
 	}
-	defer f.Close()
 
 	wb, err := xls.OpenReader(f, "utf-8")
 	if err != nil {
@@ -273,6 +291,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 
 	outFile := excelize.NewFile()
 	defer outFile.Close()
+	out := newXLSXZip(w)
 
 	var progressFn func(int)
 	if options != nil {
@@ -281,13 +300,16 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		}
 	}
 
-	shouldShuffle := isShuffleRows(options)
-	type pendingXlsRow struct {
-		dataCells []interface{}
+	totalProcessedRows := 0
+	countRow := func() {
+		totalProcessedRows++
+		if progressFn != nil && totalProcessedRows%50 == 0 {
+			progressFn(totalProcessedRows)
+		}
 	}
 
-	totalProcessedRows := 0
-
+	// Sheets go through the shared pipeline: parallel free-text search and
+	// parallel compression straight into the output, as for XLSX and XLSB.
 	for sheetIdx, sheet := range targetSheets {
 		select {
 		case <-ctx.Done():
@@ -299,175 +321,23 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		if sheetName == "" {
 			sheetName = fmt.Sprintf("Sheet%d", sheetIdx+1)
 		}
-
-		if sheetIdx == 0 {
-			if sheetName != "Sheet1" {
-				if err := outFile.SetSheetName("Sheet1", sheetName); err != nil {
-					_, _ = outFile.NewSheet(sheetName)
-				}
-			}
-		} else {
-			if _, err := outFile.NewSheet(sheetName); err != nil {
-				return nil, fmt.Errorf("failed to create sheet %s: %w", sheetName, err)
-			}
+		if err := addOutputSheet(outFile, sheetIdx, sheetName); err != nil {
+			return nil, err
 		}
 
-		sw, err := outFile.NewStreamWriter(sheetName)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create stream writer for sheet %s: %w", sheetName, err)
-		}
-
-		sheetRows := 0
-		if int(sheet.MaxRow) > 0 || safeGetXLSRow(sheet, 0) != nil {
-			sheetRows = int(sheet.MaxRow) + 1
-		}
-
-		// Sample leading rows to locate the header row
-		var sample [][]string
-		for r := 0; r < sheetRows && len(sample) < 40; r++ {
-			row := safeGetXLSRow(sheet, r)
-			cols := getXLSRowValues(row)
-			sample = append(sample, cols)
-		}
-
+		src := newXLSSheetSource(sheet)
+		sample := src.sample(40)
 		headerRowIndex, headers := FindHeaderRow(sample)
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
 		}
-		disabledMap := BuildDisabledMap(sheetName, options)
-		colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sample[headerRowIndex+1:], func(yield func([]string) bool) error {
-			for r := len(sample); r < sheetRows; r++ {
-				row := safeGetXLSRow(sheet, r)
-				if !yield(getXLSRowValues(row)) {
-					break
-				}
-			}
-			return nil
-		}, options, disabledMap)
+		err := (&sheetJob{
+			src: src, name: sheetName, sample: sample, headers: headers, dataStart: headerRowIndex + 1, options: options,
+			out: out, part: sheetPath(outFile, sheetName),
+			anon: h.Anon, tokens: ts, depMap: dm, onRow: countRow,
+		}).run(ctx)
 		if err != nil {
-			return nil, err
-		}
-		exclusions := FreeTextExclusions(sheetName, options)
-
-		var personIdx *detector.PersonIndex
-		if SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options) {
-			personIdx = detector.NewPersonIndex()
-			for r := headerRowIndex + 1; r < sheetRows; r++ {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				default:
-				}
-				IndexSheetRow(personIdx, colTypes, disabledMap, getXLSRowValues(safeGetXLSRow(sheet, r)))
-			}
-		}
-
-		var pendingDataRows []pendingXlsRow
-
-		for r := 0; r < sheetRows; r++ {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			default:
-			}
-
-			rowNum := r + 1
-			cellCoordinate, err := excelize.CoordinatesToCellName(1, rowNum)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get cell coordinate for row %d: %w", rowNum, err)
-			}
-
-			row := safeGetXLSRow(sheet, r)
-			colValues := getXLSRowValues(row)
-
-			if len(colValues) < len(headers) {
-				padded := make([]string, len(headers))
-				copy(padded, colValues)
-				colValues = padded
-			}
-
-			if r < headerRowIndex {
-				// Preamble row before table header: write unaltered
-				preambleCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					preambleCells[i] = v
-				}
-				if err := sw.SetRow(cellCoordinate, preambleCells); err != nil {
-					return nil, fmt.Errorf("failed to write preamble row %d: %w", rowNum, err)
-				}
-			} else if r == headerRowIndex {
-				// Header row: write unaltered
-				headerCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					headerCells[i] = v
-				}
-				if err := sw.SetRow(cellCoordinate, headerCells); err != nil {
-					return nil, fmt.Errorf("failed to write header row in sheet %s: %w", sheetName, err)
-				}
-			} else {
-				// Data row: anonymize according to detected column types
-				dataCells := make([]interface{}, len(colValues))
-				for i, v := range colValues {
-					var colType ColumnType
-					col1Based := i + 1
-					if i < len(colTypes) && !disabledMap[col1Based] {
-						colType = colTypes[i]
-					}
-					newVal, changed := ApplyCellExcludingInContext(ts, colType, v, dm, exclusions[col1Based], personIdx)
-					dataCells[i] = newVal
-
-					if changed && dm != nil {
-						var headerName string
-						if i < len(headers) {
-							headerName = headers[i]
-						}
-						dm.AddTargetHeader(headerName)
-					}
-				}
-				if shouldShuffle {
-					pendingDataRows = append(pendingDataRows, pendingXlsRow{dataCells: dataCells})
-				} else {
-					if err := sw.SetRow(cellCoordinate, dataCells); err != nil {
-						return nil, fmt.Errorf("failed to write data row %d in sheet %s: %w", rowNum, sheetName, err)
-					}
-				}
-			}
-
-			if r <= headerRowIndex {
-				totalProcessedRows++
-			} else if !shouldShuffle {
-				totalProcessedRows++
-				if progressFn != nil && totalProcessedRows%50 == 0 {
-					progressFn(totalProcessedRows)
-				}
-			}
-		}
-
-		if shouldShuffle && len(pendingDataRows) > 0 {
-			ShuffleRows(h.Anon, pendingDataRows)
-			for i, pr := range pendingDataRows {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				default:
-				}
-				targetRowNum := headerRowIndex + 2 + i
-				cellCoordinate, err := excelize.CoordinatesToCellName(1, targetRowNum)
-				if err != nil {
-					return nil, fmt.Errorf("failed to get cell coordinate for row %d: %w", targetRowNum, err)
-				}
-				if err := sw.SetRow(cellCoordinate, pr.dataCells); err != nil {
-					return nil, fmt.Errorf("failed to write shuffled data row %d in sheet %s: %w", targetRowNum, sheetName, err)
-				}
-				totalProcessedRows++
-				if progressFn != nil && totalProcessedRows%50 == 0 {
-					progressFn(totalProcessedRows)
-				}
-			}
-		}
-
-		if err := sw.Flush(); err != nil {
-			return nil, fmt.Errorf("failed to flush stream writer for sheet %s: %w", sheetName, err)
+			return nil, fmt.Errorf("failed to process sheet %s: %w", sheetName, err)
 		}
 	}
 
@@ -477,7 +347,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 
 	outFile.SetActiveSheet(0)
 
-	if err := writeExcelFile(outFile, w); err != nil {
+	if err := out.finish(outFile); err != nil {
 		return nil, fmt.Errorf("failed to write output excel: %w", err)
 	}
 
@@ -493,11 +363,10 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 		return ctx.Err()
 	}
 
-	f, err := os.Open(path)
+	f, err := openXLSReader(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xls file: %w", err)
 	}
-	defer f.Close()
 
 	wb, err := xls.OpenReader(f, "utf-8")
 	if err != nil {
@@ -577,11 +446,10 @@ func (h *XLSHandler) ForEachSheetDataRow(
 		return ctx.Err()
 	}
 
-	f, err := os.Open(path)
+	f, err := openXLSReader(path)
 	if err != nil {
 		return fmt.Errorf("failed to open xls file: %w", err)
 	}
-	defer f.Close()
 
 	wb, err := xls.OpenReader(f, "utf-8")
 	if err != nil {
