@@ -270,27 +270,42 @@
   async function handleSelectOutputPath() {
     const ext = selectedExportFormat;
     const defaultPath = getDefaultOutputPath(appState.currentFilePath || '', ext);
-    const chosen = await SaveFileDialog(defaultPath);
-    if (chosen) {
-      outputPath = chosen;
+    try {
+      const chosen = await SaveFileDialog(defaultPath);
+      if (chosen) {
+        outputPath = chosen;
+      }
+    } catch (err) {
+      console.error('Failed to open save dialog:', err);
+      appState.showToast('Не удалось открыть окно выбора файла', 'error');
     }
   }
 
   async function handleSelectKeyPath() {
     const baseSource = outputPath.trim() || appState.currentFilePath || '';
     const defaultPath = getDefaultOutputPath(baseSource, 'depmap');
-    const chosen = await SaveKeyFileDialog(defaultPath);
-    if (chosen) {
-      keyPath = chosen;
+    try {
+      const chosen = await SaveKeyFileDialog(defaultPath);
+      if (chosen) {
+        keyPath = chosen;
+      }
+    } catch (err) {
+      console.error('Failed to open save dialog:', err);
+      appState.showToast('Не удалось открыть окно выбора файла', 'error');
     }
   }
 
   async function handleSelectArchivePath() {
     const baseSource = outputPath.trim() || appState.currentFilePath || '';
     const defaultPath = getDefaultOutputPath(baseSource, 'zip');
-    const chosen = await SaveArchiveFileDialog(defaultPath);
-    if (chosen) {
-      archivePath = chosen;
+    try {
+      const chosen = await SaveArchiveFileDialog(defaultPath);
+      if (chosen) {
+        archivePath = chosen;
+      }
+    } catch (err) {
+      console.error('Failed to open save dialog:', err);
+      appState.showToast('Не удалось открыть окно выбора файла', 'error');
     }
   }
 

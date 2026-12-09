@@ -277,7 +277,8 @@ graph TD
 | `CancelCurrentOperation` | `()` | Мгновенная отмена текущей операции через `context.Context` |
 | `InspectKeyFile` | `(keyPath, password)` | Проверка валидности ключа `.depmap` и чтение метаданных |
 | `RestoreFileTo` | `(inputPath, keyPath, password, destPath)` | Обратная персонализация по ключу `.depmap` |
-| `OpenContainingFolder` | `(path)` | Открытие каталога с файлом в системном файловом менеджере |
+| `OpenContainingFolder` | `(path)` | Открытие каталога с выделенным файлом в системном файловом менеджере (Windows: `explorer.exe /select,"<путь>"` с командной строкой, собранной вручную) |
+| `OpenResultFile` | `(path)` | Открытие итогового файла в связанной программе; только форматы результатов, исполняемые файлы отклоняются |
 | `GetAuditRecords` | `(limit)` | Получение последних N записей журнала аудита |
 | `ExportAuditLog` | `(destPath)` | Экспорт журнала аудита в указанный файл `.jsonl` |
 | `SetClipboardText` | `(text)` | Запись текста в системный буфер обмена через Wails runtime |
