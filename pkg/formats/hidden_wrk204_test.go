@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -80,6 +81,7 @@ const odfTestSettingsXML = `<?xml version="1.0" encoding="UTF-8"?>
  <office:settings>
   <config:config-item-set config:name="ooo:configuration-settings">
    <config:config-item config:name="PrinterName" config:type="string">HP-Ivanov-Office</config:config-item>
+   <config:config-item config:name="PrintFaxName" config:type="string">Fax-Ivanov</config:config-item>
    <config:config-item config:name="PrinterSetup" config:type="base64Binary">SVZBTk9WLVBSSU5URVI=</config:config-item>
    <config:config-item config:name="CurrentDatabaseDataSource" config:type="string">/home/ivanov/clients.odb</config:config-item>
    <config:config-item config:name="CurrentDatabaseCommand" config:type="string">SELECT * FROM clients_ivanov</config:config-item>
@@ -165,4 +167,61 @@ func TestWRK204_ODSToXLSXHasNoStyles(t *testing.T) {
 		t.Fatalf("ProcessToXLSX: %v", err)
 	}
 	assertNoLeak(t, odfEntries(t, out.Bytes()), "Петров Петр", "555-44-33", "Ivanov", "ivanov", "Сидоров")
+}
+
+// A thumbnail relationship is trusted only for non-XML targets, and its target
+// matches the zip entry whatever the case or percent-encoding.
+func TestWRK204_DOCXThumbnailRelationshipTargets(t *testing.T) {
+	rels := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+ <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="word/document.xml"/>
+ <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="media/Thumb%20Page.JPEG"/>
+</Relationships>`
+	types := strings.Replace(docxThumbContentTypes, `<Override PartName="/docProps/thumbnail.emf" ContentType="image/x-emf"/>`,
+		`<Override PartName="/media/Thumb%20Page.JPEG" ContentType="image/jpeg"/>`, 1)
+	raw := buildZip(t, [][2]string{
+		{"[Content_Types].xml", types},
+		{"_rels/.rels", rels},
+		{"word/document.xml", docxThumbDocument},
+		{"media/thumb page.jpeg", "JPEG Иванов Иван Иванович"},
+	})
+	var out bytes.Buffer
+	if _, err := NewDOCXHandler(anonymizer.New("wrk204")).Process(context.Background(), bytes.NewReader(raw), int64(len(raw)), &out, nil); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	entries := odfEntries(t, out.Bytes())
+	if _, ok := entries["word/document.xml"]; !ok {
+		t.Fatal("a thumbnail relationship to an XML part must not remove that part")
+	}
+	if _, ok := entries["media/thumb page.jpeg"]; ok {
+		t.Error("thumbnail named by a percent-encoded, differently cased target must be removed")
+	}
+	if strings.Contains(entries["[Content_Types].xml"], "Thumb") {
+		t.Errorf("thumbnail override must be removed: %s", entries["[Content_Types].xml"])
+	}
+	assertWellFormedXML(t, entries)
+}
+
+// Header and footer tokens count among the restored values.
+func TestWRK204_ODSRestoreCountsStyles(t *testing.T) {
+	restoreCount := func(extra map[string]string) int {
+		raw := buildODFArchiveWith(t, "application/vnd.oasis.opendocument.spreadsheet", odsHiddenContentXML, extra)
+		var out bytes.Buffer
+		dm, err := NewODSHandler(anonymizer.New("wrk204")).Process(context.Background(), bytes.NewReader(raw), int64(len(raw)), &out, nil)
+		if err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		anon := out.Bytes()
+		n, err := RestoreODS(context.Background(), bytes.NewReader(anon), int64(len(anon)), io.Discard, dm)
+		if err != nil {
+			t.Fatalf("RestoreODS: %v", err)
+		}
+		return n
+	}
+	without := restoreCount(nil)
+	with := restoreCount(map[string]string{"styles.xml": odsTestStylesXML})
+	if with <= without {
+		t.Errorf("restore count with headers = %d, without = %d", with, without)
+	}
 }

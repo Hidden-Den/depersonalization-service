@@ -159,6 +159,7 @@ func removeXMLElements(data []byte, match func(xml.StartElement) bool) []byte {
 // the user's name) and the mail-merge data source.
 var odfPersonalSettings = map[string]bool{
 	"PrinterName":               true,
+	"PrintFaxName":              true,
 	"PrinterSetup":              true,
 	"CurrentDatabaseDataSource": true,
 	"CurrentDatabaseCommand":    true,
@@ -608,14 +609,14 @@ func anonymizeODFStyles(data []byte, disabled map[string]bool, ts *anonymizer.To
 	return applyReplacements(data, anonymizeODTParagraphs(paras, personIdx, disabled, ts, dm)), nil
 }
 
-// restoreODFStyles puts the originals back into the header and footer text.
-// styles.xml the parser cannot read is kept as it is: restore must not fail
-// over a part that may hold no tokens at all.
-func restoreODFStyles(data []byte, pairs []tokenOrigPair) ([]byte, error) {
+// restoreODFStyles puts the originals back into the header and footer text
+// and returns how many tokens it restored. styles.xml the parser cannot read
+// is kept as it is: restore must not fail over a part that may hold no tokens.
+func restoreODFStyles(data []byte, pairs []tokenOrigPair) ([]byte, int) {
 	blocks, err := parseODTXML(data)
 	if err != nil {
-		return data, nil
+		return data, 0
 	}
-	reps, _ := restoreODTParagraphs(extractODTParagraphsFromBlocks(blocks), pairs)
-	return applyReplacements(data, reps), nil
+	reps, n := restoreODTParagraphs(extractODTParagraphsFromBlocks(blocks), pairs)
+	return applyReplacements(data, reps), n
 }

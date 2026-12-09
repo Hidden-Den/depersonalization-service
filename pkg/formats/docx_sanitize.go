@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -390,6 +391,12 @@ func docxThumbnailParts(files []*zip.File) map[string]bool {
 		if isDocxDefaultThumbnail(f.Name) {
 			parts[f.Name] = true
 		}
+	}
+	names := make(map[string]string, len(files)) // lower-cased name to zip name
+	for _, f := range files {
+		names[strings.ToLower(f.Name)] = f.Name
+	}
+	for _, f := range files {
 		if f.Name != "_rels/.rels" {
 			continue
 		}
@@ -412,8 +419,19 @@ func docxThumbnailParts(files []*zip.File) map[string]bool {
 			if !ok || se.Name.Local != "Relationship" || !strings.HasSuffix(startTagAttr(se, "Type"), docxThumbnailRelType) {
 				continue
 			}
-			if target := startTagAttr(se, "Target"); target != "" {
-				parts[strings.TrimPrefix(path.Clean("/"+target), "/")] = true
+			target := startTagAttr(se, "Target")
+			if unescaped, err := url.PathUnescape(target); err == nil {
+				target = unescaped
+			}
+			name := strings.TrimPrefix(path.Clean("/"+target), "/")
+			// A thumbnail is an image: a relationship that names an XML part
+			// would make the package lose a part it needs.
+			ext := strings.ToLower(path.Ext(name))
+			if name == "" || ext == ".xml" || ext == ".rels" {
+				continue
+			}
+			if zipName, ok := names[strings.ToLower(name)]; ok {
+				parts[zipName] = true
 			}
 		}
 	}
@@ -443,6 +461,17 @@ func sanitizeDocxContentTypes(data []byte, removed map[string]bool) []byte {
 			return false
 		}
 		part := strings.TrimPrefix(startTagAttr(se, "PartName"), "/")
-		return removed[part] || isDocxDefaultThumbnail(part)
+		if unescaped, err := url.PathUnescape(part); err == nil {
+			part = unescaped
+		}
+		if isDocxDefaultThumbnail(part) {
+			return true
+		}
+		for name := range removed {
+			if strings.EqualFold(name, part) {
+				return true
+			}
+		}
+		return false
 	})
 }
