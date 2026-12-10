@@ -476,6 +476,11 @@ type ruleScoreSpec struct {
 	isFIO      bool
 }
 
+// IsEntityTypeDisabled reports whether entityType is switched off in disabled.
+func IsEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
+	return isEntityTypeDisabled(disabled, entityType)
+}
+
 func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
 	if disabled == nil {
 		return false
@@ -750,6 +755,14 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 		return len(CleanDigits(s)) == 9
 	}, ruleScoreSpec{base: 0.90, ruleSig: "rule:iddoc_prefixed"})
 	addRegexMatches(ReIDDocBirthCert, 1, EntityIDDoc, IsBirthCertSeriesValid, ruleScoreSpec{base: 0.85, ruleSig: "rule:iddoc_birthcert"})
+
+	// 6.4. Numbers written after the name of their document, check digits or not (M18).
+	labeledSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:labeled_doc"}
+	for _, et := range []EntityType{EntitySNILS, EntityOMS, EntityCard, EntityPassport, EntityIDDoc} {
+		if !isEntityTypeDisabled(disabled, et) {
+			addIndexMatches(findLabeledDocIndexes(text, et), et, nil, labeledSpec)
+		}
+	}
 
 	// 6.5. Vehicle identifiers
 	addRegexMatches(ReVehiclePlate, 1, EntityVehicle, nil, ruleScoreSpec{base: 0.80, ruleSig: "rule:vehicle_plate"})

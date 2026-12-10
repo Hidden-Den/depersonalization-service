@@ -105,7 +105,6 @@ func TestInspectPDF_DetectsAllFormerClientTypesWithPages(t *testing.T) {
 		{"PHONE", "7 495 1234567", 1},
 		{"EMAIL", "ivanov.ivan@example.ru", 1},
 		{"ADDRESS", "г. Казань, ул. Баумана, д. 17, кв. 3", 1},
-		{"INN", "7707083893", 2},
 		{"DATE", "15 марта 2024", 2},
 		{"FIO", "Сидоров П. А.", 2},
 		{"FIO", "А. В. Кузнецов", 2},
@@ -128,6 +127,12 @@ func TestInspectPDF_DetectsAllFormerClientTypesWithPages(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("expected %s %q on page %d; snippets: %+v", w.typ, w.value, w.page, info.TextSnippets)
+		}
+	}
+	// The employer's 10-digit INN identifies an organization, not a person: it stays.
+	for _, s := range info.TextSnippets {
+		if strings.Contains(s.Original, "7707083893") {
+			t.Errorf("organization INN redacted: %+v", s)
 		}
 	}
 }

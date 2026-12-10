@@ -126,7 +126,7 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		}
 
 		line := scanner.Text()
-		matches := detector.FindTextMatchesInContext(line, disabled, personIdx)
+		matches := FindDocumentTextMatches(line, disabled, personIdx)
 		if len(matches) == 0 {
 			if !firstLine {
 				if _, err := writer.WriteString("\n"); err != nil {
@@ -151,7 +151,7 @@ func (h *TXTHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 				continue
 			}
 			origVal := newLine[m.Start:m.End]
-			tokenType := entityTypeToTokenType(string(m.EntityType))
+			tokenType := TokenTypeForMatch(string(m.EntityType), origVal)
 			replacement := ts.GenerateToken(tokenType, origVal)
 			if dm != nil {
 				dm.Put(replacement, origVal)
@@ -209,7 +209,7 @@ func (h *TXTHandler) Inspect(r io.Reader) (int, []EntityCount, []DocxTextSnippet
 		for _, m := range matches {
 			counts[m.entityType]++
 			if len(snippets) < 50 {
-				tokenVal := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+				tokenVal := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 				snippets = append(snippets, DocxTextSnippet{
 					Original:   m.value,
 					Anonymized: tokenVal,

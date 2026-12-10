@@ -81,6 +81,7 @@ func isNameEntity(et detector.EntityType) bool {
 func addNormalizedNameMatches(val string, matches []detector.TextMatch, idx *detector.PersonIndex) []detector.TextMatch {
 	matches = addUnderscoreNameMatches(val, matches)
 	matches = extendNamesWithPatronymic(val, matches)
+	matches = addLowercaseNameMatches(val, matches)
 	norm, off, changed := normalizeForNames(val)
 	if !changed {
 		return matches
@@ -217,4 +218,73 @@ func extendNamesWithPatronymic(val string, matches []detector.TextMatch) []detec
 		matches = append(kept, detector.TextMatch{Start: start, End: end, Value: val[start:end], EntityType: et})
 	}
 	return matches
+}
+
+// addLowercaseNameMatches masks a name written in lowercase ("кандидата сергея иванова",
+// "меня зовут анна смирнова"): two adjacent lowercase words, one an unambiguous first name
+// and the other a dictionary surname, in either order, plus a patronymic after the first
+// name. A common word that is also a name ("вера", "роман") or a surname ("орёл") does not
+// start a match: lowercase gives no other sign of a name.
+func addLowercaseNameMatches(val string, matches []detector.TextMatch) []detector.TextMatch {
+	words := reCyrWord.FindAllStringIndex(val, -1)
+	adjacent := func(a, b []int) bool {
+		return b[0] > a[1] && strings.Trim(val[a[1]:b[0]], " \t") == ""
+	}
+	word := func(k int) string { return val[words[k][0]:words[k][1]] }
+	for k := 0; k+1 < len(words); k++ {
+		w1, w2 := word(k), word(k+1)
+		if !isLowercaseCyrillic(w1) || !isLowercaseCyrillic(w2) || !adjacent(words[k], words[k+1]) {
+			continue
+		}
+		c1, c2 := capitalizeWord(w1), capitalizeWord(w2)
+		start, end := words[k][0], words[k+1][1]
+		switch {
+		case detector.IsUnambiguousFirstNameForm(c1) && detector.IsPatronymicForm(c2):
+			// "анна сергеевна [смирнова]"
+			if k+2 < len(words) && adjacent(words[k+1], words[k+2]) && isLowercaseCyrillic(word(k+2)) &&
+				detector.IsDictSurnameForm(capitalizeWord(word(k+2))) {
+				end = words[k+2][1]
+			}
+		case detector.IsUnambiguousFirstNameForm(c1) && detector.IsDictSurnameForm(c2):
+			// "анна смирнова"
+		case detector.IsDictSurnameForm(c1) && detector.IsUnambiguousFirstNameForm(c2):
+			// "смирнова анна [сергеевна]"
+			if k+2 < len(words) && adjacent(words[k+1], words[k+2]) && isLowercaseCyrillic(word(k+2)) &&
+				detector.IsPatronymicForm(capitalizeWord(word(k+2))) {
+				end = words[k+2][1]
+			}
+		default:
+			continue
+		}
+		if overlapsAny(matches, start, end) {
+			continue
+		}
+		matches = append(matches, detector.TextMatch{Start: start, End: end, Value: val[start:end], EntityType: detector.EntityFIO})
+		k += len(strings.Fields(val[start:end])) - 1
+	}
+	return matches
+}
+
+func isLowercaseCyrillic(w string) bool {
+	for _, r := range w {
+		if r == '-' {
+			continue
+		}
+		if !unicode.Is(unicode.Cyrillic, r) || !unicode.IsLower(r) {
+			return false
+		}
+	}
+	return w != ""
+}
+
+// capitalizeWord upper-cases the first letter of w and of each hyphenated part.
+func capitalizeWord(w string) string {
+	parts := strings.Split(w, "-")
+	for i, p := range parts {
+		for j, r := range p {
+			parts[i] = string(unicode.ToUpper(r)) + p[j+utf8.RuneLen(r):]
+			break
+		}
+	}
+	return strings.Join(parts, "-")
 }

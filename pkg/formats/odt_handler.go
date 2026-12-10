@@ -415,7 +415,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 
 					if len(snippets) < 20 && !seenSnippets[m.value] {
 						seenSnippets[m.value] = true
-						tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+						tok := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 						snippets = append(snippets, DocxTextSnippet{
 							Original:   m.value,
 							Anonymized: tok,
@@ -464,7 +464,7 @@ func (h *ODTHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []D
 
 							if len(snippets) < 20 && !seenSnippets[m.value] {
 								seenSnippets[m.value] = true
-								tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+								tok := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 								snippets = append(snippets, DocxTextSnippet{
 									Original:   m.value,
 									Anonymized: tok,
