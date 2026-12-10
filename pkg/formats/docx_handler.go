@@ -69,7 +69,7 @@ type docxMatch struct {
 
 // findDocxSensitiveMatches locates sensitive entities in paragraph text.
 func findDocxSensitiveMatches(text string, idx *detector.PersonIndex) []docxMatch {
-	tm := detector.FindTextMatchesInContext(text, nil, idx)
+	tm := FindDocumentTextMatches(text, nil, idx)
 	if len(tm) == 0 {
 		return nil
 	}
@@ -749,7 +749,7 @@ func buildStyledParagraphSegments(nodes []docxTextNode, matches []docxMatch, ts 
 		if m.start > lastIdx && m.start <= len(text) {
 			segments = append(segments, emitNonEntity(lastIdx, m.start)...)
 		}
-		repl := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+		repl := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 		b, it, u, s, c := getStyleAt(m.start)
 		segments = append(segments, TextParagraphSegment{
 			Text:        repl,
@@ -907,7 +907,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 				matches := findDocxSensitiveMatches(pStr, personIdx)
 				for _, m := range matches {
 					counts[m.entityType]++
-					tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+					tok := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 					snippets = append(snippets, DocxTextSnippet{
 						Original:   m.value,
 						Anonymized: tok,
@@ -959,7 +959,7 @@ func (h *DOCXHandler) Inspect(r io.ReaderAt, size int64) (int, []EntityCount, []
 						matches := findDocxSensitiveMatches(cStr, personIdx)
 						for _, m := range matches {
 							counts[m.entityType]++
-							tok := ts.GenerateToken(EntityTypeToTokenType(m.entityType), m.value)
+							tok := ts.GenerateToken(TokenTypeForMatch(m.entityType, m.value), m.value)
 							snippets = append(snippets, DocxTextSnippet{
 								Original:   m.value,
 								Anonymized: tok,

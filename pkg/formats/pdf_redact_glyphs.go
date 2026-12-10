@@ -453,7 +453,7 @@ func detectGlyphTerms(glyphs []pdfShowGlyph, disabled map[string]bool, personIdx
 		disabled[string(detector.EntityCard)] = true
 	}
 	var terms []string
-	for _, m := range detector.FindTextMatchesInContext(text, disabled, personIdx) {
+	for _, m := range FindDocumentTextMatches(text, disabled, personIdx) {
 		terms = append(terms, m.Value)
 	}
 	return terms

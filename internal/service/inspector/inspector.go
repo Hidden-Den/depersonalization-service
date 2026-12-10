@@ -1246,7 +1246,7 @@ func extractPDFInfo(ctx context.Context, pdfBytes []byte) ([]formats.DocxTextSni
 		if ctx != nil && ctx.Err() != nil {
 			break
 		}
-		for _, m := range detector.FindTextMatchesInContext(p.Text, nil, personIdx) {
+		for _, m := range formats.FindDocumentTextMatches(p.Text, nil, personIdx) {
 			entityTypeCounts[string(m.EntityType)]++
 			snippets = append(snippets, formats.DocxTextSnippet{
 				Original:   m.Value,

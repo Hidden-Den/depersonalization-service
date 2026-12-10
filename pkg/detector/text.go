@@ -476,6 +476,11 @@ type ruleScoreSpec struct {
 	isFIO      bool
 }
 
+// IsEntityTypeDisabled reports whether entityType is switched off in disabled.
+func IsEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
+	return isEntityTypeDisabled(disabled, entityType)
+}
+
 func isEntityTypeDisabled(disabled map[string]bool, entityType EntityType) bool {
 	if disabled == nil {
 		return false

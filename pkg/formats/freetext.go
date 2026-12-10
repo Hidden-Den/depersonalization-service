@@ -241,6 +241,43 @@ func ProcessFreeTextCell(ts *anonymizer.TokenSession, val string) (string, []Tok
 	return ProcessFreeTextCellExcluding(ts, val, nil)
 }
 
+// FindDocumentTextMatches finds personal data in a line or paragraph of a text document
+// (.txt, .docx, .odt, .pdf): the detector's rules plus the text rules of this package,
+// without the categories switched off in disabled. Matches are sorted and do not overlap.
+func FindDocumentTextMatches(text string, disabled map[string]bool, idx *detector.PersonIndex) []detector.TextMatch {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return refineTextMatches(text, detector.FindTextMatchesInContext(text, disabled, idx), disabled, idx)
+}
+
+// refineTextMatches adds to the detector's matches what it misses in written text (names
+// with homoglyphs, underscores or in lowercase, addresses without a street marker, the
+// city and building parts around an address) and drops organizations' numbers. The result
+// is sorted by start, longer first, without overlaps.
+func refineTextMatches(val string, matches []detector.TextMatch, disabled map[string]bool, idx *detector.PersonIndex) []detector.TextMatch {
+	matches = addNormalizedNameMatches(val, matches, idx)
+	matches = dropOrganizationNumbers(matches)
+	matches = addBareStreetMatches(val, matches)
+	matches = extendAddressMatches(val, matches)
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].Start != matches[j].Start {
+			return matches[i].Start < matches[j].Start
+		}
+		return matches[i].End > matches[j].End
+	})
+	out := matches[:0]
+	prevEnd := 0
+	for _, m := range matches {
+		if m.Start < prevEnd || detector.IsEntityTypeDisabled(disabled, m.EntityType) {
+			continue
+		}
+		out = append(out, m)
+		prevEnd = m.End
+	}
+	return out
+}
+
 // FindFreeTextMatches detects PII fragments inside free-text val, filtering overlaps
 // and existing bracketed tokens so counting and replacement operate on the exact same spans.
 func FindFreeTextMatches(val string) []detector.TextMatch {
@@ -253,11 +290,7 @@ func FindFreeTextMatchesInContext(val string, idx *detector.PersonIndex) []detec
 	if strings.TrimSpace(val) == "" {
 		return nil
 	}
-	matches := detector.FindTextMatchesInContext(val, nil, idx)
-	matches = addNormalizedNameMatches(val, matches, idx)
-	matches = dropOrganizationNumbers(matches)
-	matches = addBareStreetMatches(val, matches)
-	matches = extendAddressMatches(val, matches)
+	matches := refineTextMatches(val, detector.FindTextMatchesInContext(val, nil, idx), nil, idx)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -341,10 +374,7 @@ func ProcessFreeTextCellInContext(ts *anonymizer.TokenSession, val string, exclu
 			continue
 		}
 
-		tokenType := EntityTypeToTokenType(string(m.EntityType))
-		if m.EntityType == detector.EntityCard && len(detector.CleanDigits(m.Value)) == 20 {
-			tokenType = anonymizer.TokenBankAcct
-		}
+		tokenType := TokenTypeForMatch(string(m.EntityType), m.Value)
 		token := ts.GenerateToken(tokenType, m.Value)
 		reps = append(reps, replacement{
 			start: m.Start,

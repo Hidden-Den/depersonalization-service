@@ -86,6 +86,7 @@ func TestFreeText_M18_NotPersonalDataKept(t *testing.T) {
 		"Оценка находится в диапазоне от 0 до 10.",
 		"Приеду завтра 5 числа.",
 		"Тренировки на неделе 2 раза.",
+		"Доставка заказа 1234 займёт два дня.",
 		"Скидка на основной 15 процентов.",
 		// Lowercase common words are not names.
 		"вера в успех и роман с продуктом",
@@ -94,5 +95,28 @@ func TestFreeText_M18_NotPersonalDataKept(t *testing.T) {
 		if got := processM18(t, in); got != in {
 			t.Errorf("%q changed: %q", in, got)
 		}
+	}
+}
+
+// Text documents (.txt, .docx, .odt, .pdf) get the same rules as «Текст» cells, without
+// the categories switched off.
+func TestDocumentText_M18(t *testing.T) {
+	text := "меня зовут анна смирнова, адрес Речная 63, работодатель ИНН 7707083893"
+	types := func(disabled map[string]bool) map[string]string {
+		got := map[string]string{}
+		for _, m := range FindDocumentTextMatches(text, disabled, nil) {
+			got[string(m.EntityType)] = m.Value
+		}
+		return got
+	}
+	got := types(nil)
+	if got["FIO"] != "анна смирнова" || got["ADDRESS"] != "Речная 63" || got["INN"] != "" {
+		t.Errorf("document matches: %v", got)
+	}
+	if got := types(map[string]bool{"ADDRESS": true}); got["ADDRESS"] != "" || got["FIO"] == "" {
+		t.Errorf("ADDRESS switched off: %v", got)
+	}
+	if tt := TokenTypeForMatch("BANK_CARD", "40817810500000067890"); tt != anonymizer.TokenBankAcct {
+		t.Errorf("personal account token type: %v", tt)
 	}
 }

@@ -28,7 +28,7 @@ var (
 
 	// reAddrCue is a word after which an address follows. Strong cues name the address;
 	// weak ones ("на", "в") are prepositions and need a street-like name after them.
-	reAddrStrongCue = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:адр[еe]?с\p{L}*(?:[ \t]+(?:офиса|доставки|проживания|регистрации|объекта|клиента|получателя))?|по\s+адресу|местоположени\p{L}*|проживани\p{L}*|прописк\p{L}*|находится|приеду|приезжайте|доставк\p{L}*|доставьте|привезите)(?:[ \t]*(?:на|в|:|-))?[ \t:]*$`)
+	reAddrStrongCue = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:(?:адр[еe]?с\p{L}*(?:[ \t]+(?:офиса|доставки|проживания|регистрации|объекта|клиента|получателя))?|по\s+адресу|местоположени\p{L}*|проживани\p{L}*|прописк\p{L}*|находится|приеду|приезжайте)(?:[ \t]*(?:на|в|:|-))?|(?:доставк\p{L}*|доставьте|доставить|привезите|привезти)[ \t]*(?:на|в|во|по|:))[ \t:]*$`)
 	reAddrWeakCue   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:на|в|во)[ \t]+$`)
 
 	// reHouseNumber is a house number standing alone.

@@ -1296,6 +1296,15 @@ func EntityTypeToTokenType(entityType string) anonymizer.TokenType {
 	}
 }
 
+// TokenTypeForMatch returns the token type of a fragment found in text. A 20-digit
+// number found as a card is a bank account and gets the account token.
+func TokenTypeForMatch(entityType, value string) anonymizer.TokenType {
+	if strings.EqualFold(entityType, string(detector.EntityCard)) && len(detector.CleanDigits(value)) == 20 {
+		return anonymizer.TokenBankAcct
+	}
+	return EntityTypeToTokenType(entityType)
+}
+
 func entityTypeToTokenType(entityType string) anonymizer.TokenType {
 	return EntityTypeToTokenType(entityType)
 }
