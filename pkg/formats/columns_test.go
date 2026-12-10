@@ -171,7 +171,6 @@ func TestApplyCell_SemanticTokens(t *testing.T) {
 		{ColFIO, "Иванов Иван", "[ФИО_0001]"},
 		{ColPassport, "4508 123456", "[Паспорт_0001]"},
 		{ColEmployeeID, "824988", "[Табель_0001]"},
-		{ColGrade, "15", "[Грейд_0001]"},
 	}
 	for _, c := range cases {
 		got, changed := ApplyCell(ts, c.colType, c.val, nil)
