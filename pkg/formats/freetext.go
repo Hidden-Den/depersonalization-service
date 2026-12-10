@@ -254,11 +254,12 @@ func FindFreeTextMatchesInContext(val string, idx *detector.PersonIndex) []detec
 		return nil
 	}
 	matches := detector.FindTextMatchesInContext(val, nil, idx)
+	matches = addNormalizedNameMatches(val, matches, idx)
 	if len(matches) == 0 {
 		return nil
 	}
 
-	existingTokens := reBracketedTokenInText.FindAllStringIndex(val, -1)
+	existingTokens := reIssuedTokenInText.FindAllStringIndex(val, -1)
 
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Start != matches[j].Start {

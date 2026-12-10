@@ -744,15 +744,28 @@ func FindHeaderRow(rows [][]string) (int, []string) {
 			score += 15
 		}
 
-		// Bonus for standard table header keywords
-		joined := strings.ToLower(strings.Join(row, " "))
-		keywords := []string{
-			"фио", "сотрудник", "организация", "должность", "дата", "номер", "почта", "статус",
-			"курс", "клиент", "паспорт", "снилс", "инн", "телефон", "карта", "id", "name",
-			"код", "наименование", "сумма", "результат", "подразделение",
-			"участник", "кандидат", "респондент", "пользователь", "mail", "время",
+		// Bonus for standard table header keywords, counted only in cells short enough to be
+		// a header: a data row of comments ("…, почта ivan@mail.test, дата рождения …")
+		// must not outscore the real header row.
+		var joinedB strings.Builder
+		for _, cell := range row {
+			t := strings.TrimSpace(cell)
+			if t == "" {
+				continue
+			}
+			if isDataLikeCell(t) {
+				score -= 5
+				continue
+			}
+			if len(strings.Fields(t)) > headerCellMaxWords {
+				// A long survey question is still a header: no keyword bonus, no penalty.
+				continue
+			}
+			joinedB.WriteString(strings.ToLower(t))
+			joinedB.WriteByte(' ')
 		}
-		for _, kw := range keywords {
+		joined := joinedB.String()
+		for _, kw := range headerKeywords {
 			if strings.Contains(joined, kw) {
 				score += 6
 			}
@@ -793,4 +806,25 @@ func isPureNumericOrDate(s string) bool {
 		}
 	}
 	return total > 0 && float64(digits)/float64(total) > 0.6
+}
+
+var headerKeywords = []string{
+	"фио", "сотрудник", "организация", "должность", "дата", "номер", "почта", "статус",
+	"курс", "клиент", "паспорт", "снилс", "инн", "телефон", "карта", "id", "name",
+	"код", "наименование", "сумма", "результат", "подразделение",
+	"участник", "кандидат", "респондент", "пользователь", "mail", "время",
+}
+
+// headerCellMaxWords is the longest cell, in words, still taken for a column header.
+const headerCellMaxWords = 6
+
+// isDataLikeCell reports a cell that reads as data rather than a column header: a
+// value with an e-mail address, or a sentence of four words or more ending with a full
+// stop ("Офис далеко от метро."). Abbreviated headers ("Дата рожд. сотрудника",
+// "Ф.И.О.") are shorter, and survey questions end with "?".
+func isDataLikeCell(t string) bool {
+	if strings.Contains(t, "@") {
+		return true
+	}
+	return len(strings.Fields(t)) >= 4 && strings.HasSuffix(strings.TrimSpace(t), ".")
 }
