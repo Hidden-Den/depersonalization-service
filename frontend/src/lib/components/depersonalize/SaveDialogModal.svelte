@@ -367,12 +367,12 @@
         appState.currentFileInfo.sheets?.[tableState.activeSheetIndex]?.name || '';
       const globalDisabled = tableState.disabledColumnsBySheet[activeSheetName] || [];
       const disabledBySheet = tableState.disabledColumnsBySheet;
-      const columnModesBySheet: Record<string, Record<number, 'free_text'>> = {};
+      const columnModesBySheet: Record<string, Record<number, 'free_text' | 'hide'>> = {};
       for (const [sheet, cols] of Object.entries(tableState.columnModesBySheet)) {
-        const filtered: Record<number, 'free_text'> = {};
+        const filtered: Record<number, 'free_text' | 'hide'> = {};
         for (const [colKey, mode] of Object.entries(cols)) {
-          if (mode === 'free_text') {
-            filtered[Number(colKey)] = 'free_text';
+          if (mode === 'free_text' || mode === 'hide') {
+            filtered[Number(colKey)] = mode;
           }
         }
         if (Object.keys(filtered).length > 0) {

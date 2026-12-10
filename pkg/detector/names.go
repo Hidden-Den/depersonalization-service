@@ -193,6 +193,12 @@ func IsFirstNameForm(word string) bool {
 	return isSingleFirstNameForm(word)
 }
 
+// IsUnambiguousFirstNameForm reports a given name that is not also an ordinary
+// word ("Екатерина", not "Вера" or "Роман").
+func IsUnambiguousFirstNameForm(word string) bool {
+	return isUnambiguousFirstNameForm(word)
+}
+
 func isUnambiguousFirstNameForm(word string) bool {
 	if !IsFirstNameForm(word) {
 		return false

@@ -53,5 +53,6 @@ type RestoreOptions struct {
 type PreviewOptions struct {
 	DisabledCols       []int            `json:"disabledCols"`
 	FreeTextCols       []int            `json:"freeTextCols"`
+	HiddenCols         []int            `json:"hiddenCols,omitempty"`
 	FreeTextExclusions map[int][]string `json:"freeTextExclusions,omitempty"`
 }

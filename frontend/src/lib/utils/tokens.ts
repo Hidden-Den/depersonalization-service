@@ -23,6 +23,10 @@ export const COLUMN_TYPE_NAMES: Record<string, string> = {
   ACCOUNT: 'Аккаунты',
   SPECIAL: 'Особые категории',
   GRADE: 'Грейд',
+  SALARY: 'Зарплата',
+  HIDDEN: 'Скрыто',
+  ORG_NAME: 'ИП в названиях',
+  BANK_ACCOUNT: 'Банковский счёт',
   EMPLOYEE_ID: 'Табель',
   FREE_TEXT: 'Свободный текст'
 };

@@ -87,8 +87,8 @@ class TableState {
     }
 
     const currentSheetModes = { ...(this.columnModesBySheet[sheetName] || {}) };
-    if (mode === 'free_text') {
-      currentSheetModes[colIndex] = 'free_text';
+    if (mode === 'free_text' || mode === 'hide') {
+      currentSheetModes[colIndex] = mode;
       this.columnModesBySheet = {
         ...this.columnModesBySheet,
         [sheetName]: currentSheetModes
@@ -116,7 +116,17 @@ class TableState {
     if (this.isColumnDisabled(sheetName, colIndex)) {
       return 'off';
     }
-    return this.columnModesBySheet[sheetName]?.[colIndex] === 'free_text' ? 'free_text' : 'auto';
+    const manual = this.columnModesBySheet[sheetName]?.[colIndex];
+    return manual === 'free_text' || manual === 'hide' ? manual : 'auto';
+  }
+
+  hiddenCols(sheetName: string): number[] {
+    const sheetModes = this.columnModesBySheet[sheetName];
+    if (!sheetModes) return [];
+    return Object.entries(sheetModes)
+      .filter(([, mode]) => mode === 'hide')
+      .map(([col]) => Number(col))
+      .sort((a, b) => a - b);
   }
 
   freeTextCols(sheetName: string): number[] {

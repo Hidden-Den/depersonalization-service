@@ -237,20 +237,21 @@ func (s *PreviewService) GetSheetRowsWithOptions(ctx context.Context, path, shee
 	}
 
 	exclusions := normalizeColumnExclusions(opts.FreeTextExclusions)
+	colModes := previewColumnModes(opts)
 	s.evictIfFileChanged(filepath.Clean(path), stat)
 
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".csv", ".tsv":
-		return s.getCSVRows(ctx, path, stat, offset, limit, salt, opts.DisabledCols, opts.FreeTextCols, exclusions)
+		return s.getCSVRows(ctx, path, stat, offset, limit, salt, opts.DisabledCols, colModes, exclusions)
 	case ".xlsx", ".xlsm", ".xltx", ".xltm":
-		return s.getXLSXRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, opts.FreeTextCols, exclusions)
+		return s.getXLSXRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, colModes, exclusions)
 	case ".xls":
-		return s.getXLSRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, opts.FreeTextCols, exclusions)
+		return s.getXLSRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, colModes, exclusions)
 	case ".xlsb":
-		return s.getXLSBRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, opts.FreeTextCols, exclusions)
+		return s.getXLSBRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, colModes, exclusions)
 	case ".ods", ".xods":
-		return s.getODSRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, opts.FreeTextCols, exclusions)
+		return s.getODSRowsForSheet(ctx, path, stat, sheetName, offset, limit, salt, opts.DisabledCols, colModes, exclusions)
 	default:
 		return nil, fmt.Errorf("%w: динамическая подгрузка строк поддерживается только для таблиц: %s", domain.ErrUnsupportedFormat, ext)
 	}
@@ -267,13 +268,24 @@ func normalizeColumnExclusions(raw map[int][]string) map[int]map[string]bool {
 	})
 }
 
-func applyFreeTextModes(sheetName string, colTypes []formats.ColumnType, freeTextCols []int) {
-	if len(freeTextCols) == 0 {
-		return
+// previewColumnModes merges manual column modes (1-based): "hide" wins over "free_text".
+func previewColumnModes(opts domain.PreviewOptions) map[int]string {
+	if len(opts.FreeTextCols) == 0 && len(opts.HiddenCols) == 0 {
+		return nil
 	}
-	colModes := make(map[int]string, len(freeTextCols))
-	for _, col := range freeTextCols {
-		colModes[col] = "free_text"
+	modes := make(map[int]string, len(opts.FreeTextCols)+len(opts.HiddenCols))
+	for _, col := range opts.FreeTextCols {
+		modes[col] = formats.ColumnModeFreeText
+	}
+	for _, col := range opts.HiddenCols {
+		modes[col] = formats.ColumnModeHide
+	}
+	return modes
+}
+
+func applyColumnModes(sheetName string, colTypes []formats.ColumnType, colModes map[int]string) {
+	if len(colModes) == 0 {
+		return
 	}
 	formats.ApplyColumnModes(sheetName, colTypes, map[string]interface{}{
 		"column_modes_by_sheet": map[string]map[int]string{
@@ -287,7 +299,7 @@ func previewCellValue(ts *anonymizer.TokenSession, ct formats.ColumnType, val st
 	return res
 }
 
-func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols []int, colModes map[int]string, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -360,7 +372,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		}
 		formats.SetCachedSheetColumnTypes(path, sheetName, colTypes)
 	}
-	applyFreeTextModes(sheetName, colTypes, freeTextCols)
+	applyColumnModes(sheetName, colTypes, colModes)
 
 	disabledMap := make(map[int]bool, len(disabledCols))
 	for _, col := range disabledCols {
@@ -495,7 +507,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 	}
 	return result, nil
 }
-func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.FileInfo, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.FileInfo, offset, limit int, salt string, disabledCols []int, colModes map[int]string, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -544,7 +556,7 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 		}
 		formats.SetCachedSheetColumnTypes(path, "", colTypes)
 	}
-	applyFreeTextModes("", colTypes, freeTextCols)
+	applyColumnModes("", colTypes, colModes)
 
 	disabledMap := make(map[int]bool, len(disabledCols))
 	for _, col := range disabledCols {
@@ -667,7 +679,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 	stat os.FileInfo,
 	sheetName string,
 	resolvedColTypes []formats.ColumnType,
-	disabledCols, freeTextCols []int,
+	disabledCols []int, colModes map[int]string,
 	exclusions map[int]map[string]bool,
 	streamFn func(onHeader formats.SheetHeaderFunc, onRow func(row []string) error) error,
 ) (*detector.PersonIndex, error) {
@@ -678,7 +690,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 	if len(resolvedColTypes) > 0 {
 		colTypes := make([]formats.ColumnType, len(resolvedColTypes))
 		copy(colTypes, resolvedColTypes)
-		applyFreeTextModes(sheetName, colTypes, freeTextCols)
+		applyColumnModes(sheetName, colTypes, colModes)
 		if !formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
 			return nil, nil
 		}
@@ -711,7 +723,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 	err := streamFn(
 		func(headers []string, sampleData, _ [][]string) error {
 			colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
-			applyFreeTextModes(sheetName, colTypes, freeTextCols)
+			applyColumnModes(sheetName, colTypes, colModes)
 			if formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
 				personIdx = detector.NewPersonIndex()
 			}
@@ -733,23 +745,23 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 	return personIdx, nil
 }
 
-func (s *PreviewService) getXLSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func (s *PreviewService) getXLSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols []int, colModes map[int]string, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	handler := formats.NewXLSHandler(nil)
-	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, colModes, exclusions,
 		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
 		})
 }
 
-func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols []int, colModes map[int]string, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	handler := formats.NewXLSBHandler(nil)
-	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, colModes, exclusions,
 		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
 		})
 }
 
-func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
+func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols []int, colModes map[int]string, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open ods file: %w", err)
@@ -757,7 +769,7 @@ func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, st
 	defer f.Close()
 
 	handler := formats.NewODSHandler(nil)
-	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
+	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, colModes, exclusions,
 		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, f, stat.Size(), targetSheet, onHeader, onRow)
 		})
@@ -787,7 +799,7 @@ func (s *PreviewService) getStreamedSheetRows(
 	sheetName string,
 	offset, limit int,
 	salt string,
-	disabledCols, freeTextCols []int,
+	disabledCols []int, colModes map[int]string,
 	exclusions map[int]map[string]bool,
 	streamFn func(onHeader formats.SheetHeaderFunc, onRow func(row []string) error) error,
 ) ([]domain.PreviewRow, error) {
@@ -805,7 +817,7 @@ func (s *PreviewService) getStreamedSheetRows(
 	if err != nil {
 		return nil, err
 	}
-	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, resolvedColTypes, disabledCols, freeTextCols, exclusions, streamFn)
+	personIdx, err := s.buildFullSheetPersonIndex(ctx, path, stat, sheetName, resolvedColTypes, disabledCols, colModes, exclusions, streamFn)
 	if err != nil {
 		return nil, err
 	}
@@ -832,7 +844,7 @@ func (s *PreviewService) getStreamedSheetRows(
 			} else {
 				colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
 			}
-			applyFreeTextModes(sheetName, colTypes, freeTextCols)
+			applyColumnModes(sheetName, colTypes, colModes)
 			warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
 			warmLeadingRows(ts, leading, personIdx)
 			return nil

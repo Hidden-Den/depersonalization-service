@@ -213,12 +213,13 @@
 
   function buildPreviewStateKey(sheet: string): string {
     const ft = tableState.freeTextCols(sheet).join(',');
+    const hidden = tableState.hiddenCols(sheet).join(',');
     const excl = tableState.freeTextExclusionsForSheet(sheet);
     const exclPart = Object.keys(excl)
       .sort((a, b) => Number(a) - Number(b))
       .map((colKey) => `${colKey}:${[...(excl[Number(colKey)] || [])].sort().join('+')}`)
       .join(';');
-    return `${ft}|${exclPart}`;
+    return `${ft}|${exclPart}|${hidden}`;
   }
 
   $effect(() => {
@@ -232,7 +233,7 @@
       loadAttemptCompleted = false;
       tableState.setIsLoadingRows(false);
       // Switching sheets restores the inspector's rows, which ignore manual modes/exclusions: reapply them.
-      if (currentKey !== '|' && appState.currentFilePath) {
+      if (currentKey !== '||' && appState.currentFilePath) {
         untrack(() => {
           refreshPreviewRows();
         });
@@ -269,6 +270,7 @@
         {
           disabledCols,
           freeTextCols: tableState.freeTextCols(reqSheet),
+          hiddenCols: tableState.hiddenCols(reqSheet),
           freeTextExclusions: tableState.freeTextExclusionsForSheet(reqSheet)
         }
       );
@@ -308,6 +310,7 @@
         {
           disabledCols,
           freeTextCols: tableState.freeTextCols(reqSheet),
+          hiddenCols: tableState.hiddenCols(reqSheet),
           freeTextExclusions: tableState.freeTextExclusionsForSheet(reqSheet)
         }
       );
@@ -419,7 +422,7 @@
             {@const col1Based = cIdx + 1}
             {@const detectedEntity = entities.find((e) => e.columnIndex === col1Based)}
             {@const colMode = tableState.getColumnMode(sheetName, col1Based)}
-            {@const isPii = Boolean(detectedEntity) || colMode === 'free_text'}
+            {@const isPii = Boolean(detectedEntity) || colMode === 'free_text' || colMode === 'hide'}
             {@const isDisabled = disabledCols.includes(col1Based)}
             {@const isFreeText = !isDisabled && (colMode === 'free_text' || (colMode === 'auto' && detectedEntity?.type === 'FREE_TEXT'))}
             {@const origVal = row.before?.[cIdx] ?? ''}

@@ -384,6 +384,20 @@ func ApplyCellExcludingInContext(ts *anonymizer.TokenSession, colType ColumnType
 		return val, false
 	}
 
+	if colType == ColOrgName {
+		return replaceEntrepreneurNames(ts, val, dm)
+	}
+
+	// A 10-digit INN belongs only to an organization, which is not personal data;
+	// 12 digits (a person, sole proprietor or self-employed) are always hidden.
+	if colType == ColINN && isLegalEntityINN(val) {
+		return val, false
+	}
+	// A 20-digit account in a card column is labelled as an account, not a card.
+	if colType == ColCard && isBankAccountNumber(val) {
+		colType = ColBankAccount
+	}
+
 	if colType == ColFreeText {
 		res, pairs := ProcessFreeTextCellInContext(ts, val, excluded, idx)
 		if len(pairs) == 0 {
@@ -532,7 +546,7 @@ func extractSheetExclusions(sheetName string, raw interface{}) map[int][]string 
 	return nil
 }
 
-// ApplyColumnModes applies per-sheet manual column mode overrides ("free_text", "off", "auto")
+// ApplyColumnModes applies per-sheet manual column mode overrides ("free_text", "hide", "off", "auto")
 // from options["column_modes_by_sheet"] onto colTypes in place. Column indices are 1-based.
 func ApplyColumnModes(sheetName string, colTypes []ColumnType, options map[string]interface{}) {
 	if options == nil || len(colTypes) == 0 {
@@ -554,9 +568,11 @@ func ApplyColumnModes(sheetName string, colTypes []ColumnType, options map[strin
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(mode)) {
-		case "free_text":
+		case ColumnModeFreeText:
 			colTypes[idx] = ColFreeText
-		case "off":
+		case ColumnModeHide:
+			colTypes[idx] = ColHidden
+		case ColumnModeOff:
 			colTypes[idx] = ColUnknown
 		}
 	}
@@ -674,6 +690,10 @@ func BuildSheetPersonIndex(colTypes []ColumnType, disabledMap map[int]bool, excl
 // below. Labels such as "ФИО" or "Телефон" contain no PII and stay as they are.
 func AnonymizeLeadingRow(ts *anonymizer.TokenSession, row []string, dm *depmap.DepMap, idx *detector.PersonIndex) {
 	for i, v := range row {
+		if newVal, changed := anonymizeLoneNameCell(ts, v, dm); changed {
+			row[i] = newVal
+			continue
+		}
 		if newVal, changed := ApplyCellExcludingInContext(ts, ColFreeText, v, dm, nil, idx); changed {
 			row[i] = newVal
 		}
