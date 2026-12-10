@@ -38,6 +38,7 @@
     mode === 'auto' && detectedType !== null && detectedType !== 'FREE_TEXT'
   );
   const isOff = $derived(mode === 'off');
+  const isHidden = $derived(mode === 'hide');
   const hasManualFreeText = $derived(tableState.freeTextCols(sheetName).includes(col));
   const excludedList = $derived(tableState.freeTextExclusions(sheetName, col));
   const excludedLabels = $derived(formatCategoryList(excludedList));
@@ -51,6 +52,7 @@
       if (detectedType) return 'ПДн';
       return 'Выкл';
     }
+    if (isHidden) return 'Скрыт';
     if (isFreeTextActive) return 'Текст';
     if (isWholeCellActive) return 'ПДн';
     return '+';
@@ -60,7 +62,7 @@
     if (isOff) {
       return 'text-stone-500 bg-stone-100 border-stone-200 line-through';
     }
-    if (isFreeTextActive || isWholeCellActive) {
+    if (isFreeTextActive || isWholeCellActive || isHidden) {
       return 'text-emerald-700 bg-emerald-50 border-emerald-200 font-medium';
     }
     return 'text-stone-400 bg-stone-50 border-stone-200 hover:text-stone-600 hover:border-stone-300';
@@ -68,6 +70,7 @@
 
   const badgeTitle = $derived.by(() => {
     if (isOff) return 'Обработка отключена';
+    if (isHidden) return 'Скрыть целиком: каждое значение заменяется токеном';
     if (isFreeTextActive) return 'Свободный текст: токены внутри текста';
     if (isWholeCellActive) return `Замена ячейки целиком: ${COLUMN_TYPE_NAMES[detectedType!] || detectedType}`;
     return 'Выбрать режим обработки столбца';
@@ -338,6 +341,20 @@
     >
       <span>Искать ПДн в тексте</span>
       {#if isFreeTextActive}
+        <Icon name="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={2.5} />
+      {/if}
+    </button>
+
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={isHidden}
+      onclick={() => selectMode('hide')}
+      title="Каждое значение заменяется токеном и восстанавливается по ключу. Для столбцов, которые не распознались сами: зарплата, грейд под другим названием, внутренние коды."
+      class="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-[#FAF9F5] cursor-pointer"
+    >
+      <span>Скрыть целиком</span>
+      {#if isHidden}
         <Icon name="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={2.5} />
       {/if}
     </button>

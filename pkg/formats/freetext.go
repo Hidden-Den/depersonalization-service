@@ -532,7 +532,7 @@ func extractSheetExclusions(sheetName string, raw interface{}) map[int][]string 
 	return nil
 }
 
-// ApplyColumnModes applies per-sheet manual column mode overrides ("free_text", "off", "auto")
+// ApplyColumnModes applies per-sheet manual column mode overrides ("free_text", "hide", "off", "auto")
 // from options["column_modes_by_sheet"] onto colTypes in place. Column indices are 1-based.
 func ApplyColumnModes(sheetName string, colTypes []ColumnType, options map[string]interface{}) {
 	if options == nil || len(colTypes) == 0 {
@@ -554,9 +554,11 @@ func ApplyColumnModes(sheetName string, colTypes []ColumnType, options map[strin
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(mode)) {
-		case "free_text":
+		case ColumnModeFreeText:
 			colTypes[idx] = ColFreeText
-		case "off":
+		case ColumnModeHide:
+			colTypes[idx] = ColHidden
+		case ColumnModeOff:
 			colTypes[idx] = ColUnknown
 		}
 	}

@@ -51,6 +51,19 @@ const (
 	ColNetID
 	ColAccount
 	ColSpecial
+	// ColSalary is pay, bonuses and allowances, found by header only:
+	// the values are plain numbers indistinguishable from any other amount.
+	ColSalary
+	// ColHidden is set only by the user ("Скрыть целиком"): every non-empty
+	// value is replaced by a token whatever the column holds.
+	ColHidden
+)
+
+// Manual column modes carried in options["column_modes_by_sheet"].
+const (
+	ColumnModeFreeText = "free_text"
+	ColumnModeHide     = "hide"
+	ColumnModeOff      = "off"
 )
 
 func isNonPerson(h string) bool {
@@ -315,6 +328,11 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColEmployeeID
 	}
 
+	// 8.9. Pay: salary, bonuses, allowances (header only; values are bare amounts).
+	if isSalaryHeader(h) {
+		return ColSalary
+	}
+
 	// 9. Grade / Qualification level
 	if (strings.Contains(h, "грейд") || strings.Contains(h, "grade") ||
 		strings.Contains(h, "квалификационный разряд") || strings.Contains(h, "квалификационный уровень") ||
@@ -490,6 +508,10 @@ func ParseColumnType(s string) ColumnType {
 		return ColAccount
 	case "SPECIAL":
 		return ColSpecial
+	case "SALARY":
+		return ColSalary
+	case "HIDDEN":
+		return ColHidden
 	default:
 		return ColUnknown
 	}
@@ -542,6 +564,10 @@ func (c ColumnType) String() string {
 		return "ACCOUNT"
 	case ColSpecial:
 		return "SPECIAL"
+	case ColSalary:
+		return "SALARY"
+	case ColHidden:
+		return "HIDDEN"
 	default:
 		return "UNKNOWN"
 	}
@@ -1178,6 +1204,10 @@ func ColumnTypeToTokenType(ct ColumnType) (anonymizer.TokenType, bool) {
 		return anonymizer.TokenAccount, true
 	case ColSpecial:
 		return anonymizer.TokenSpecial, true
+	case ColSalary:
+		return anonymizer.TokenSalary, true
+	case ColHidden:
+		return anonymizer.TokenHidden, true
 	default:
 		return "", false
 	}

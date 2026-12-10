@@ -34,6 +34,8 @@ const (
 	TokenNetID      TokenType = "Сеть"
 	TokenAccount    TokenType = "Ник"
 	TokenSpecial    TokenType = "Спец"
+	TokenSalary     TokenType = "Зарплата"
+	TokenHidden     TokenType = "Скрыто"
 )
 
 // unorderedTokenTypes hold categories with only a handful of distinct values
@@ -43,6 +45,10 @@ const (
 var unorderedTokenTypes = map[TokenType]bool{
 	TokenGrade:   true,
 	TokenSpecial: true,
+	// A file sorted by pay would otherwise number the tokens in pay order.
+	TokenSalary: true,
+	// Hand-hidden columns can hold anything, including short ordered scales.
+	TokenHidden: true,
 }
 
 const (

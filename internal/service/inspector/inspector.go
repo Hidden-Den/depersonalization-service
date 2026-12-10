@@ -138,6 +138,10 @@ func columnTypeDetails(colType formats.ColumnType) (typeName, desc, action strin
 		return "ACCOUNT", "Ники в мессенджерах и ссылки на профили", "Обезличивание аккаунтов"
 	case formats.ColSpecial:
 		return "SPECIAL", "Здоровье, национальность, убеждения, судимость (ст. 10 152-ФЗ)", "Обезличивание особых категорий"
+	case formats.ColSalary:
+		return "SALARY", "Оклад, премии, надбавки и другие выплаты", "Обезличивание зарплаты"
+	case formats.ColHidden:
+		return "HIDDEN", "Столбец скрыт вручную", "Замена каждого значения"
 	default:
 		return "UNKNOWN", "Обычное поле", "Без изменений"
 	}
@@ -902,6 +906,10 @@ func textEntityTypeName(t string) string {
 		return "Аккаунты"
 	case "SPECIAL":
 		return "Особые категории"
+	case "SALARY":
+		return "Зарплата"
+	case "HIDDEN":
+		return "Скрыто"
 	default:
 		return t
 	}

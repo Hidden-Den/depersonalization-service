@@ -97,11 +97,12 @@ export interface FileInfo {
   pdfRedactedSnippet?: string;
 }
 
-export type ColumnMode = 'auto' | 'free_text' | 'off';
+export type ColumnMode = 'auto' | 'free_text' | 'hide' | 'off';
 
 export interface PreviewOptions {
   disabledCols: number[];
   freeTextCols: number[];
+  hiddenCols?: number[];
   freeTextExclusions?: Record<number, string[]>;
 }
 
