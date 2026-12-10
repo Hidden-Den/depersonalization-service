@@ -142,6 +142,10 @@ func columnTypeDetails(colType formats.ColumnType) (typeName, desc, action strin
 		return "SALARY", "Оклад, премии, надбавки и другие выплаты", "Обезличивание зарплаты"
 	case formats.ColHidden:
 		return "HIDDEN", "Столбец скрыт вручную", "Замена каждого значения"
+	case formats.ColBankAccount:
+		return "BANK_ACCOUNT", "Номера банковских счетов", "Обезличивание счетов"
+	case formats.ColOrgName:
+		return "ORG_NAME", "Названия организаций: заменяется только ФИО индивидуальных предпринимателей", "Замена ФИО после «ИП»"
 	default:
 		return "UNKNOWN", "Обычное поле", "Без изменений"
 	}
@@ -910,6 +914,10 @@ func textEntityTypeName(t string) string {
 		return "Зарплата"
 	case "HIDDEN":
 		return "Скрыто"
+	case "ORG_NAME":
+		return "ИП в названиях"
+	case "BANK_ACCOUNT":
+		return "Банковский счёт"
 	default:
 		return t
 	}

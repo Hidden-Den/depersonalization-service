@@ -36,6 +36,7 @@ const (
 	TokenSpecial    TokenType = "Спец"
 	TokenSalary     TokenType = "Зарплата"
 	TokenHidden     TokenType = "Скрыто"
+	TokenBankAcct   TokenType = "Счёт"
 )
 
 // unorderedTokenTypes hold categories with only a handful of distinct values

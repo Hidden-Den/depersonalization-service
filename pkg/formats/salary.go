@@ -23,7 +23,7 @@ var salaryHeaderVetoes = []string{
 }
 
 func isSalaryHeader(h string) bool {
-	if h == "" || isCompetencySentence(h) {
+	if h == "" || isCompetencySentence(h) || isGradeHeader(h) {
 		return false
 	}
 	padded := h + " "

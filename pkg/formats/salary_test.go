@@ -36,3 +36,28 @@ func TestApplyColumnModes_Hide(t *testing.T) {
 		t.Fatalf("modes not applied: %v", colTypes)
 	}
 }
+
+func TestDetectColumnType_GradeVariants(t *testing.T) {
+	for _, h := range []string{
+		"Грейд", "Грейд должности", "Grade", "Job grade", "Уровень должности", "Должностной уровень",
+		"Разряд", "Тарифный разряд", "Квалификационная категория", "Band", "Pay band", "Job level",
+	} {
+		if got := DetectColumnType(h); got != ColGrade {
+			t.Errorf("DetectColumnType(%q) = %v, want GRADE", h, got)
+		}
+	}
+	for _, h := range []string{"Upgrade", "Уровень английского", "Должность"} {
+		if got := DetectColumnType(h); got == ColGrade {
+			t.Errorf("DetectColumnType(%q) = GRADE", h)
+		}
+	}
+}
+
+func TestDetectColumnType_ShortSplitFIO(t *testing.T) {
+	cases := map[string]ColumnType{"Фам.": ColLastName, "Фамил.": ColLastName, "Отч.": ColPatronymic, "Имя": ColFirstName}
+	for h, want := range cases {
+		if got := DetectColumnType(h); got != want {
+			t.Errorf("DetectColumnType(%q) = %v, want %v", h, got, want)
+		}
+	}
+}

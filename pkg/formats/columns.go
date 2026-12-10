@@ -54,6 +54,11 @@ const (
 	// ColSalary is pay, bonuses and allowances, found by header only:
 	// the values are plain numbers indistinguishable from any other amount.
 	ColSalary
+	// ColOrgName is a counterparty/organization name column: only the person's
+	// name after "ИП" / "индивидуальный предприниматель" is replaced, the rest stays.
+	ColOrgName
+	// ColBankAccount is a 20-digit bank account (40817… personal, 423… deposit).
+	ColBankAccount
 	// ColHidden is set only by the user ("Скрыть целиком"): every non-empty
 	// value is replaced by a token whatever the column holds.
 	ColHidden
@@ -300,6 +305,11 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColPassport
 	}
 
+	// 4.9. Bank account (checked before Card: "Счёт карты" is still an account).
+	if isBankAccountHeader(h) {
+		return ColBankAccount
+	}
+
 	// 5. Bank Card
 	if strings.Contains(h, "карт") || strings.Contains(h, "card") || strings.Contains(h, "pan") {
 		return ColCard
@@ -333,11 +343,9 @@ func detectColumnTypeExact(header string) ColumnType {
 		return ColSalary
 	}
 
-	// 9. Grade / Qualification level
-	if (strings.Contains(h, "грейд") || strings.Contains(h, "grade") ||
-		strings.Contains(h, "квалификационный разряд") || strings.Contains(h, "квалификационный уровень") ||
-		h == "разряд" || strings.HasPrefix(h, "разряд ") || strings.HasSuffix(h, " разряд")) &&
-		!strings.Contains(h, "должност") && !strings.Contains(h, "професси") {
+	// 9. Grade / Qualification level. A position's grade is the holder's grade,
+	// so "Грейд должности" counts too (grades are always personal data, WRK-211).
+	if isGradeHeader(h) {
 		return ColGrade
 	}
 
@@ -375,13 +383,13 @@ func detectColumnTypeExact(header string) ColumnType {
 
 	// 11. Specific Name Components (checked before full FIO and roles)
 	// Last Name / Surname
-	if (strings.Contains(h, "фамили") || strings.Contains(h, "surname") ||
+	if (strings.Contains(h, "фамили") || strings.Contains(h, "фамил.") || hasWord(h, "фам") || strings.Contains(h, "surname") ||
 		strings.Contains(h, "last name") || strings.Contains(h, "lastname")) && !isNonPerson(h) {
 		return ColLastName
 	}
 
 	// Patronymic
-	if strings.Contains(h, "отчеств") || strings.Contains(h, "patronymic") ||
+	if strings.Contains(h, "отчеств") || hasWord(h, "отч") || strings.Contains(h, "patronymic") ||
 		strings.Contains(h, "middle name") {
 		return ColPatronymic
 	}
@@ -512,6 +520,10 @@ func ParseColumnType(s string) ColumnType {
 		return ColSalary
 	case "HIDDEN":
 		return ColHidden
+	case "ORG_NAME":
+		return ColOrgName
+	case "BANK_ACCOUNT":
+		return ColBankAccount
 	default:
 		return ColUnknown
 	}
@@ -568,6 +580,10 @@ func (c ColumnType) String() string {
 		return "SALARY"
 	case ColHidden:
 		return "HIDDEN"
+	case ColOrgName:
+		return "ORG_NAME"
+	case ColBankAccount:
+		return "BANK_ACCOUNT"
 	default:
 		return "UNKNOWN"
 	}
@@ -1098,10 +1114,16 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		}) {
 			return ColFIO
 		}
+		if sn := detectSplitNameColumn(append([]string{header}, samples...)); sn != ColUnknown {
+			return sn
+		}
 		if !isVersionHeader(header) {
 			if fb := detectFallbackColumnType(samples); fb != ColUnknown {
 				return fb
 			}
+		}
+		if isOrgNameHeader(leaf) || hasAnySample(samples, containsEntrepreneurName) {
+			return ColOrgName
 		}
 	}
 
@@ -1208,6 +1230,8 @@ func ColumnTypeToTokenType(ct ColumnType) (anonymizer.TokenType, bool) {
 		return anonymizer.TokenSalary, true
 	case ColHidden:
 		return anonymizer.TokenHidden, true
+	case ColBankAccount:
+		return anonymizer.TokenBankAcct, true
 	default:
 		return "", false
 	}
