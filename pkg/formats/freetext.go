@@ -255,6 +255,9 @@ func FindFreeTextMatchesInContext(val string, idx *detector.PersonIndex) []detec
 	}
 	matches := detector.FindTextMatchesInContext(val, nil, idx)
 	matches = addNormalizedNameMatches(val, matches, idx)
+	matches = dropOrganizationNumbers(matches)
+	matches = addBareStreetMatches(val, matches)
+	matches = extendAddressMatches(val, matches)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -339,6 +342,9 @@ func ProcessFreeTextCellInContext(ts *anonymizer.TokenSession, val string, exclu
 		}
 
 		tokenType := EntityTypeToTokenType(string(m.EntityType))
+		if m.EntityType == detector.EntityCard && len(detector.CleanDigits(m.Value)) == 20 {
+			tokenType = anonymizer.TokenBankAcct
+		}
 		token := ts.GenerateToken(tokenType, m.Value)
 		reps = append(reps, replacement{
 			start: m.Start,
