@@ -753,8 +753,12 @@ func FindHeaderRow(rows [][]string) (int, []string) {
 			if t == "" {
 				continue
 			}
-			if isProseOrValueCell(t) {
+			if isDataLikeCell(t) {
 				score -= 5
+				continue
+			}
+			if len(strings.Fields(t)) > headerCellMaxWords {
+				// A long survey question is still a header: no keyword bonus, no penalty.
 				continue
 			}
 			joinedB.WriteString(strings.ToLower(t))
@@ -814,17 +818,13 @@ var headerKeywords = []string{
 // headerCellMaxWords is the longest cell, in words, still taken for a column header.
 const headerCellMaxWords = 6
 
-// isProseOrValueCell reports a cell that reads as data rather than a column header:
-// a sentence, or a value with an e-mail address.
-func isProseOrValueCell(t string) bool {
+// isDataLikeCell reports a cell that reads as data rather than a column header: a
+// value with an e-mail address, or a sentence of four words or more ending with a full
+// stop ("Офис далеко от метро."). Abbreviated headers ("Дата рожд. сотрудника",
+// "Ф.И.О.") are shorter, and survey questions end with "?".
+func isDataLikeCell(t string) bool {
 	if strings.Contains(t, "@") {
 		return true
 	}
-	words := len(strings.Fields(t))
-	if words > headerCellMaxWords {
-		return true
-	}
-	// A sentence of four words or more ending with a full stop ("Офис далеко от метро.");
-	// abbreviated headers ("Дата рожд. сотрудника", "Ф.И.О.") are shorter or end otherwise.
-	return words >= 4 && strings.HasSuffix(strings.TrimSpace(t), ".")
+	return len(strings.Fields(t)) >= 4 && strings.HasSuffix(strings.TrimSpace(t), ".")
 }

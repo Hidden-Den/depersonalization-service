@@ -155,13 +155,8 @@ const mixedValueMaxWords = 4
 // Anything else, prose with scattered PII included, stays ColUnknown: free-text search
 // in such columns is switched on by the user.
 func detectFallbackColumnType(samples []string) ColumnType {
-	ct, _, _ := detectFallbackColumnTypeStats(samples)
-	return ct
-}
-
-func detectFallbackColumnTypeStats(samples []string) (ColumnType, int, int) {
 	if len(samples) == 0 {
-		return ColUnknown, 0, 0
+		return ColUnknown
 	}
 	nonEmpty := 0
 	hitCount := 0
@@ -208,7 +203,7 @@ func detectFallbackColumnTypeStats(samples []string) (ColumnType, int, int) {
 	}
 
 	if nonEmpty == 0 || hitCount == 0 {
-		return ColUnknown, hitCount, nonEmpty
+		return ColUnknown
 	}
 	significantCategories := 0
 	for _, cellCount := range categoryCells {
@@ -222,21 +217,21 @@ func detectFallbackColumnTypeStats(samples []string) (ColumnType, int, int) {
 		// column: it is handled cell by cell. Prose with scattered PII is left to the
 		// user, who can switch the column to free-text search in the preview.
 		if allHitsShortValues && hitCount*5 >= nonEmpty*4 {
-			return ColFreeText, hitCount, nonEmpty
+			return ColFreeText
 		}
-		return ColUnknown, hitCount, nonEmpty
+		return ColUnknown
 	}
 	if hitCount*2 < nonEmpty && hitCount < 3 {
-		return ColUnknown, hitCount, nonEmpty
+		return ColUnknown
 	}
 	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {
 		for cat := range categories {
 			if ct := entityTypeToColumnType(cat); ct != ColUnknown {
-				return ct, hitCount, nonEmpty
+				return ct
 			}
 		}
 	}
-	return ColUnknown, hitCount, nonEmpty
+	return ColUnknown
 }
 
 // ProcessFreeTextCell replaces only detected PII fragments inside val with semantic tokens

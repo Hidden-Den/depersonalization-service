@@ -37,15 +37,28 @@ func TestOpenTextHeader_WholeNamesTypedByContent(t *testing.T) {
 }
 
 // Abbreviated headers keep their keyword bonus.
-func TestIsProseOrValueCell_Headers(t *testing.T) {
+func TestIsDataLikeCell_Headers(t *testing.T) {
 	for _, h := range []string{"Дата рожд. сотрудника", "Ф.И.О.", "Серия, номер паспорта", "Телефон (моб.)", "Кем выдан паспорт"} {
-		if isProseOrValueCell(h) {
+		if isDataLikeCell(h) {
 			t.Errorf("%q taken for prose", h)
 		}
 	}
-	for _, v := range []string{"Офис далеко от метро.", "ivan@mail.test", "Нравится гибкий график, но мало обучения и много встреч"} {
-		if !isProseOrValueCell(v) {
+	for _, v := range []string{"Офис далеко от метро.", "ivan@mail.test", "Нравится гибкий график, но мало обучения."} {
+		if !isDataLikeCell(v) {
 			t.Errorf("%q taken for a header", v)
 		}
+	}
+}
+
+// A survey export: long questions in the header row, short answers below.
+func TestFindHeaderRow_SurveyQuestionsStayHeader(t *testing.T) {
+	rows := [][]string{
+		{"ФИО", "Насколько вы удовлетворены работой своего непосредственного руководителя?", "Порекомендуете ли вы компанию как место работы своим друзьям и знакомым?"},
+		{"Иванов Иван Иванович", "8", "9"},
+		{"Петров Пётр Петрович", "6", "7"},
+		{"Сидорова Анна Сергеевна", "10", "10"},
+	}
+	if idx, _ := FindHeaderRow(rows); idx != 0 {
+		t.Fatalf("header row = %d, want 0", idx)
 	}
 }
