@@ -48,6 +48,11 @@ func readLimitedWithBudget(r io.Reader, entryMax int64, remaining *int64, name s
 
 var reBracketedTokenInText = regexp.MustCompile(`\[[\p{L}\p{N}_]+\]`)
 
+// reIssuedTokenInText matches only the token shape this app writes ("[ФИО_0001]",
+// "[Грейд_8782]"): free-text search must skip those, but not "[at]" or "[dot]" inside
+// an obfuscated e-mail.
+var reIssuedTokenInText = regexp.MustCompile(`\[\p{L}[\p{L}\p{N}]*(?:_\p{L}[\p{L}\p{N}]*)*_\d{4,}\]`)
+
 // RestoreCellString checks if val can be restored via dm.
 // 1. Exact match: dm.Get(val) or dm.Get(trimmed)
 // 2. Substring match: finds bracketed tokens [Type_XXXX] in val and replaces them with their original values if found in dm.

@@ -868,6 +868,15 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 	// typing them by their samples would replace whole comments with one token.
 	// The user can switch such a column to free-text search in the preview.
 	if IsFreeTextHeader(header) {
+		// A column of whole names or phones under "Текст" is still typed by content,
+		// exactly as under a neutral header; prose stays untouched until the user
+		// switches on free-text search.
+		if !mostlyWholeValues(samples) {
+			return ColUnknown
+		}
+		if ct := DetectColumnTypeWithSamples("", samples); ct != ColUnknown && ct != ColFreeText {
+			return ct
+		}
 		return ColUnknown
 	}
 
@@ -1343,4 +1352,29 @@ func BuildDisabledMap(sheetName string, options map[string]interface{}) map[int]
 	}
 
 	return disabledMap
+}
+
+// wholeValueMinShare is the share of non-empty cells that must each be one whole PII
+// value before a column under an open-text header is typed by content.
+const wholeValueMinShare = 0.8
+
+// mostlyWholeValues reports a column where nearly every cell is a single whole PII
+// value (a name, a phone), not text that mentions one.
+func mostlyWholeValues(samples []string) bool {
+	nonEmpty, whole := 0, 0
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		nonEmpty++
+		if isFIOCellSample(v) {
+			whole++
+			continue
+		}
+		if m := detector.FindTextMatches(v); len(m) == 1 && nonSpaceRuneCount(m[0].Value)*5 >= nonSpaceRuneCount(v)*4 {
+			whole++
+		}
+	}
+	return nonEmpty >= 3 && float64(whole) >= wholeValueMinShare*float64(nonEmpty)
 }

@@ -744,15 +744,24 @@ func FindHeaderRow(rows [][]string) (int, []string) {
 			score += 15
 		}
 
-		// Bonus for standard table header keywords
-		joined := strings.ToLower(strings.Join(row, " "))
-		keywords := []string{
-			"фио", "сотрудник", "организация", "должность", "дата", "номер", "почта", "статус",
-			"курс", "клиент", "паспорт", "снилс", "инн", "телефон", "карта", "id", "name",
-			"код", "наименование", "сумма", "результат", "подразделение",
-			"участник", "кандидат", "респондент", "пользователь", "mail", "время",
+		// Bonus for standard table header keywords, counted only in cells short enough to be
+		// a header: a data row of comments ("…, почта ivan@mail.test, дата рождения …")
+		// must not outscore the real header row.
+		var joinedB strings.Builder
+		for _, cell := range row {
+			t := strings.TrimSpace(cell)
+			if t == "" {
+				continue
+			}
+			if isProseOrValueCell(t) {
+				score -= 5
+				continue
+			}
+			joinedB.WriteString(strings.ToLower(t))
+			joinedB.WriteByte(' ')
 		}
-		for _, kw := range keywords {
+		joined := joinedB.String()
+		for _, kw := range headerKeywords {
 			if strings.Contains(joined, kw) {
 				score += 6
 			}
@@ -793,4 +802,29 @@ func isPureNumericOrDate(s string) bool {
 		}
 	}
 	return total > 0 && float64(digits)/float64(total) > 0.6
+}
+
+var headerKeywords = []string{
+	"фио", "сотрудник", "организация", "должность", "дата", "номер", "почта", "статус",
+	"курс", "клиент", "паспорт", "снилс", "инн", "телефон", "карта", "id", "name",
+	"код", "наименование", "сумма", "результат", "подразделение",
+	"участник", "кандидат", "респондент", "пользователь", "mail", "время",
+}
+
+// headerCellMaxWords is the longest cell, in words, still taken for a column header.
+const headerCellMaxWords = 6
+
+// isProseOrValueCell reports a cell that reads as data rather than a column header:
+// a sentence, or a value with an e-mail address.
+func isProseOrValueCell(t string) bool {
+	if strings.Contains(t, "@") {
+		return true
+	}
+	words := len(strings.Fields(t))
+	if words > headerCellMaxWords {
+		return true
+	}
+	// A sentence of four words or more ending with a full stop ("Офис далеко от метро.");
+	// abbreviated headers ("Дата рожд. сотрудника", "Ф.И.О.") are shorter or end otherwise.
+	return words >= 4 && strings.HasSuffix(strings.TrimSpace(t), ".")
 }

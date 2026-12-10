@@ -24,13 +24,13 @@ var (
 	// Short 6-7 digit local phone numbers recognized only right after an explicit phone label.
 	RePhoneShortPrefixed = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])` + phoneLabelPattern + `[: \t]*(\d{2,3}(?:-\d{2}){2}|\d{3}-\d{4}` + phoneExtPattern + `?)`)
 
-	// Obfuscated email variants: "ivan [at] mail.ru", "ivan(at)mail.ru",
-	// "ivan собака mail.ru", "ivan @ mail . ru", plus [dot]/(dot)/{dot}/точка.
+	// Obfuscated email variants: "ivan [at] mail.ru", "ivan(at)mail.ru", "ivan_at_mail.ru",
+	// "ivan собака mail.ru", "ivan @ mail . ru", plus [dot]/(dot)/{dot}/_dot_/точка.
 	ReEmailObfuscated = regexp.MustCompile(
 		`(?:^|[^\p{L}\p{N}_])(` +
 			emailLocalClass +
-			`(?i:[ \t]*(?:\[at\]|\(at\)|\{at\})[ \t]*|[ \t]+собака[ \t]+|[ \t]*@[ \t]+|@)` +
-			`(?:` + emailDomainLabel + `(?i:[ \t]*(?:\[dot\]|\(dot\)|\{dot\})[ \t]*|[ \t]+точка[ \t]+|[ \t]+\.[ \t]+|\.))` + `+` +
+			`(?i:[ \t]*(?:\[at\]|\(at\)|\{at\})[ \t]*|_at_|[ \t]+собака[ \t]+|[ \t]*@[ \t]+|@)` +
+			`(?:` + emailDomainLabel + `(?i:[ \t]*(?:\[dot\]|\(dot\)|\{dot\})[ \t]*|_dot_|[ \t]+точка[ \t]+|[ \t]+\.[ \t]+|\.))` + `+` +
 			emailTLDPattern +
 			`)`,
 	)

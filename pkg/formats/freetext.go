@@ -155,8 +155,13 @@ const mixedValueMaxWords = 4
 // Anything else, prose with scattered PII included, stays ColUnknown: free-text search
 // in such columns is switched on by the user.
 func detectFallbackColumnType(samples []string) ColumnType {
+	ct, _, _ := detectFallbackColumnTypeStats(samples)
+	return ct
+}
+
+func detectFallbackColumnTypeStats(samples []string) (ColumnType, int, int) {
 	if len(samples) == 0 {
-		return ColUnknown
+		return ColUnknown, 0, 0
 	}
 	nonEmpty := 0
 	hitCount := 0
@@ -203,7 +208,7 @@ func detectFallbackColumnType(samples []string) ColumnType {
 	}
 
 	if nonEmpty == 0 || hitCount == 0 {
-		return ColUnknown
+		return ColUnknown, hitCount, nonEmpty
 	}
 	significantCategories := 0
 	for _, cellCount := range categoryCells {
@@ -217,21 +222,21 @@ func detectFallbackColumnType(samples []string) ColumnType {
 		// column: it is handled cell by cell. Prose with scattered PII is left to the
 		// user, who can switch the column to free-text search in the preview.
 		if allHitsShortValues && hitCount*5 >= nonEmpty*4 {
-			return ColFreeText
+			return ColFreeText, hitCount, nonEmpty
 		}
-		return ColUnknown
+		return ColUnknown, hitCount, nonEmpty
 	}
 	if hitCount*2 < nonEmpty && hitCount < 3 {
-		return ColUnknown
+		return ColUnknown, hitCount, nonEmpty
 	}
 	if len(categories) == 1 && allSingleCovered80 && hitCount*2 >= nonEmpty {
 		for cat := range categories {
 			if ct := entityTypeToColumnType(cat); ct != ColUnknown {
-				return ct
+				return ct, hitCount, nonEmpty
 			}
 		}
 	}
-	return ColUnknown
+	return ColUnknown, hitCount, nonEmpty
 }
 
 // ProcessFreeTextCell replaces only detected PII fragments inside val with semantic tokens
@@ -254,11 +259,12 @@ func FindFreeTextMatchesInContext(val string, idx *detector.PersonIndex) []detec
 		return nil
 	}
 	matches := detector.FindTextMatchesInContext(val, nil, idx)
+	matches = addNormalizedNameMatches(val, matches, idx)
 	if len(matches) == 0 {
 		return nil
 	}
 
-	existingTokens := reBracketedTokenInText.FindAllStringIndex(val, -1)
+	existingTokens := reIssuedTokenInText.FindAllStringIndex(val, -1)
 
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Start != matches[j].Start {
