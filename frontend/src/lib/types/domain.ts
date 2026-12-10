@@ -12,6 +12,21 @@ export interface PreviewRow {
   after: string[];
 }
 
+/**
+ * PII found inside the sample cells of a column whose type was not recognized: such a
+ * column stays untouched until the user switches on free-text search («Текст»).
+ */
+export interface ColumnTextHint {
+  /** 1-based column index. */
+  columnIndex: number;
+  /** Sample cells with PII. */
+  cells: number;
+  /** Non-empty sample cells. */
+  sampled: number;
+  /** Canonical categories, the most frequent first. */
+  categories: string[];
+}
+
 export interface SheetInfo {
   name: string;
   index: number;
@@ -19,6 +34,7 @@ export interface SheetInfo {
   headers: string[];
   entities: EntityInfo[];
   previewRows: PreviewRow[];
+  textHints?: ColumnTextHint[];
 }
 
 export interface DocxTextSnippet {
@@ -86,6 +102,7 @@ export interface FileInfo {
   paragraphCount?: number;
   pageCount: number;
   entities: EntityInfo[];
+  textHints?: ColumnTextHint[];
   headers: string[];
   previewRows: PreviewRow[];
   sheets?: SheetInfo[];

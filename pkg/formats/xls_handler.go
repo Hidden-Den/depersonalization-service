@@ -123,7 +123,7 @@ func (h *XLSHandler) Inspect(path string) ([]SheetInfo, error) {
 		}
 
 		var sample [][]string
-		for r := 0; r < sheetRows && len(sample) < 40; r++ {
+		for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
 			row := safeGetXLSRow(sheet, r)
 			cols := getXLSRowValues(row)
 			sample = append(sample, cols)
@@ -162,7 +162,7 @@ func (h *XLSHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map
 	}
 
 	if sampleLimit <= 0 {
-		sampleLimit = 40
+		sampleLimit = SheetSampleRows
 	}
 
 	numSheets := wb.NumSheets()
@@ -326,7 +326,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		}
 
 		src := newXLSSheetSource(sheet)
-		sample := src.sample(40)
+		sample := src.sample(SheetSampleRows)
 		headerRowIndex, headers := FindHeaderRow(sample)
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
@@ -409,7 +409,7 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 	}
 
 	var sample [][]string
-	for r := 0; r < sheetRows && len(sample) < 40; r++ {
+	for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -487,7 +487,7 @@ func (h *XLSHandler) ForEachSheetDataRow(
 		sheetRows = int(target.MaxRow) + 1
 	}
 	var sample [][]string
-	for r := 0; r < sheetRows && len(sample) < 40; r++ {
+	for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}

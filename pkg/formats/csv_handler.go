@@ -110,7 +110,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 	// Buffer up to 40 leading rows to locate the header row (supporting leading metadata/preambles)
 	var initialRows [][]string
-	for len(initialRows) < 40 {
+	for len(initialRows) < SheetSampleRows {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

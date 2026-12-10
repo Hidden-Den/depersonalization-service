@@ -4,8 +4,9 @@
   import { tableState } from '../../stores/tableState.svelte';
   import { zoomState } from '../../stores/zoomState.svelte';
   import { GetSheetRowsWithOptions } from '../../api/wails';
-  import type { EntityInfo, PreviewRow } from '../../types/domain';
-  import { splitTokens } from '../../utils/tokens';
+  import type { ColumnTextHint, EntityInfo, PreviewRow } from '../../types/domain';
+  import { formatCategoryList, splitTokens } from '../../utils/tokens';
+  import { formatHintCount } from '../../utils/textHints';
   import Modal from '../ui/Modal.svelte';
   import Icon from '../ui/Icon.svelte';
   import BeforeAfterToggle from '../ui/BeforeAfterToggle.svelte';
@@ -40,6 +41,36 @@
     }
     return info.entities || [];
   });
+
+  const textHints = $derived.by<ColumnTextHint[]>(() => {
+    const info = appState.currentFileInfo;
+    if (!info) return [];
+    if (info.sheets && info.sheets.length > 0) {
+      return info.sheets[tableState.activeSheetIndex]?.textHints || [];
+    }
+    return info.textHints || [];
+  });
+
+  // Hints for the columns still left as opened: once the user picks any mode for a
+  // column (text search, off, hide), its hint is done.
+  const pendingHints = $derived(
+    textHints.filter((h) => tableState.getColumnMode(sheetName, h.columnIndex) === 'auto')
+  );
+
+  function hintFor(col1Based: number): ColumnTextHint | null {
+    return textHints.find((h) => h.columnIndex === col1Based) ?? null;
+  }
+
+  function columnTitle(col1Based: number): string {
+    const h = headers[col1Based - 1];
+    return h && h.trim() ? h : `Колонка ${col1Based}`;
+  }
+
+  function enableTextSearch(cols: number[]) {
+    for (const col of cols) {
+      tableState.setColumnMode(sheetName, col, 'free_text');
+    }
+  }
 
   const disabledCols = $derived<number[]>(
     tableState.disabledColumnsBySheet[sheetName] || []
@@ -78,7 +109,9 @@
   }
 
   function calculateOptimalColumnWidth(h: string, col1Based: number): number {
-    const isPiiCol = entities.some((e) => e.columnIndex === col1Based);
+    const isPiiCol =
+      entities.some((e) => e.columnIndex === col1Based) ||
+      textHints.some((h) => h.columnIndex === col1Based);
 
     // 1. Measure header text width (bold 12px font)
     const headerTextW = measureTextPx(
@@ -391,7 +424,12 @@
               >
                 {title}
               </span>
-              <ColumnModeMenu {sheetName} col={col1Based} detectedType={detectedEntity?.type ?? null} />
+              <ColumnModeMenu
+                {sheetName}
+                col={col1Based}
+                detectedType={detectedEntity?.type ?? null}
+                hint={detectedEntity ? null : hintFor(col1Based)}
+              />
             </div>
             <div
               class="col-resizer"
@@ -480,6 +518,47 @@
         </button>
       </div>
     </div>
+
+    {#if pendingHints.length > 0}
+      <div
+        id="text-hints-banner"
+        role="status"
+        class="px-5 py-2.5 border-b border-amber-200 bg-amber-50 text-xs text-amber-900 flex flex-col gap-1.5"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <span class="leading-snug">
+            {pendingHints.length === 1 ? 'В столбце без распознанного типа найдены ПДн' : 'В столбцах без распознанного типа найдены ПДн'}.
+            Такие столбцы не обрабатываются, пока не включён поиск в тексте.
+          </span>
+          {#if pendingHints.length > 1}
+            <button
+              type="button"
+              onclick={() => enableTextSearch(pendingHints.map((h) => h.columnIndex))}
+              class="shrink-0 h-6 px-2.5 bg-white border border-amber-300 hover:border-amber-600 rounded text-[0.6875rem] font-semibold text-amber-900 cursor-pointer pressable"
+            >
+              Включить «Текст» во всех
+            </button>
+          {/if}
+        </div>
+        <ul class="flex flex-col gap-1">
+          {#each pendingHints as h (h.columnIndex)}
+            <li class="flex items-center justify-between gap-3 min-w-0">
+              <span class="min-w-0 truncate" title="{columnTitle(h.columnIndex)}: {formatCategoryList(h.categories)}">
+                <span class="font-semibold">«{columnTitle(h.columnIndex)}»</span>
+                <span class="font-mono text-[0.6875rem]"> — {formatHintCount(h)}: {formatCategoryList(h.categories)}</span>
+              </span>
+              <button
+                type="button"
+                onclick={() => enableTextSearch([h.columnIndex])}
+                class="shrink-0 h-6 px-2.5 bg-white border border-amber-300 hover:border-amber-600 rounded text-[0.6875rem] font-semibold text-amber-900 cursor-pointer pressable"
+              >
+                Включить «Текст»
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
 
     <div id="table-scroll-container" class="overflow-x-auto max-h-[28.75rem] overflow-y-auto custom-scrollbar">
       {@render previewTable(mainRows, 'preview-table', 'z-10')}

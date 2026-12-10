@@ -23,6 +23,15 @@ type CategoryCount struct {
 	Count int    `json:"count"`
 }
 
+// ColumnTextHint reports PII found inside the sample cells of a column whose type was not
+// recognized, so the UI can offer free-text search («Текст») for it. Counts and categories only.
+type ColumnTextHint struct {
+	ColumnIndex int      `json:"columnIndex"` // 1-based
+	Cells       int      `json:"cells"`       // sample cells with PII
+	Sampled     int      `json:"sampled"`     // non-empty sample cells
+	Categories  []string `json:"categories"`  // canonical categories, the most frequent first
+}
+
 // SheetInfo represents metadata, detected entities, and preview rows of an individual sheet in a workbook.
 type SheetInfo struct {
 	Name        string       `json:"name"`
@@ -31,6 +40,8 @@ type SheetInfo struct {
 	Headers     []string     `json:"headers"`
 	Entities    []EntityInfo `json:"entities"`
 	PreviewRows []PreviewRow `json:"previewRows"`
+	// TextHints lists the unrecognized columns with PII found in the sample.
+	TextHints []ColumnTextHint `json:"textHints,omitempty"`
 }
 
 // FileInfo holds metadata, detected entities, and preview rows for an inspected file.
@@ -46,6 +57,7 @@ type FileInfo struct {
 	ParagraphCount         int                    `json:"paragraphCount,omitempty"`
 	PageCount              int                    `json:"pageCount"`
 	Entities               []EntityInfo           `json:"entities"`
+	TextHints              []ColumnTextHint       `json:"textHints,omitempty"`
 	Headers                []string               `json:"headers"`
 	PreviewRows            []PreviewRow           `json:"previewRows"`
 	Sheets                 []SheetInfo            `json:"sheets,omitempty"`

@@ -23,6 +23,17 @@
     return info.entities || [];
   });
 
+  // Unrecognized columns with PII found in the sample (the preview offers «Текст» for them).
+  const hasTextHints = $derived.by(() => {
+    const info = appState.currentFileInfo;
+    if (!info) return false;
+    const hints =
+      info.sheets && info.sheets.length > 0
+        ? info.sheets[tableState.activeSheetIndex]?.textHints
+        : info.textHints;
+    return (hints?.length ?? 0) > 0;
+  });
+
   const headers = $derived.by<string[]>(() => {
     const info = appState.currentFileInfo;
     if (!info) return [];
@@ -91,7 +102,19 @@
 
 {#if appState.currentFileInfo}
   <div>
-    {#if displayEntities.length === 0}
+    {#if displayEntities.length === 0 && hasTextHints}
+      <div class="bg-white border border-amber-200 rounded-lg p-5 text-xs text-[#78716C] flex items-center space-x-3 shadow-2xs">
+        <div class="w-7 h-7 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+          <Icon name="warning" class="w-4 h-4" strokeWidth={2} />
+        </div>
+        <div>
+          <div class="font-semibold text-[#1C1917] text-sm">Столбцов с ПДн не распознано, но ПДн есть внутри текста</div>
+          <div class="text-xs text-[#78716C] mt-0.5 leading-relaxed">
+            Пока столбцы не обрабатываются. Включите для них «Текст» в предпросмотре ниже.
+          </div>
+        </div>
+      </div>
+    {:else if displayEntities.length === 0}
       <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 text-xs text-[#78716C] flex items-center space-x-3 shadow-2xs">
         <div class="w-7 h-7 rounded-full bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-600 shrink-0">
           <Icon name="check" class="w-4 h-4" strokeWidth={2.5} />

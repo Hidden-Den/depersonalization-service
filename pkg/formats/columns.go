@@ -864,6 +864,12 @@ func hasMatchingSampleRatio(samples []string, matchFn func(string) bool) bool {
 
 // DetectColumnTypeWithSamples checks sample cell values (data-first) and header string to classify the column.
 func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
+	return detectColumnType(header, samples, newSampleScan(samples))
+}
+
+// detectColumnType is DetectColumnTypeWithSamples with the detector pass over the samples
+// shared through scan, so the caller can reuse it for the free-text hint.
+func detectColumnType(header string, samples []string, scan *sampleScan) ColumnType {
 	// Open-text columns (comments, complaints, notes) are left untouched by default:
 	// typing them by their samples would replace whole comments with one token.
 	// The user can switch such a column to free-text search in the preview.
@@ -874,7 +880,7 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 		if !mostlyWholeValues(samples) {
 			return ColUnknown
 		}
-		if ct := DetectColumnTypeWithSamples("", samples); ct != ColUnknown && ct != ColFreeText {
+		if ct := detectColumnType("", samples, scan); ct != ColUnknown && ct != ColFreeText {
 			return ct
 		}
 		return ColUnknown
@@ -1127,7 +1133,7 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 			return sn
 		}
 		if !isVersionHeader(header) {
-			if fb := detectFallbackColumnType(samples); fb != ColUnknown {
+			if fb := detectFallbackColumnType(scan); fb != ColUnknown {
 				return fb
 			}
 		}
@@ -1141,7 +1147,22 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 
 // ResolveColumnTypesWithSamples determines ColumnTypes considering headers, sample rows, and options overrides.
 func ResolveColumnTypesWithSamples(headers []string, sampleRows [][]string, options map[string]interface{}) []ColumnType {
+	colTypes, _ := resolveColumnTypes(headers, sampleRows, options, false)
+	return colTypes
+}
+
+// ResolveColumnTypesAndHints is ResolveColumnTypesWithSamples that also returns a free-text
+// hint for every column left ColUnknown whose sample cells hold PII (see ColumnTextHint).
+// Columns are checked in parallel; a column typed by the user through options gets no hint.
+func ResolveColumnTypesAndHints(headers []string, sampleRows [][]string, options map[string]interface{}) ([]ColumnType, []ColumnTextHint) {
+	return resolveColumnTypes(headers, sampleRows, options, true)
+}
+
+// resolveColumnTypes types the columns in parallel; withHints adds the free-text hints,
+// which cost a detector pass over open-text columns and are needed only when a file is opened.
+func resolveColumnTypes(headers []string, sampleRows [][]string, options map[string]interface{}, withHints bool) ([]ColumnType, []ColumnTextHint) {
 	colTypes := make([]ColumnType, len(headers))
+	hints := make([]*ColumnTextHint, len(headers))
 
 	var colMapByName map[string]string
 	if options != nil {
@@ -1157,37 +1178,36 @@ func ResolveColumnTypesWithSamples(headers []string, sampleRows [][]string, opti
 		}
 	}
 
-	for i, rawH := range headers {
+	forEachColumn(len(headers), func(i int) {
+		rawH := headers[i]
 		h := strings.TrimPrefix(rawH, "\ufeff")
-		cleanLower := strings.ToLower(strings.TrimSpace(h))
 		if colMapByName != nil {
-			if typeStr, ok := colMapByName[h]; ok {
-				colTypes[i] = ParseColumnType(typeStr)
-				continue
-			}
-			if typeStr, ok := colMapByName[rawH]; ok {
-				colTypes[i] = ParseColumnType(typeStr)
-				continue
-			}
-			if typeStr, ok := colMapByName[cleanLower]; ok {
-				colTypes[i] = ParseColumnType(typeStr)
-				continue
-			}
-		}
-
-		var samples []string
-		if len(sampleRows) > 0 {
-			for _, row := range sampleRows {
-				if i < len(row) && strings.TrimSpace(row[i]) != "" {
-					samples = append(samples, strings.TrimSpace(row[i]))
+			cleanLower := strings.ToLower(strings.TrimSpace(h))
+			for _, key := range []string{h, rawH, cleanLower} {
+				if typeStr, ok := colMapByName[key]; ok {
+					colTypes[i] = ParseColumnType(typeStr)
+					return
 				}
 			}
 		}
+		samples := columnSamples(sampleRows, i)
+		scan := newSampleScan(samples)
+		colTypes[i] = detectColumnType(h, samples, scan)
+		if withHints && colTypes[i] == ColUnknown && len(samples) > 0 {
+			if hint, ok := scan.textHint(); ok {
+				hint.ColumnIndex = i + 1
+				hints[i] = &hint
+			}
+		}
+	})
 
-		colTypes[i] = DetectColumnTypeWithSamples(h, samples)
+	var out []ColumnTextHint
+	for _, h := range hints {
+		if h != nil {
+			out = append(out, *h)
+		}
 	}
-
-	return colTypes
+	return colTypes, out
 }
 
 // ColumnTypeToTokenType maps ColumnType to anonymizer.TokenType for semantic tokens.

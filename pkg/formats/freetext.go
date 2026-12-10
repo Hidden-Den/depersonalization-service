@@ -154,32 +154,17 @@ const mixedValueMaxWords = 4
 // short values of 2+ categories (>=80% of cells) is handled cell by cell as ColFreeText.
 // Anything else, prose with scattered PII included, stays ColUnknown: free-text search
 // in such columns is switched on by the user.
-func detectFallbackColumnType(samples []string) ColumnType {
-	if len(samples) == 0 {
-		return ColUnknown
-	}
-	nonEmpty := 0
+func detectFallbackColumnType(scan *sampleScan) ColumnType {
+	scan.run()
+	nonEmpty := len(scan.cells)
 	hitCount := 0
 	allSingleCovered80 := true
 	allHitsShortValues := true
 	categories := make(map[detector.EntityType]int)
 	categoryCells := make(map[detector.EntityType]int)
 
-	sampleIdx := detector.NewPersonIndex()
-	for _, s := range samples {
-		if strings.TrimSpace(s) != "" {
-			sampleIdx.AddText(s)
-		}
-	}
-
-	for _, s := range samples {
-		v := strings.TrimSpace(s)
-		if v == "" {
-			continue
-		}
-		nonEmpty++
-
-		matches := detector.FindTextMatchesInContext(v, nil, sampleIdx)
+	for i, v := range scan.cells {
+		matches := scan.matches[i]
 		if len(matches) == 0 {
 			continue
 		}

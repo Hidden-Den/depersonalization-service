@@ -690,6 +690,10 @@ func isPreambleRow(row []string) bool {
 	return false
 }
 
+// headerSearchRows is how many leading rows may hold the header: a title or a report
+// preamble above the table, never more.
+const headerSearchRows = 40
+
 // FindHeaderRow examines sampled leading rows from a spreadsheet or tabular dataset
 // and identifies the index of the primary table header row (0-based) along with its column headers.
 // If the table begins with preamble metadata (report title, filters, dates, empty rows),
@@ -706,10 +710,7 @@ func FindHeaderRow(rows [][]string) (int, []string) {
 	maxScore := -1
 	var bestHeaders []string
 
-	limit := len(rows)
-	if limit > 40 {
-		limit = 40
-	}
+	limit := min(len(rows), headerSearchRows)
 
 	for i := 0; i < limit; i++ {
 		row := rows[i]
