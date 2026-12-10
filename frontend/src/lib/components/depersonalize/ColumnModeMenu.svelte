@@ -4,17 +4,20 @@
   import { appState } from '../../stores/appState.svelte';
   import { tableState } from '../../stores/tableState.svelte';
   import { tourState } from '../../stores/tourState.svelte';
-  import type { CategoryCount, ColumnMode } from '../../types/domain';
+  import type { CategoryCount, ColumnMode, ColumnTextHint } from '../../types/domain';
   import { COLUMN_TYPE_NAMES, formatCategoryList, sortCategoryCounts } from '../../utils/tokens';
+  import { formatHint } from '../../utils/textHints';
   import Icon from '../ui/Icon.svelte';
 
   interface Props {
     sheetName: string;
     col: number;
     detectedType: string | null;
+    /** PII found in the sample of this unrecognized column, if any. */
+    hint?: ColumnTextHint | null;
   }
 
-  const { sheetName, col, detectedType }: Props = $props();
+  const { sheetName, col, detectedType, hint = null }: Props = $props();
 
   let triggerWrapEl: HTMLDivElement | undefined = $state();
   let buttonEl: HTMLButtonElement | undefined = $state();
@@ -40,6 +43,8 @@
   const isOff = $derived(mode === 'off');
   const isHidden = $derived(mode === 'hide');
   const hasManualFreeText = $derived(tableState.freeTextCols(sheetName).includes(col));
+  // The hint stays while the column is left as it was opened: no mode picked by the user.
+  const showHint = $derived(hint !== null && mode === 'auto' && detectedType === null);
   const excludedList = $derived(tableState.freeTextExclusions(sheetName, col));
   const excludedLabels = $derived(formatCategoryList(excludedList));
   const allUnchecked = $derived(
@@ -55,6 +60,7 @@
     if (isHidden) return 'Скрыт';
     if (isFreeTextActive) return 'Текст';
     if (isWholeCellActive) return 'ПДн';
+    if (showHint) return 'ПДн?';
     return '+';
   });
 
@@ -65,6 +71,9 @@
     if (isFreeTextActive || isWholeCellActive || isHidden) {
       return 'text-emerald-700 bg-emerald-50 border-emerald-200 font-medium';
     }
+    if (showHint) {
+      return 'text-amber-800 bg-amber-50 border-amber-300 font-medium hover:border-amber-400';
+    }
     return 'text-stone-400 bg-stone-50 border-stone-200 hover:text-stone-600 hover:border-stone-300';
   });
 
@@ -73,6 +82,7 @@
     if (isHidden) return 'Скрыть целиком: каждое значение заменяется токеном';
     if (isFreeTextActive) return 'Свободный текст: токены внутри текста';
     if (isWholeCellActive) return `Замена ячейки целиком: ${COLUMN_TYPE_NAMES[detectedType!] || detectedType}`;
+    if (showHint && hint) return `${formatHint(hint)}. Столбец не обрабатывается — включите «Искать ПДн в тексте»`;
     return 'Выбрать режим обработки столбца';
   });
 
@@ -330,6 +340,15 @@
           <Icon name="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={2.5} />
         {/if}
       </button>
+    {/if}
+
+    {#if showHint && hint}
+      <div
+        id="column-text-hint"
+        class="mx-2.5 my-1 px-2 py-1.5 rounded bg-amber-50 border border-amber-200 text-[0.6875rem] text-amber-900 leading-snug"
+      >
+        {formatHint(hint)}. Чтобы заменить их, включите поиск в тексте.
+      </div>
     {/if}
 
     <button

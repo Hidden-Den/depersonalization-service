@@ -331,7 +331,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 		return nil, fmt.Errorf("failed to read rows: %w", err)
 	}
 	var sample [][]string
-	for sampleIter.Next() && len(sample) < 40 {
+	for sampleIter.Next() && len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			_ = sampleIter.Close()
 			return nil, ctx.Err()
@@ -392,7 +392,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 				}
 				formats.IndexSheetRow(idx, colTypes, disabledMap, sample[i])
 			}
-			if len(sample) >= 40 {
+			if len(sample) >= formats.SheetSampleRows {
 				idxIter, iterErr := xl.RowsOf(sheetName, formats.PersonColumns(colTypes, disabledMap))
 				if iterErr != nil {
 					return nil, fmt.Errorf("failed to index xlsx rows: %w", iterErr)
@@ -524,7 +524,7 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 	}
 
 	var sample [][]string
-	for len(sample) < 40 {
+	for len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -1127,7 +1127,7 @@ func scanCSVColumn(ctx context.Context, path string, colIndex int, resolvedColTy
 	}
 
 	var sample [][]string
-	for len(sample) < 40 {
+	for len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -1217,7 +1217,7 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		return fmt.Errorf("failed to read rows: %w", err)
 	}
 	var sample [][]string
-	for sampleIter.Next() && len(sample) < 40 {
+	for sampleIter.Next() && len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			_ = sampleIter.Close()
 			return ctx.Err()
@@ -1268,7 +1268,7 @@ func scanXLSXColumn(ctx context.Context, path, targetSheet string, colIndex int,
 		}
 	}
 
-	if len(sample) < 40 {
+	if len(sample) < formats.SheetSampleRows {
 		return nil
 	}
 
@@ -1314,7 +1314,7 @@ func resolveCSVBaseColumnTypes(ctx context.Context, path string) ([]formats.Colu
 	}
 
 	var sample [][]string
-	for len(sample) < 40 {
+	for len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -1381,7 +1381,7 @@ func resolveXLSXBaseColumnTypes(ctx context.Context, path, sheetName string) ([]
 		return nil, fmt.Errorf("failed to read rows: %w", err)
 	}
 	var sample [][]string
-	for sampleIter.Next() && len(sample) < 40 {
+	for sampleIter.Next() && len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			_ = sampleIter.Close()
 			return nil, ctx.Err()

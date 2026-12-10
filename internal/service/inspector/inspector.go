@@ -24,8 +24,8 @@ import (
 const defaultPreviewSalt = "preview-salt-152fz"
 
 const (
-	// xlsxInspectSampleRows is how many leading rows are read to detect the header block.
-	xlsxInspectSampleRows = 40
+	// xlsxInspectSampleRows is how many leading rows are read to detect the header block and type the columns.
+	xlsxInspectSampleRows = formats.SheetSampleRows
 	// xlsxPreviewRowLimit is the number of before/after rows shown on the inspection screen.
 	xlsxPreviewRowLimit = 10
 )
@@ -173,7 +173,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}
 
 	var sample [][]string
-	for len(sample) < 40 {
+	for len(sample) < formats.SheetSampleRows {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -201,13 +201,13 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	if bounds.DataStartIdx < len(sample) {
 		sampleData = sample[bounds.DataStartIdx:]
 	}
-	colTypes, cached := formats.GetCachedSheetColumnTypes(path, "")
+	colTypes, hints, cached := formats.GetCachedSheetColumnInfo(path, "")
 	if !cached {
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, "", headers, sampleData, nil, nil, nil)
+		colTypes, hints, err = formats.ResolveSheetColumnTypesAndHints(ctx, headers, sampleData)
 		if err != nil {
 			return nil, err
 		}
-		formats.SetCachedSheetColumnTypes(path, "", colTypes)
+		formats.SetCachedSheetColumnInfo(path, "", colTypes, hints)
 	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
@@ -303,6 +303,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 		RowCount:               rowCount,
 		PageCount:              1,
 		Entities:               entities,
+		TextHints:              toDomainHints(hints),
 		Headers:                headers,
 		PreviewRows:            previewRows,
 	}, nil
@@ -313,7 +314,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 		return nil, ctx.Err()
 	}
 
-	// Sample up to 40 rows to find table header row (skipping preamble metadata if present)
+	// Sample up to formats.SheetSampleRows rows to find the header row (skipping preamble metadata if present)
 	sampleIter, err := xl.Rows(sheetName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
@@ -363,13 +364,13 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 	if bounds.DataStartIdx < len(sample) {
 		sampleData = sample[bounds.DataStartIdx:]
 	}
-	colTypes, cached := formats.GetCachedSheetColumnTypes(path, sheetName)
+	colTypes, hints, cached := formats.GetCachedSheetColumnInfo(path, sheetName)
 	if !cached {
-		colTypes, err = formats.ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, nil, nil, nil)
+		colTypes, hints, err = formats.ResolveSheetColumnTypesAndHints(ctx, headers, sampleData)
 		if err != nil {
 			return nil, err
 		}
-		formats.SetCachedSheetColumnTypes(path, sheetName, colTypes)
+		formats.SetCachedSheetColumnInfo(path, sheetName, colTypes, hints)
 	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
@@ -427,6 +428,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 			Headers:     headers,
 			Entities:    entities,
 			PreviewRows: previewRows,
+			TextHints:   toDomainHints(hints),
 		}
 	}
 
@@ -597,6 +599,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 		RowCount:               primarySheet.RowCount,
 		PageCount:              len(sheets),
 		Entities:               primarySheet.Entities,
+		TextHints:              primarySheet.TextHints,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -604,7 +607,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}, nil
 }
 
-func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, resolvedColTypes []formats.ColumnType, anon *anonymizer.Anonymizer) domain.SheetInfo {
+func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, sampleRows [][]string, resolvedColTypes []formats.ColumnType, resolvedHints []formats.ColumnTextHint, anon *anonymizer.Anonymizer) domain.SheetInfo {
 	if len(sampleRows) == 0 {
 		return domain.SheetInfo{
 			Name:        sheetName,
@@ -632,9 +635,9 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 	if bounds.DataStartIdx < len(sampleRows) {
 		sampleData = sampleRows[bounds.DataStartIdx:]
 	}
-	colTypes := resolvedColTypes
+	colTypes, hints := resolvedColTypes, resolvedHints
 	if len(colTypes) == 0 {
-		colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
+		colTypes, hints = formats.ResolveColumnTypesAndHints(headers, sampleData, nil)
 	}
 	var entities []domain.EntityInfo
 	for i, ct := range colTypes {
@@ -692,7 +695,25 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 		Headers:     headers,
 		Entities:    entities,
 		PreviewRows: previewRows,
+		TextHints:   toDomainHints(hints),
 	}
+}
+
+// toDomainHints converts the free-text hints of formats into the domain model.
+func toDomainHints(hints []formats.ColumnTextHint) []domain.ColumnTextHint {
+	if len(hints) == 0 {
+		return nil
+	}
+	out := make([]domain.ColumnTextHint, len(hints))
+	for i, h := range hints {
+		out[i] = domain.ColumnTextHint{
+			ColumnIndex: h.ColumnIndex,
+			Cells:       h.Cells,
+			Sampled:     h.Sampled,
+			Categories:  h.Categories,
+		}
+	}
+	return out
 }
 
 func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
@@ -713,7 +734,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewODSHandler(anon)
-	sheets, samples, err := handler.InspectRows(file, stat.Size(), 40)
+	sheets, samples, err := handler.InspectRows(file, stat.Size(), formats.SheetSampleRows)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect ods file: %w", err)
 	}
@@ -727,13 +748,13 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
+		colTypes, hints, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, file, stat.Size(), s.Name, oh, or)
 		})
 		if err != nil {
 			return nil, err
 		}
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, hints, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 
@@ -749,6 +770,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 		RowCount:               primarySheet.RowCount,
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
+		TextHints:              primarySheet.TextHints,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -768,7 +790,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewXLSBHandler(anon)
-	sheets, samples, err := handler.InspectRows(path, 40)
+	sheets, samples, err := handler.InspectRows(path, formats.SheetSampleRows)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect xlsb file: %w", err)
 	}
@@ -782,13 +804,13 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
+		colTypes, hints, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {
 			return nil, err
 		}
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, hints, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 
@@ -804,6 +826,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 		RowCount:               primarySheet.RowCount,
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
+		TextHints:              primarySheet.TextHints,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -823,7 +846,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewXLSHandler(anon)
-	sheets, samples, err := handler.InspectRows(path, 40)
+	sheets, samples, err := handler.InspectRows(path, formats.SheetSampleRows)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect xls file: %w", err)
 	}
@@ -837,13 +860,13 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
+		colTypes, hints, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {
 			return nil, err
 		}
-		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, anon)
+		sInfo := buildSheetInfoFromRows(s.Name, s.Index, s.RowCount, sampleRows, colTypes, hints, anon)
 		allSheets = append(allSheets, sInfo)
 	}
 
@@ -859,6 +882,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 		RowCount:               primarySheet.RowCount,
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
+		TextHints:              primarySheet.TextHints,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,

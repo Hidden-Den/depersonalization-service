@@ -151,7 +151,7 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if sample = append(sample, row); len(sample) >= sheetSampleRows {
+			if sample = append(sample, row); len(sample) >= SheetSampleRows {
 				break
 			}
 		}

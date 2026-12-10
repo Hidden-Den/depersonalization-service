@@ -14,8 +14,9 @@ import (
 	"dep_service/pkg/detector"
 )
 
-// odsHeaderSampleRows is how many leading rows of a sheet are used to find its header.
-const odsHeaderSampleRows = 40
+// odsHeaderSampleRows is how many leading rows of a sheet are used to find its header
+// and type its columns.
+const odsHeaderSampleRows = SheetSampleRows
 
 // Inspect examines the sheets in the ODS document, detecting headers and row counts.
 func (h *ODSHandler) Inspect(r io.ReaderAt, size int64) ([]ODSSheetInfo, error) {

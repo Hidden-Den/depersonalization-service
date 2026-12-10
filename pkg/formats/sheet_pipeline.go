@@ -27,7 +27,7 @@ type sheetSource interface {
 type sheetJob struct {
 	src     sheetSource
 	name    string
-	sample  [][]string // leading rows, up to sheetSampleRows
+	sample  [][]string // leading rows, up to SheetSampleRows
 	headers []string
 	// dataStart is the number of leading rows (title, header) before the data: they are
 	// searched as free text, see AnonymizeLeadingRow.
@@ -44,8 +44,11 @@ type sheetJob struct {
 	onRow  func()         // may be nil
 }
 
-// sheetSampleRows is how many leading rows are used to find the header.
-const sheetSampleRows = 40
+// SheetSampleRows is how many leading rows of a sheet are read when it is opened: the
+// header is looked for in the first headerSearchRows of them, and the data rows after it
+// are the sample the column types and the free-text hints are found from. With PII in 2 %
+// of a column's rows, a 40-row sample misses the column in 45 % of files, 200 rows in 2 %.
+const SheetSampleRows = 200
 
 func (j *sheetJob) run(ctx context.Context) error {
 	disabled := BuildDisabledMap(j.name, j.options)

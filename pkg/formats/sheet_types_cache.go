@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -21,6 +22,10 @@ type sheetTypesCacheKey struct {
 type sheetTypesCacheEntry struct {
 	key   sheetTypesCacheKey
 	types []ColumnType
+	// hints are the free-text hints found together with types; hasHints tells an entry
+	// stored by SetCachedSheetColumnInfo from one that has types only.
+	hints    []ColumnTextHint
+	hasHints bool
 }
 
 var (
@@ -74,25 +79,66 @@ func GetCachedSheetColumnTypes(path, sheetName string) ([]ColumnType, bool) {
 
 // SetCachedSheetColumnTypes caches resolved column types for an unmodified file+sheet.
 func SetCachedSheetColumnTypes(path, sheetName string, types []ColumnType) {
+	setCachedSheetEntry(path, sheetName, types, nil, false)
+}
+
+// GetCachedSheetColumnInfo returns the cached column types and free-text hints of an
+// unmodified file+sheet; ok is false when the entry was stored without hints.
+func GetCachedSheetColumnInfo(path, sheetName string) ([]ColumnType, []ColumnTextHint, bool) {
+	key, ok := makeSheetTypesCacheKey(path, sheetName)
+	if !ok {
+		return nil, nil, false
+	}
+	sheetTypesCacheMu.Lock()
+	defer sheetTypesCacheMu.Unlock()
+	for i := len(sheetTypesCacheEntries) - 1; i >= 0; i-- {
+		if e := sheetTypesCacheEntries[i]; e.key == key {
+			if !e.hasHints {
+				return nil, nil, false
+			}
+			return slices.Clone(e.types), cloneHints(e.hints), true
+		}
+	}
+	return nil, nil, false
+}
+
+// SetCachedSheetColumnInfo caches column types with their free-text hints (counts and
+// categories only, never cell values).
+func SetCachedSheetColumnInfo(path, sheetName string, types []ColumnType, hints []ColumnTextHint) {
+	setCachedSheetEntry(path, sheetName, types, hints, true)
+}
+
+func cloneHints(hints []ColumnTextHint) []ColumnTextHint {
+	if hints == nil {
+		return nil
+	}
+	out := make([]ColumnTextHint, len(hints))
+	for i, h := range hints {
+		h.Categories = slices.Clone(h.Categories)
+		out[i] = h
+	}
+	return out
+}
+
+func setCachedSheetEntry(path, sheetName string, types []ColumnType, hints []ColumnTextHint, hasHints bool) {
 	key, ok := makeSheetTypesCacheKey(path, sheetName)
 	if !ok || len(types) == 0 {
 		return
 	}
-	cp := make([]ColumnType, len(types))
-	copy(cp, types)
+	entry := sheetTypesCacheEntry{key: key, types: slices.Clone(types), hints: cloneHints(hints), hasHints: hasHints}
 
 	sheetTypesCacheMu.Lock()
 	defer sheetTypesCacheMu.Unlock()
 	for i := range sheetTypesCacheEntries {
 		if sheetTypesCacheEntries[i].key == key {
-			sheetTypesCacheEntries[i].types = cp
+			sheetTypesCacheEntries[i] = entry
 			return
 		}
 	}
 	if len(sheetTypesCacheEntries) >= sheetTypesCacheMaxEntries {
 		copy(sheetTypesCacheEntries, sheetTypesCacheEntries[1:])
-		sheetTypesCacheEntries[len(sheetTypesCacheEntries)-1] = sheetTypesCacheEntry{key: key, types: cp}
+		sheetTypesCacheEntries[len(sheetTypesCacheEntries)-1] = entry
 		return
 	}
-	sheetTypesCacheEntries = append(sheetTypesCacheEntries, sheetTypesCacheEntry{key: key, types: cp})
+	sheetTypesCacheEntries = append(sheetTypesCacheEntries, entry)
 }

@@ -30,6 +30,16 @@ func ResolveSheetColumnTypes(
 	return colTypes, nil
 }
 
+// ResolveSheetColumnTypesAndHints resolves column types from headers and sampleRows, with
+// no per-column modes applied, and the free-text hints of the columns left unrecognized.
+func ResolveSheetColumnTypesAndHints(ctx context.Context, headers []string, sampleRows [][]string) ([]ColumnType, []ColumnTextHint, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	colTypes, hints := ResolveColumnTypesAndHints(headers, sampleRows, nil)
+	return colTypes, hints, nil
+}
+
 var errStopSheetTypeScan = errors.New("stop sheet type scan")
 
 // SheetHeaderFunc receives the header block of a streamed sheet: the column headers, the data
@@ -37,18 +47,19 @@ var errStopSheetTypeScan = errors.New("stop sheet type scan")
 // searches as free text (see AnonymizeLeadingRow).
 type SheetHeaderFunc func(headers []string, sampleData, leading [][]string) error
 
-// ResolveSheetTypesViaStream resolves and caches column types for stream-based formats (XLS, XLSB, ODS).
+// ResolveSheetTypesViaStream resolves and caches column types and free-text hints for
+// stream-based formats (XLS, XLSB, ODS) from the leading sampleRows of a sheet.
 func ResolveSheetTypesViaStream(
 	ctx context.Context,
 	path, sheetName string,
 	sampleRows [][]string,
 	streamFn func(onHeader SheetHeaderFunc, onRow func(row []string) error) error,
-) ([]ColumnType, error) {
-	if cached, ok := GetCachedSheetColumnTypes(path, sheetName); ok {
-		return cached, nil
+) ([]ColumnType, []ColumnTextHint, error) {
+	if cached, hints, ok := GetCachedSheetColumnInfo(path, sheetName); ok {
+		return cached, hints, nil
 	}
 	if len(sampleRows) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	bounds := DetectHeaderBounds(sampleRows, nil)
 	headers := BuildHierarchicalHeaders(sampleRows, bounds.LeafHeaderIdx, nil)
@@ -59,12 +70,12 @@ func ResolveSheetTypesViaStream(
 	if bounds.DataStartIdx < len(sampleRows) {
 		sampleData = sampleRows[bounds.DataStartIdx:]
 	}
-	colTypes, err := ResolveSheetColumnTypes(ctx, sheetName, headers, sampleData, nil, nil, nil)
+	colTypes, hints, err := ResolveSheetColumnTypesAndHints(ctx, headers, sampleData)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	SetCachedSheetColumnTypes(path, sheetName, colTypes)
-	return colTypes, nil
+	SetCachedSheetColumnInfo(path, sheetName, colTypes, hints)
+	return colTypes, hints, nil
 }
 
 // ResolveSheetTypesFromStream is ResolveSheetTypesViaStream for callers that

@@ -34,7 +34,7 @@ func (h *XLSBHandler) SupportedExtensions() []string {
 
 // Inspect examines the sheets in the .xlsb workbook, detecting column headers and row counts.
 func (h *XLSBHandler) Inspect(path string) ([]SheetInfo, error) {
-	sheets, _, err := h.InspectRows(path, 40)
+	sheets, _, err := h.InspectRows(path, SheetSampleRows)
 	return sheets, err
 }
 
@@ -47,7 +47,7 @@ func (h *XLSBHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, ma
 	defer wb.Close()
 
 	if sampleLimit <= 0 {
-		sampleLimit = 40
+		sampleLimit = SheetSampleRows
 	}
 
 	type result struct {
@@ -250,7 +250,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		}
 
 		// Sample leading rows to locate the header row
-		sample, err := sheet.sample(40)
+		sample, err := sheet.sample(SheetSampleRows)
 		if err != nil {
 			return nil, fmt.Errorf("error reading sheet %s: %w", sheetName, err)
 		}
@@ -329,7 +329,7 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if len(sample) < 40 {
+		if len(sample) < SheetSampleRows {
 			sample = append(sample, cols)
 			continue
 		}
@@ -437,7 +437,7 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if len(sample) < 40 {
+		if len(sample) < SheetSampleRows {
 			sample = append(sample, cols)
 			continue
 		}
