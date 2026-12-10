@@ -49,6 +49,9 @@ type odtTextNode struct {
 type odtParagraph struct {
 	nodes     []odtTextNode
 	isHeading bool
+	// split: an earlier part of this paragraph went out as a segment of its own,
+	// see splitODTParagraph.
+	split bool
 }
 
 type odtCell struct {
@@ -104,6 +107,40 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 	var curRow odtRow
 	var curCell odtCell
 
+	// Text nested in a paragraph — a text box (draw:text-box) or the title and description
+	// of a frame (svg:title, svg:desc) — becomes a paragraph of its own. Glued to the outer
+	// text, a match could run across the boundary ("страницыПетров") and leave part of a
+	// name open, or a replacement could be spread over the wrong nodes.
+	type outerPara struct {
+		para  *odtParagraph
+		depth int
+	}
+	var outer []outerPara
+
+	emitParagraph := func() {
+		p := *curPara
+		if tblDepth > 0 && tcDepth > 0 {
+			curCell.paragraphs = append(curCell.paragraphs, p)
+		} else {
+			bType := odtBlockTypeParagraph
+			if p.isHeading {
+				bType = odtBlockTypeHeading
+			} else if tblDepth == 0 {
+				var sb strings.Builder
+				for _, n := range p.nodes {
+					sb.WriteString(n.text)
+				}
+				if isDocxHeadingText(strings.TrimSpace(sb.String())) {
+					bType = odtBlockTypeHeading
+				}
+			}
+			blocks = append(blocks, odtBlock{
+				blockType: bType,
+				paragraph: p,
+			})
+		}
+	}
+
 	for {
 		startOffset := dec.InputOffset()
 		tok, err := dec.Token()
@@ -138,10 +175,18 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 				}
 				tcDepth++
 			} else if (t.Name.Local == "p" || t.Name.Local == "h") && (t.Name.Space == "urn:oasis:names:tc:opendocument:xmlns:text:1.0" || strings.HasPrefix(t.Name.Space, "http") || t.Name.Space == "" || t.Name.Space == "text") {
-				if inParaDepth == 0 {
-					curPara = &odtParagraph{isHeading: (t.Name.Local == "h")}
+				if inParaDepth > 0 {
+					curPara = splitODTParagraph(curPara, emitParagraph)
+					outer = append(outer, outerPara{curPara, inParaDepth})
+					inParaDepth = 0
 				}
+				curPara = &odtParagraph{isHeading: (t.Name.Local == "h")}
 				inParaDepth++
+			} else if inParaDepth > 0 && authorText == 0 && isODFFrameText(t.Name) {
+				curPara = splitODTParagraph(curPara, emitParagraph)
+				outer = append(outer, outerPara{curPara, inParaDepth})
+				curPara = &odtParagraph{}
+				inParaDepth = 1
 			} else if inParaDepth > 0 && (t.Name.Local == "line-break" || t.Name.Local == "tab" || t.Name.Local == "s") {
 				textVal := "\n"
 				if t.Name.Local == "tab" {
@@ -181,28 +226,15 @@ func parseODTXML(data []byte) ([]odtBlock, error) {
 			if inParaDepth > 0 {
 				inParaDepth--
 				if inParaDepth == 0 && curPara != nil {
-					p := *curPara
-					if tblDepth > 0 && tcDepth > 0 {
-						curCell.paragraphs = append(curCell.paragraphs, p)
-					} else {
-						bType := odtBlockTypeParagraph
-						if p.isHeading {
-							bType = odtBlockTypeHeading
-						} else if tblDepth == 0 {
-							var sb strings.Builder
-							for _, n := range p.nodes {
-								sb.WriteString(n.text)
-							}
-							if isDocxHeadingText(strings.TrimSpace(sb.String())) {
-								bType = odtBlockTypeHeading
-							}
-						}
-						blocks = append(blocks, odtBlock{
-							blockType: bType,
-							paragraph: p,
-						})
+					// A paragraph whose text all went to earlier segments adds nothing.
+					if !curPara.split || len(curPara.nodes) > 0 {
+						emitParagraph()
 					}
 					curPara = nil
+					if n := len(outer); n > 0 {
+						curPara, inParaDepth = outer[n-1].para, outer[n-1].depth
+						outer = outer[:n-1]
+					}
 				}
 			} else if t.Name.Local == "table-header-rows" {
 				inHeaderRowsDepth--
@@ -784,4 +816,24 @@ func anonymizeODTParagraphs(paras []odtParagraph, personIdx *detector.PersonInde
 		}
 	}
 	return replacements
+}
+
+// isODFFrameText reports the text elements of a frame that are not paragraphs: its title
+// and description (alternative text).
+func isODFFrameText(name xml.Name) bool {
+	return (name.Local == "title" || name.Local == "desc") &&
+		(name.Space == "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" || name.Space == "svg")
+}
+
+// splitODTParagraph emits the text of p collected so far as a segment of its own, so that
+// text before and after a nested box or frame is not glued together ("Фото" + "Петров"),
+// and returns the paragraph that collects the rest.
+func splitODTParagraph(p *odtParagraph, emit func()) *odtParagraph {
+	if p == nil {
+		return nil
+	}
+	if len(p.nodes) > 0 {
+		emit()
+	}
+	return &odtParagraph{isHeading: p.isHeading, split: true}
 }

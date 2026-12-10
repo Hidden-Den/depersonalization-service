@@ -1,6 +1,6 @@
 # Деперсонализация ПД (152-ФЗ РФ)
 
-[![Версия v1.31.4](https://img.shields.io/badge/Версия-v1.31.4-065F46?style=flat-square)](https://github.com/Hidden-Den/depersonalization-service/releases/latest)
+[![Версия v1.31.5](https://img.shields.io/badge/Версия-v1.31.5-065F46?style=flat-square)](https://github.com/Hidden-Den/depersonalization-service/releases/latest)
 [![История изменений](https://img.shields.io/badge/Changelog-v1.31.4-1C1917?style=flat-square)](CHANGELOG.md)
 [![152-ФЗ / Приказ РКН № 140](https://img.shields.io/badge/152--ФЗ%20|%20Приказ%20РКН%20№%20140-Соответствие-065F46?style=flat-square)](#нормативная-база)
 [![Air-Gapped](https://img.shields.io/badge/Security-100%25%20Air--Gapped-1C1917?style=flat-square)](#ключевые-гарантии-и-возможности)

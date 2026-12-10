@@ -116,27 +116,12 @@ func DetectAndDecodeCSV(r io.Reader, explicitDelimiter rune) (io.Reader, rune, e
 	}
 
 	// Wrap in a buffered reader to auto-detect delimiter from decoded UTF-8 stream
-	finalBuf := bufio.NewReader(decodedReader)
+	finalBuf := bufio.NewReaderSize(decodedReader, csvDelimiterSampleBytes)
 
 	comma := explicitDelimiter
 	if comma == 0 {
-		comma = ','
-		peekDecoded, _ := finalBuf.Peek(2048)
-		if len(peekDecoded) > 0 {
-			peekStr := strings.TrimPrefix(string(peekDecoded), "\ufeff")
-			firstLine := peekStr
-			if idx := strings.IndexAny(peekStr, "\r\n"); idx != -1 {
-				firstLine = peekStr[:idx]
-			}
-			semiCount := strings.Count(firstLine, ";")
-			tabCount := strings.Count(firstLine, "\t")
-			commaCount := strings.Count(firstLine, ",")
-			if semiCount > commaCount && semiCount >= tabCount {
-				comma = ';'
-			} else if tabCount > commaCount && tabCount > semiCount {
-				comma = '\t'
-			}
-		}
+		peekDecoded, _ := finalBuf.Peek(csvDelimiterSampleBytes)
+		comma = detectCSVDelimiter(strings.TrimPrefix(string(peekDecoded), "\ufeff"), len(peekDecoded) == csvDelimiterSampleBytes)
 	}
 
 	return finalBuf, comma, nil
@@ -157,4 +142,91 @@ func NewEncodingAwareCSVReader(r io.Reader, explicitDelimiter rune) (*csv.Reader
 	csvReader.LazyQuotes = true
 
 	return csvReader, comma, nil
+}
+
+// csvDelimiterSampleBytes is how much decoded text detectCSVDelimiter looks at.
+const csvDelimiterSampleBytes = 16384
+
+// csvDelimiterSampleLines is how many non-empty lines detectCSVDelimiter looks at.
+const csvDelimiterSampleLines = 20
+
+// detectCSVDelimiter picks ';', '\t', '|' or ',' from the leading lines of a file: the candidate
+// that occurs the same number of times in the most lines. Looking at one line is not enough:
+// a report title above the table ("Отчёт за май") has no delimiter at all, and the whole file
+// would then be read as a single column and left as it is. Quoted text is not counted.
+// truncated says sample was cut short, so its last line is incomplete and is skipped.
+func detectCSVDelimiter(sample string, truncated bool) rune {
+	lines := strings.Split(strings.ReplaceAll(sample, "\r\n", "\n"), "\n")
+	if truncated && len(lines) > 1 {
+		lines = lines[:len(lines)-1]
+	}
+	counts, open := countCSVDelimiters(lines, true)
+	if open {
+		// A quote that never closes is a stray one ("Отчёт по "Ромашке"), not a field that
+		// spans the rest of the sample: count again without quoting.
+		counts, _ = countCSVDelimiters(lines, false)
+	}
+
+	best, bestLines, bestMode := ',', 0, 0
+	for i, c := range csvDelimiterCandidates {
+		freq := make(map[int]int)
+		for _, k := range counts[i] {
+			if k > 0 {
+				freq[k]++
+			}
+		}
+		mode, hits := 0, 0
+		for k, f := range freq {
+			if f > hits || (f == hits && k > mode) {
+				mode, hits = k, f
+			}
+		}
+		if hits > bestLines || (hits == bestLines && hits > 0 && mode > bestMode) {
+			best, bestLines, bestMode = c, hits, mode
+		}
+	}
+	return best
+}
+
+// csvDelimiterCandidates are the delimiters detectCSVDelimiter chooses from, in order of preference.
+var csvDelimiterCandidates = []rune{';', '\t', '|', ','}
+
+// countCSVDelimiters counts each candidate delimiter in up to csvDelimiterSampleLines non-empty
+// records of lines. With quoting, delimiters inside quoted text are skipped and a quoted field
+// may span lines; open reports a quote still open at the end.
+func countCSVDelimiters(lines []string, quoting bool) (counts [][]int, open bool) {
+	counts = make([][]int, len(csvDelimiterCandidates))
+	n := 0
+	inQuotes := false
+	for _, line := range lines {
+		if n >= csvDelimiterSampleLines {
+			break
+		}
+		if !inQuotes && strings.TrimSpace(strings.ReplaceAll(line, "\r", "")) == "" {
+			continue
+		}
+		lineCounts := make([]int, len(csvDelimiterCandidates))
+		for _, r := range line {
+			if quoting && r == '"' {
+				inQuotes = !inQuotes
+				continue
+			}
+			if inQuotes {
+				continue
+			}
+			for i, c := range csvDelimiterCandidates {
+				if r == c {
+					lineCounts[i]++
+				}
+			}
+		}
+		if inQuotes {
+			continue // the record goes on in the next line
+		}
+		for i := range csvDelimiterCandidates {
+			counts[i] = append(counts[i], lineCounts[i])
+		}
+		n++
+	}
+	return counts, inQuotes
 }

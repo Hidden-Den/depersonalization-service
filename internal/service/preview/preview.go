@@ -419,6 +419,7 @@ func (s *PreviewService) getXLSXRowsForSheet(ctx context.Context, path string, s
 	// analyzed in parallel, so deep pages of a free-text column open quickly.
 	var warm *formats.FreeTextBatch
 	warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+	warmLeadingRows(ts, sample[:min(bounds.DataStartIdx, len(sample))], personIdx)
 
 	rowsIter, err := xl.Rows(sheetName)
 	if err != nil {
@@ -595,6 +596,8 @@ func (s *PreviewService) getCSVRows(ctx context.Context, path string, stat os.Fi
 
 	var warm *formats.FreeTextBatch
 	warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+	// The CSV writer handles these rows before it builds the person index.
+	warmLeadingRows(ts, sample[:min(bounds.DataStartIdx, len(sample))], nil)
 
 	targetSkip := bounds.DataStartIdx + offset
 	currentIdx := 0
@@ -666,7 +669,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 	resolvedColTypes []formats.ColumnType,
 	disabledCols, freeTextCols []int,
 	exclusions map[int]map[string]bool,
-	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+	streamFn func(onHeader formats.SheetHeaderFunc, onRow func(row []string) error) error,
 ) (*detector.PersonIndex, error) {
 	disabledMap := make(map[int]bool, len(disabledCols))
 	for _, col := range disabledCols {
@@ -683,7 +686,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 		return s.getOrBuildPersonIndex(ctx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
 			idx := detector.NewPersonIndex()
 			err := streamFn(
-				func(headers []string, sampleData [][]string) error {
+				func(headers []string, sampleData, _ [][]string) error {
 					return nil
 				},
 				func(row []string) error {
@@ -706,7 +709,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 		personIdx *detector.PersonIndex
 	)
 	err := streamFn(
-		func(headers []string, sampleData [][]string) error {
+		func(headers []string, sampleData, _ [][]string) error {
 			colTypes = formats.ResolveColumnTypesWithSamples(headers, sampleData, nil)
 			applyFreeTextModes(sheetName, colTypes, freeTextCols)
 			if formats.SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, nil) {
@@ -733,7 +736,7 @@ func (s *PreviewService) buildFullSheetPersonIndex(
 func (s *PreviewService) getXLSRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	handler := formats.NewXLSHandler(nil)
 	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
-		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
 		})
 }
@@ -741,7 +744,7 @@ func (s *PreviewService) getXLSRowsForSheet(ctx context.Context, path string, st
 func (s *PreviewService) getXLSBRowsForSheet(ctx context.Context, path string, stat os.FileInfo, targetSheet string, offset, limit int, salt string, disabledCols, freeTextCols []int, exclusions map[int]map[string]bool) ([]domain.PreviewRow, error) {
 	handler := formats.NewXLSBHandler(nil)
 	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
-		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, targetSheet, onHeader, onRow)
 		})
 }
@@ -755,9 +758,18 @@ func (s *PreviewService) getODSRowsForSheet(ctx context.Context, path string, st
 
 	handler := formats.NewODSHandler(nil)
 	return s.getStreamedSheetRows(ctx, path, stat, targetSheet, offset, limit, salt, disabledCols, freeTextCols, exclusions,
-		func(onHeader func([]string, [][]string) error, onRow func([]string) error) error {
+		func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, f, stat.Size(), targetSheet, onHeader, onRow)
 		})
+}
+
+// warmLeadingRows hands the rows above the data (title, header) to the token session the way a
+// processed file does (formats.AnonymizeLeadingRow), so that token numbers in the preview match
+// the file. The preview does not show these rows; the sample itself is left unchanged.
+func warmLeadingRows(ts *anonymizer.TokenSession, leading [][]string, idx *detector.PersonIndex) {
+	for _, row := range leading {
+		formats.AnonymizeLeadingRow(ts, append([]string(nil), row...), nil, idx)
+	}
 }
 
 // errPreviewPageFull stops a sheet stream once the requested page is filled.
@@ -777,7 +789,7 @@ func (s *PreviewService) getStreamedSheetRows(
 	salt string,
 	disabledCols, freeTextCols []int,
 	exclusions map[int]map[string]bool,
-	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+	streamFn func(onHeader formats.SheetHeaderFunc, onRow func(row []string) error) error,
 ) ([]domain.PreviewRow, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -812,7 +824,7 @@ func (s *PreviewService) getStreamedSheetRows(
 	)
 	dataIdx := 0
 	err = streamFn(
-		func(h []string, sampleData [][]string) error {
+		func(h []string, sampleData, leading [][]string) error {
 			headers = h
 			if len(resolvedColTypes) > 0 {
 				colTypes = make([]formats.ColumnType, len(resolvedColTypes))
@@ -822,6 +834,7 @@ func (s *PreviewService) getStreamedSheetRows(
 			}
 			applyFreeTextModes(sheetName, colTypes, freeTextCols)
 			warm, personIdx = formats.NewFreeTextBatch(colTypes, disabledMap, personIdx)
+			warmLeadingRows(ts, leading, personIdx)
 			return nil
 		},
 		func(cols []string) error {
@@ -924,14 +937,14 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		ct[col0] = formats.ColFreeText
 		return ct
 	}
-	indexViaStream := func(resolvedSheet string, streamFn func(onHeader func([]string, [][]string) error, onRow func([]string) error) error) (*detector.PersonIndex, error) {
+	indexViaStream := func(resolvedSheet string, streamFn func(onHeader formats.SheetHeaderFunc, onRow func([]string) error) error) (*detector.PersonIndex, error) {
 		if cachedCols, ok := formats.GetCachedSheetColumnTypes(path, resolvedSheet); ok && len(cachedCols) > 0 {
 			colTypes := forceFreeTextCol(cachedCols)
 			key := makePersonIndexCacheKey(path, stat, resolvedSheet, nil, colTypes)
 			return s.getOrBuildPersonIndex(ctx, key, func(ctx context.Context) (*detector.PersonIndex, error) {
 				idx := detector.NewPersonIndex()
 				err := streamFn(
-					func(headers []string, sampleData [][]string) error { return nil },
+					func(headers []string, sampleData, _ [][]string) error { return nil },
 					func(row []string) error {
 						if ctx != nil && ctx.Err() != nil {
 							return ctx.Err()
@@ -950,7 +963,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		idx := detector.NewPersonIndex()
 		var colTypes []formats.ColumnType
 		if err := streamFn(
-			func(headers []string, sampleData [][]string) error {
+			func(headers []string, sampleData, _ [][]string) error {
 				colTypes = forceFreeTextCol(formats.ResolveColumnTypesWithSamples(headers, sampleData, nil))
 				return nil
 			},
@@ -1026,7 +1039,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		err = scanXLSXColumn(ctx, path, resolvedSheet, colIndex, nil, nil, countCell)
 	case ".xls":
 		hXLS := formats.NewXLSHandler(nil)
-		personIdx, err = indexViaStream(sheetName, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		personIdx, err = indexViaStream(sheetName, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return hXLS.ForEachSheetDataRow(ctx, path, sheetName, oh, or)
 		})
 		if err != nil {
@@ -1035,7 +1048,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		err = hXLS.ForEachColumnValue(ctx, path, sheetName, colIndex, countCell)
 	case ".xlsb":
 		hXLSB := formats.NewXLSBHandler(nil)
-		personIdx, err = indexViaStream(sheetName, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		personIdx, err = indexViaStream(sheetName, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return hXLSB.ForEachSheetDataRow(ctx, path, sheetName, oh, or)
 		})
 		if err != nil {
@@ -1049,7 +1062,7 @@ func (s *PreviewService) GetFreeTextCategories(ctx context.Context, path, sheetN
 		}
 		defer f.Close()
 		hODS := formats.NewODSHandler(nil)
-		personIdx, err = indexViaStream(sheetName, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		personIdx, err = indexViaStream(sheetName, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return hODS.ForEachSheetDataRow(ctx, f, stat.Size(), sheetName, oh, or)
 		})
 		if err != nil {

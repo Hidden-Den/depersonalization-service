@@ -73,7 +73,7 @@ func streamODSSheetRows(
 	r io.ReaderAt,
 	size int64,
 	sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row *odsRow, values []string) error,
 ) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -97,7 +97,7 @@ func streamODSSheetRows(
 			if dataStart < len(sample) {
 				sampleData = sample[dataStart:]
 			}
-			if err := onHeader(headers, sampleData); err != nil {
+			if err := onHeader(headers, sampleData, sample[:min(dataStart, len(sample))]); err != nil {
 				return err
 			}
 		}
@@ -196,7 +196,7 @@ func (h *ODSHandler) ForEachSheetDataRow(
 	r io.ReaderAt,
 	size int64,
 	sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row []string) error,
 ) error {
 	var rowFn func(*odsRow, []string) error
@@ -216,6 +216,22 @@ type odsSheetPlan struct {
 	exclusions     map[int]map[string]bool
 	personIdx      *detector.PersonIndex
 	batch          *FreeTextBatch
+}
+
+// leading returns the plan for a row above the data (title or header): every cell is
+// searched as free text, see AnonymizeLeadingRow.
+func (p *odsSheetPlan) leading(row *odsRow) *odsSheetPlan {
+	width := 0
+	for _, c := range row.cells {
+		if c.colIdx >= width && strings.TrimSpace(c.fullText) != "" {
+			width = c.colIdx + 1
+		}
+	}
+	types := make([]ColumnType, width)
+	for i := range types {
+		types[i] = ColFreeText
+	}
+	return &odsSheetPlan{headerRowIndex: p.headerRowIndex, colTypes: types, personIdx: p.personIdx}
 }
 
 // rowCells returns the row values the free-text batch needs, or nil when the
