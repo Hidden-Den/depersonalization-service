@@ -73,7 +73,7 @@ func streamODSSheetRows(
 	r io.ReaderAt,
 	size int64,
 	sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row *odsRow, values []string) error,
 ) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -97,7 +97,7 @@ func streamODSSheetRows(
 			if dataStart < len(sample) {
 				sampleData = sample[dataStart:]
 			}
-			if err := onHeader(headers, sampleData); err != nil {
+			if err := onHeader(headers, sampleData, sample[:min(dataStart, len(sample))]); err != nil {
 				return err
 			}
 		}
@@ -196,7 +196,7 @@ func (h *ODSHandler) ForEachSheetDataRow(
 	r io.ReaderAt,
 	size int64,
 	sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row []string) error,
 ) error {
 	var rowFn func(*odsRow, []string) error

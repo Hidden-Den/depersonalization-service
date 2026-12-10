@@ -160,8 +160,42 @@ func detectCSVDelimiter(sample string, truncated bool) rune {
 	if truncated && len(lines) > 1 {
 		lines = lines[:len(lines)-1]
 	}
-	candidates := []rune{';', '\t', '|', ','}
-	counts := make([][]int, len(candidates))
+	counts, open := countCSVDelimiters(lines, true)
+	if open {
+		// A quote that never closes is a stray one ("Отчёт по "Ромашке"), not a field that
+		// spans the rest of the sample: count again without quoting.
+		counts, _ = countCSVDelimiters(lines, false)
+	}
+
+	best, bestLines, bestMode := ',', 0, 0
+	for i, c := range csvDelimiterCandidates {
+		freq := make(map[int]int)
+		for _, k := range counts[i] {
+			if k > 0 {
+				freq[k]++
+			}
+		}
+		mode, hits := 0, 0
+		for k, f := range freq {
+			if f > hits || (f == hits && k > mode) {
+				mode, hits = k, f
+			}
+		}
+		if hits > bestLines || (hits == bestLines && hits > 0 && mode > bestMode) {
+			best, bestLines, bestMode = c, hits, mode
+		}
+	}
+	return best
+}
+
+// csvDelimiterCandidates are the delimiters detectCSVDelimiter chooses from, in order of preference.
+var csvDelimiterCandidates = []rune{';', '\t', '|', ','}
+
+// countCSVDelimiters counts each candidate delimiter in up to csvDelimiterSampleLines non-empty
+// records of lines. With quoting, delimiters inside quoted text are skipped and a quoted field
+// may span lines; open reports a quote still open at the end.
+func countCSVDelimiters(lines []string, quoting bool) (counts [][]int, open bool) {
+	counts = make([][]int, len(csvDelimiterCandidates))
 	n := 0
 	inQuotes := false
 	for _, line := range lines {
@@ -171,17 +205,16 @@ func detectCSVDelimiter(sample string, truncated bool) rune {
 		if !inQuotes && strings.TrimSpace(strings.ReplaceAll(line, "\r", "")) == "" {
 			continue
 		}
-		// A quoted field may span lines: its delimiters belong to the field, not the table.
-		lineCounts := make([]int, len(candidates))
+		lineCounts := make([]int, len(csvDelimiterCandidates))
 		for _, r := range line {
-			if r == '"' {
+			if quoting && r == '"' {
 				inQuotes = !inQuotes
 				continue
 			}
 			if inQuotes {
 				continue
 			}
-			for i, c := range candidates {
+			for i, c := range csvDelimiterCandidates {
 				if r == c {
 					lineCounts[i]++
 				}
@@ -190,29 +223,10 @@ func detectCSVDelimiter(sample string, truncated bool) rune {
 		if inQuotes {
 			continue // the record goes on in the next line
 		}
-		for i := range candidates {
+		for i := range csvDelimiterCandidates {
 			counts[i] = append(counts[i], lineCounts[i])
 		}
 		n++
 	}
-
-	best, bestLines, bestMode := ',', 0, 0
-	for i, c := range candidates {
-		freq := make(map[int]int)
-		for _, k := range counts[i] {
-			if k > 0 {
-				freq[k]++
-			}
-		}
-		mode, lines := 0, 0
-		for k, f := range freq {
-			if f > lines || (f == lines && k > mode) {
-				mode, lines = k, f
-			}
-		}
-		if lines > bestLines || (lines == bestLines && lines > 0 && mode > bestMode) {
-			best, bestLines, bestMode = c, lines, mode
-		}
-	}
-	return best
+	return counts, inQuotes
 }

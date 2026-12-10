@@ -439,7 +439,7 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 func (h *XLSHandler) ForEachSheetDataRow(
 	ctx context.Context,
 	path, sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row []string) error,
 ) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -507,7 +507,7 @@ func (h *XLSHandler) ForEachSheetDataRow(
 		sampleData = sample[bounds.DataStartIdx:]
 	}
 	if onHeader != nil {
-		if err := onHeader(headers, sampleData); err != nil {
+		if err := onHeader(headers, sampleData, sample[:min(bounds.DataStartIdx, len(sample))]); err != nil {
 			return err
 		}
 	}

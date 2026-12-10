@@ -32,12 +32,17 @@ func ResolveSheetColumnTypes(
 
 var errStopSheetTypeScan = errors.New("stop sheet type scan")
 
+// SheetHeaderFunc receives the header block of a streamed sheet: the column headers, the data
+// rows of the leading sample, and the rows above the data (title, header) that a processed file
+// searches as free text (see AnonymizeLeadingRow).
+type SheetHeaderFunc func(headers []string, sampleData, leading [][]string) error
+
 // ResolveSheetTypesViaStream resolves and caches column types for stream-based formats (XLS, XLSB, ODS).
 func ResolveSheetTypesViaStream(
 	ctx context.Context,
 	path, sheetName string,
 	sampleRows [][]string,
-	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+	streamFn func(onHeader SheetHeaderFunc, onRow func(row []string) error) error,
 ) ([]ColumnType, error) {
 	if cached, ok := GetCachedSheetColumnTypes(path, sheetName); ok {
 		return cached, nil
@@ -68,7 +73,7 @@ func ResolveSheetTypesViaStream(
 func ResolveSheetTypesFromStream(
 	ctx context.Context,
 	path, sheetName string,
-	streamFn func(onHeader func(headers []string, sampleData [][]string) error, onRow func(row []string) error) error,
+	streamFn func(onHeader SheetHeaderFunc, onRow func(row []string) error) error,
 ) ([]ColumnType, error) {
 	if cached, ok := GetCachedSheetColumnTypes(path, sheetName); ok {
 		return cached, nil
@@ -78,7 +83,7 @@ func ResolveSheetTypesFromStream(
 		sampleData [][]string
 		got        bool
 	)
-	err := streamFn(func(h []string, sd [][]string) error {
+	err := streamFn(func(h []string, sd, _ [][]string) error {
 		headers, sampleData, got = h, sd, true
 		return errStopSheetTypeScan
 	}, nil)

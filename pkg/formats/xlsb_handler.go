@@ -374,7 +374,7 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 func (h *XLSBHandler) ForEachSheetDataRow(
 	ctx context.Context,
 	path, sheetName string,
-	onHeader func(headers []string, sampleData [][]string) error,
+	onHeader SheetHeaderFunc,
 	onRow func(row []string) error,
 ) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -428,7 +428,7 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 		}
 		boundsResolved = true
 		if onHeader != nil {
-			return onHeader(headers, sampleData)
+			return onHeader(headers, sampleData, sample[:min(dataStartIdx, len(sample))])
 		}
 		return nil
 	}

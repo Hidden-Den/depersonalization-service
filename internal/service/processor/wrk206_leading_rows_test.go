@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"dep_service/internal/domain"
+	"dep_service/internal/service/preview"
 	"dep_service/internal/service/restorer"
 )
 
@@ -115,5 +117,72 @@ func TestWRK206LeadingRowsAreAnonymized(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The preview does not show rows above the data, but the file numbers their tokens first:
+// the preview must number the data rows the same way the saved file does.
+func TestWRK206PreviewTokensMatchFile(t *testing.T) {
+	rows := [][]string{
+		{"Ответственный: Сидоров Пётр Алексеевич, sidorov@mail.ru"},
+		{"ФИО", "Email", "Комментарий"},
+	}
+	people := []string{"Иванов Иван Иванович", "Петров Пётр Петрович", "Смирнова Анна Сергеевна"}
+	for i, p := range people {
+		rows = append(rows, []string{p, fmt.Sprintf("user%d@mail.ru", i), "звонил Сидоров Пётр Алексеевич"})
+	}
+	csvBuild := func(t *testing.T, dir string, rows [][]string) string {
+		var sb strings.Builder
+		for _, r := range rows {
+			sb.WriteString(strings.Join(r, ";") + "\n")
+		}
+		p := filepath.Join(dir, "in.csv")
+		if err := os.WriteFile(p, []byte(sb.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cases := []struct {
+		name, sheet, outExt string
+		build               func(t *testing.T, dir string, rows [][]string) string
+	}{
+		{"csv", "", ".csv", csvBuild},
+		{"xlsx", "Sheet1", ".xlsx", buildWRK192XLSX},
+		{"xls", "Sheet1", ".xlsx", buildWRK192XLS},
+		{"xlsb", "Sheet1", ".xlsx", buildWRK192XLSB},
+		{"ods", "Sheet1", ".ods", buildWRK192ODS},
+	}
+	prev := preview.New()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			in := tc.build(t, dir, rows)
+			modes := map[string]map[int]string{tc.sheet: {3: "free_text"}}
+			got, err := prev.GetSheetRowsWithOptions(context.Background(), in, tc.sheet, 0, 10, "wrk206p", domain.PreviewOptions{FreeTextCols: []int{3}})
+			if err != nil {
+				t.Fatalf("preview: %v", err)
+			}
+			out := filepath.Join(dir, "out"+tc.outExt)
+			res, err := New(nil).Process(context.Background(), domain.ProcessOptions{
+				InputPath: in, OutputPath: out, Salt: "wrk206p", ColumnModesBySheet: modes,
+			}, nil)
+			if err != nil {
+				t.Fatalf("process: %v", err)
+			}
+			saved, err := preview.New().GetSheetRowsWithOptions(context.Background(), res.OutputPath, tc.sheet, 0, 10, "wrk206p", domain.PreviewOptions{})
+			if err != nil {
+				t.Fatalf("read back: %v", err)
+			}
+			if len(got) != len(people) || len(saved) != len(people) {
+				t.Fatalf("rows: preview %d, saved %d, want %d", len(got), len(saved), len(people))
+			}
+			for i := range people {
+				for c := 0; c < 3; c++ {
+					if got[i].After[c] != saved[i].Before[c] {
+						t.Errorf("row %d col %d: preview %q, file %q", i, c, got[i].After[c], saved[i].Before[c])
+					}
+				}
+			}
+		})
 	}
 }

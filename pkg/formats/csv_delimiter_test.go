@@ -17,6 +17,7 @@ func TestDetectCSVDelimiter(t *testing.T) {
 		{"comma", "name,email\nIvanov,a@b.ru\n", ','},
 		{"comma with quoted semicolons", "name,comment\nIvanov,\"a;b;c\"\nPetrov,\"d;e;f\"\n", ','},
 		{"quoted field over two lines", "a;b\n1;\"x,\ny,z\"\n2;w\n", ';'},
+		{"stray quote in the title", "Отчёт по \"Ромашке за май\nФИО;Email\nИванов;a@b.ru\nПетров;c@d.ru\n", ';'},
 		{"crlf", "Отчёт\r\nФИО;Email\r\nИванов;a@b.ru\r\n", ';'},
 		{"no delimiter", "одна колонка\nещё строка\n", ','},
 		{"empty", "", ','},

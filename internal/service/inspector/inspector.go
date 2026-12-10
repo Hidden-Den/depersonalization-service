@@ -719,7 +719,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, file, stat.Size(), s.Name, oh, or)
 		})
 		if err != nil {
@@ -774,7 +774,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {
@@ -829,7 +829,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 			return nil, ctx.Err()
 		}
 		sampleRows := samples[s.Name]
-		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh func([]string, [][]string) error, or func([]string) error) error {
+		colTypes, err := formats.ResolveSheetTypesViaStream(ctx, path, s.Name, sampleRows, func(oh formats.SheetHeaderFunc, or func([]string) error) error {
 			return handler.ForEachSheetDataRow(ctx, path, s.Name, oh, or)
 		})
 		if err != nil {
