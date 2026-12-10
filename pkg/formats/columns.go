@@ -1147,7 +1147,7 @@ func detectColumnType(header string, samples []string, scan *sampleScan) ColumnT
 
 // ResolveColumnTypesWithSamples determines ColumnTypes considering headers, sample rows, and options overrides.
 func ResolveColumnTypesWithSamples(headers []string, sampleRows [][]string, options map[string]interface{}) []ColumnType {
-	colTypes, _ := ResolveColumnTypesAndHints(headers, sampleRows, options)
+	colTypes, _ := resolveColumnTypes(headers, sampleRows, options, false)
 	return colTypes
 }
 
@@ -1155,6 +1155,12 @@ func ResolveColumnTypesWithSamples(headers []string, sampleRows [][]string, opti
 // hint for every column left ColUnknown whose sample cells hold PII (see ColumnTextHint).
 // Columns are checked in parallel; a column typed by the user through options gets no hint.
 func ResolveColumnTypesAndHints(headers []string, sampleRows [][]string, options map[string]interface{}) ([]ColumnType, []ColumnTextHint) {
+	return resolveColumnTypes(headers, sampleRows, options, true)
+}
+
+// resolveColumnTypes types the columns in parallel; withHints adds the free-text hints,
+// which cost a detector pass over open-text columns and are needed only when a file is opened.
+func resolveColumnTypes(headers []string, sampleRows [][]string, options map[string]interface{}, withHints bool) ([]ColumnType, []ColumnTextHint) {
 	colTypes := make([]ColumnType, len(headers))
 	hints := make([]*ColumnTextHint, len(headers))
 
@@ -1187,7 +1193,7 @@ func ResolveColumnTypesAndHints(headers []string, sampleRows [][]string, options
 		samples := columnSamples(sampleRows, i)
 		scan := newSampleScan(samples)
 		colTypes[i] = detectColumnType(h, samples, scan)
-		if colTypes[i] == ColUnknown && len(samples) > 0 {
+		if withHints && colTypes[i] == ColUnknown && len(samples) > 0 {
 			if hint, ok := scan.textHint(); ok {
 				hint.ColumnIndex = i + 1
 				hints[i] = &hint
