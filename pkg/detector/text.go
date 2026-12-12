@@ -759,6 +759,7 @@ func findScoredCandidates(text string, disabled map[string]bool, collectSignals 
 	// 6.3. A grade written after its label («грейд 15»). Grades are always personal data
 	// (WRK-211); without the label a number is not a grade.
 	addRegexMatches(ReGradePrefixed, 1, EntityGrade, nil, ruleScoreSpec{base: 0.90, ruleSig: "rule:grade_prefixed"})
+	addRegexMatches(ReGradeBeforeLabel, 1, EntityGrade, nil, ruleScoreSpec{base: 0.90, ruleSig: "rule:grade_prefixed"})
 
 	// 6.4. Numbers written after the name of their document, check digits or not (M18).
 	labeledSpec := ruleScoreSpec{base: 0.88, ruleSig: "rule:labeled_doc"}
