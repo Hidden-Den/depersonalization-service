@@ -35,6 +35,8 @@ export interface SheetInfo {
   entities: EntityInfo[];
   previewRows: PreviewRow[];
   textHints?: ColumnTextHint[];
+  /** 1-based columns empty in the whole 5000-row sample: they are checked on save. */
+  unsampledColumns?: number[];
 }
 
 export interface DocxTextSnippet {
@@ -103,6 +105,7 @@ export interface FileInfo {
   pageCount: number;
   entities: EntityInfo[];
   textHints?: ColumnTextHint[];
+  unsampledColumns?: number[];
   headers: string[];
   previewRows: PreviewRow[];
   sheets?: SheetInfo[];
