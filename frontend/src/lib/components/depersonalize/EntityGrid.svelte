@@ -35,7 +35,9 @@
   });
 
   // Columns empty in all the rows the types are found from: checked only when the file is saved.
-  // A column the user already gave a mode (text search, off, hide) is settled.
+  // A column the user already gave a mode (text search, off, hide) is settled. A column with no
+  // header is left out: a trailing delimiter in CSV exports makes one in every long file (the
+  // save still checks it).
   const unsampledNames = $derived.by<string[]>(() => {
     const info = appState.currentFileInfo;
     if (!info) return [];
@@ -45,10 +47,9 @@
         : info.unsampledColumns;
     return (cols ?? [])
       .filter((c) => tableState.getColumnMode(activeSheetName, c) === 'auto')
-      .map((c) => {
-        const h = headers[c - 1]?.trim();
-        return h ? `«${h}»` : `столбец ${c}`;
-      });
+      .map((c) => headers[c - 1]?.trim() ?? '')
+      .filter((h) => h !== '')
+      .map((h) => `«${h}»`);
   });
 
   const unsampledNote = $derived(
