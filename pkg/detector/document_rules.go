@@ -5,17 +5,30 @@ import (
 	"strings"
 )
 
+// reGradeOrdinalWord is an ordinal from first to thirty written out, in any case and gender:
+// «восьмой», «третьего», «двадцать первом».
+const reGradeOrdinalWord = `(?i:(?:двадцать|тридцать)[ \t]+)?(?i:(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят|одиннадцат|двенадцат|тринадцат|четырнадцат|пятнадцат|шестнадцат|семнадцат|восемнадцат|девятнадцат|двадцат|тридцат)(?:ьего|ьему|ьим|ьем|ья|ье|ый|ой|ий|ая|ое|ого|ому|ым|ом))`
+
 var reCanonicalRoman = regexp.MustCompile(`^(?:C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$`)
 
 // OMS policy and non-passport identity document (ID_DOC) regular expressions (M8).
 var (
 	// ReGradePrefixed matches a grade written after the word «грейд» (or «grade»), with
-	// «должности» allowed between: «грейд 15», «грейд: G7», «грейд должности — 12+». Only the
-	// value is captured. «Грейдер» (a road grader) and a lowercase word after the label
-	// («грейд от 12 до 15») do not match; a four-digit year does not fit two digits.
+	// «должности» allowed between: «грейд 15», «грейд: G7», «грейд должности — 12+», «грейд
+	// восьмой». Only the value is captured. «Грейдер» (a road grader) and a lowercase word after
+	// the label («грейд от 12 до 15») do not match; a four-digit year does not fit two digits.
 	ReGradePrefixed = regexp.MustCompile(
 		`(?i:(?:^|[^\p{L}\p{N}_])(?:грейд(?:а|у|ом|е|ы|ов|ами|ах)?|grade)(?:\s+должност\p{L}*)?)` +
-			`[ \t]*[:№\-–—]?[ \t]*((?:\p{Lu}{1,2}-?)?\d{1,2}\+?)(?:[^\p{L}\p{N}_]|$)`,
+			`[ \t]*[:№\-–—]?[ \t]*((?:\p{Lu}{1,2}-?)?\d{1,2}\+?|` + reGradeOrdinalWord + `)(?:[^\p{L}\p{N}_]|$)`,
+	)
+
+	// ReGradeBeforeLabel matches a grade written before the word «грейд» in the singular:
+	// «8 грейд», «8-й грейд», «восьмой грейд», «специалист 12 грейда», «на двадцать первом
+	// грейде». Only the number or ordinal is captured. The plural («3 грейда» is taken as a grade
+	// too; «15 грейдов», «грейды») and «грейдер» do not match.
+	ReGradeBeforeLabel = regexp.MustCompile(
+		`(?:^|[^\p{L}\p{N}_.,])(\d{1,2}(?i:-?(?:ый|ой|ий|й|ого|го|ому|му|ым|ом|м))?|` + reGradeOrdinalWord + `)` +
+			`[ \t]+(?i:грейд(?:а|у|ом|е)?)(?:[^\p{L}\p{N}_]|$)`,
 	)
 
 	// ReOMSPrefixed matches a 16-digit unified OMS policy number in any horizontal grouping

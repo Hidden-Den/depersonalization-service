@@ -64,6 +64,9 @@ func (p *textPrefilter) mayMatch(re *regexp.Regexp, entityType EntityType) bool 
 		return containsAny(p.lower, turkicCues)
 	case ReAddressPrefixed:
 		return containsAny(p.lower, addressPrefixCues)
+	case ReGradePrefixed, ReGradeBeforeLabel:
+		// A grade may be written out («восьмой грейд»), so the label is the cue, not a digit.
+		return strings.Contains(p.lower, "грейд") || strings.Contains(p.lower, "grade")
 	case ReAddressPostal:
 		return p.hasDigit
 	case ReAddressStreet:
@@ -72,7 +75,7 @@ func (p *textPrefilter) mayMatch(re *regexp.Regexp, entityType EntityType) bool 
 	}
 	switch entityType {
 	case EntityCard, EntitySNILS, EntityPhone, EntityINN, EntityOGRNIP,
-		EntityPassport, EntityOMS, EntityIDDoc, EntityDate, EntityGrade:
+		EntityPassport, EntityOMS, EntityIDDoc, EntityDate:
 		return p.hasDigit
 	}
 	return true
