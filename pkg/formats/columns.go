@@ -79,7 +79,7 @@ func isNonPerson(h string) bool {
 		"систем", "объект", "тип", "вид", "категор", "статус",
 		"код", "номер", "id", "файла", "документ", "сервер",
 		"папк", "учетн", "обособлен", "узел", "маркер",
-		"семейств", "уровен", "количеств", "число",
+		"семейств", "уровен", "количеств", "число", "состояни",
 		"company", "organization", "organisation", "department",
 		"position", "status", "category", "system", "device",
 	}
@@ -88,7 +88,7 @@ func isNonPerson(h string) bool {
 			return true
 		}
 	}
-	return hasWord(h, "type") || hasWord(h, "code") || hasWord(h, "number")
+	return hasWord(h, "type") || hasWord(h, "code") || hasWord(h, "number") || hasWord(h, "state")
 }
 
 func hasWord(s, word string) bool {
