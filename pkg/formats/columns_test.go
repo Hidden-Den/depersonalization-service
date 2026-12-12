@@ -60,6 +60,8 @@ func TestDetectColumnType_ExclusionsAndNewTypes(t *testing.T) {
 		expected ColumnType
 	}{
 		{"Имя штатной единицы", ColUnknown},
+		{"Состояние сотрудника", ColUnknown}, // «Уволен», «Ежегодный отпуск»: a status, not a person
+		{"Employee state", ColUnknown},
 		{"Имя штатной единицы руководителя", ColUnknown},
 		{"Структурное подразделение - системное имя", ColUnknown},
 		{"Наименование должности", ColUnknown},

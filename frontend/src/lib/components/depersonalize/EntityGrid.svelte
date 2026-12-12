@@ -34,29 +34,21 @@
     return (hints?.length ?? 0) > 0;
   });
 
-  // Columns empty in all the rows the types are found from: checked only when the file is saved.
-  // A column the user already gave a mode (text search, off, hide) is settled. A column with no
-  // header is left out: a trailing delimiter in CSV exports makes one in every long file (the
-  // save still checks it).
-  const unsampledNames = $derived.by<string[]>(() => {
+  // Columns empty in all the rows the types are found from are checked only when the file is
+  // saved, so a file with nothing found must not be called free of PII. The columns are not named
+  // here: the save names them if it finds PII. A column the user already gave a mode is settled;
+  // a column with no header (a trailing CSV delimiter) does not count.
+  const hasUnsampled = $derived.by<boolean>(() => {
     const info = appState.currentFileInfo;
-    if (!info) return [];
+    if (!info) return false;
     const cols =
       info.sheets && info.sheets.length > 0
         ? info.sheets[tableState.activeSheetIndex]?.unsampledColumns
         : info.unsampledColumns;
     return (cols ?? [])
       .filter((c) => tableState.getColumnMode(activeSheetName, c) === 'auto')
-      .map((c) => headers[c - 1]?.trim() ?? '')
-      .filter((h) => h !== '')
-      .map((h) => `«${h}»`);
+      .some((c) => (headers[c - 1]?.trim() ?? '') !== '');
   });
-
-  const unsampledNote = $derived(
-    unsampledNames.length === 1
-      ? `Столбец ${unsampledNames[0]} пуст в первых 5000 строках — его проверим при сохранении и предупредим, если в нём найдутся ПДн.`
-      : `Столбцы ${unsampledNames.join(', ')} пусты в первых 5000 строках — их проверим при сохранении и предупредим, если в них найдутся ПДн.`
-  );
 
   const headers = $derived.by<string[]>(() => {
     const info = appState.currentFileInfo;
@@ -138,25 +130,19 @@
           </div>
         </div>
       </div>
-    {:else if displayEntities.length === 0 && unsampledNames.length > 0}
-      <div id="unsampled-card" class="bg-white border border-[#E8E7E3] rounded-lg p-5 text-xs text-[#78716C] flex items-center space-x-3 shadow-2xs">
-        <div class="w-7 h-7 rounded-full bg-stone-50 border border-[#E8E7E3] flex items-center justify-center text-stone-500 shrink-0">
-          <Icon name="clock" class="w-4 h-4" strokeWidth={2} />
-        </div>
-        <div>
-          <div class="font-semibold text-[#1C1917] text-sm">В первых 5000 строках персональных данных не найдено</div>
-          <div class="text-xs text-[#78716C] mt-0.5 leading-relaxed">{unsampledNote}</div>
-        </div>
-      </div>
     {:else if displayEntities.length === 0}
       <div class="bg-white border border-[#E8E7E3] rounded-lg p-5 text-xs text-[#78716C] flex items-center space-x-3 shadow-2xs">
         <div class="w-7 h-7 rounded-full bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-600 shrink-0">
           <Icon name="check" class="w-4 h-4" strokeWidth={2.5} />
         </div>
         <div>
-          <div class="font-semibold text-[#1C1917] text-sm">В файле не обнаружено персональных данных</div>
+          <div class="font-semibold text-[#1C1917] text-sm">
+            {hasUnsampled ? 'В первых 5000 строках персональных данных не найдено' : 'В файле не обнаружено персональных данных'}
+          </div>
           <div class="text-xs text-[#78716C] mt-0.5 leading-relaxed">
-            {#if appState.currentFileInfo?.fileType === 'table'}
+            {#if hasUnsampled}
+              Остальные строки проверим при сохранении и предупредим, если в них найдутся персональные данные.
+            {:else if appState.currentFileInfo?.fileType === 'table'}
               В таблице нет колонок ФИО, СНИЛС, ИНН, паспортов, телефонов, почты или дат. Все исходные колонки будут сохранены без изменений.
             {:else}
               В документе не найдены ФИО, СНИЛС, ИНН, паспорта, телефоны, email, адреса или даты.
@@ -276,12 +262,6 @@
             {/if}
           </div>
         {/each}
-      </div>
-    {/if}
-    {#if unsampledNames.length > 0 && (displayEntities.length > 0 || hasTextHints)}
-      <div id="unsampled-note" class="mt-2 px-1 flex items-start gap-1.5 text-[0.6875rem] text-[#78716C] leading-normal">
-        <Icon name="clock" class="w-3 h-3 mt-0.5 shrink-0" />
-        <span>{unsampledNote}</span>
       </div>
     {/if}
   </div>
