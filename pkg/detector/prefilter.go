@@ -72,7 +72,7 @@ func (p *textPrefilter) mayMatch(re *regexp.Regexp, entityType EntityType) bool 
 	}
 	switch entityType {
 	case EntityCard, EntitySNILS, EntityPhone, EntityINN, EntityOGRNIP,
-		EntityPassport, EntityOMS, EntityIDDoc, EntityDate:
+		EntityPassport, EntityOMS, EntityIDDoc, EntityDate, EntityGrade:
 		return p.hasDigit
 	}
 	return true
