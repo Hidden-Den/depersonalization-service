@@ -49,12 +49,13 @@ type lateColumnCheck struct {
 	values  map[int][]string // column index -> first non-empty values
 }
 
-func newLateColumnCheck(sheet string, headers []string, colTypes []ColumnType, disabled map[int]bool, sample [][]string, dataStart int, options map[string]interface{}) *lateColumnCheck {
-	if _, ok := options["unchecked_columns"].(*UncheckedColumns); !ok {
-		return nil
-	}
+// UnsampledColumns returns the 1-based indexes of the columns the sample says nothing about:
+// untyped columns with no filled data cell in a sample cut at SheetSampleMaxRows (when the
+// sample is shorter it is the whole sheet, so an empty column is really empty). headers is the
+// header row; dataStart is the index of the first data row in sample.
+func UnsampledColumns(headers []string, colTypes []ColumnType, sample [][]string, dataStart int) []int {
 	if len(sample) < SheetSampleMaxRows {
-		return nil // the sample is the whole sheet or filled every column
+		return nil
 	}
 	filled := make(map[int]bool)
 	for _, row := range sample[min(dataStart, len(sample)):] {
@@ -64,12 +65,24 @@ func newLateColumnCheck(sheet string, headers []string, colTypes []ColumnType, d
 			}
 		}
 	}
-	c := &lateColumnCheck{sheet: sheet, headers: headers, values: make(map[int][]string)}
+	var out []int
 	for i := range headers {
-		if filled[i] || disabled[i+1] || (i < len(colTypes) && colTypes[i] != ColUnknown) {
-			continue
+		if !filled[i] && (i >= len(colTypes) || colTypes[i] == ColUnknown) {
+			out = append(out, i+1)
 		}
-		c.values[i] = nil
+	}
+	return out
+}
+
+func newLateColumnCheck(sheet string, headers []string, colTypes []ColumnType, disabled map[int]bool, sample [][]string, dataStart int, options map[string]interface{}) *lateColumnCheck {
+	if _, ok := options["unchecked_columns"].(*UncheckedColumns); !ok {
+		return nil
+	}
+	c := &lateColumnCheck{sheet: sheet, headers: headers, values: make(map[int][]string)}
+	for _, col := range UnsampledColumns(headers, colTypes, sample, dataStart) {
+		if !disabled[col] {
+			c.values[col-1] = nil
+		}
 	}
 	if len(c.values) == 0 {
 		return nil

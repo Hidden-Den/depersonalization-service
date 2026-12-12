@@ -42,6 +42,9 @@ type SheetInfo struct {
 	PreviewRows []PreviewRow `json:"previewRows"`
 	// TextHints lists the unrecognized columns with PII found in the sample.
 	TextHints []ColumnTextHint `json:"textHints,omitempty"`
+	// UnsampledColumns lists (1-based) the columns empty in the whole sample: they are
+	// checked when the file is saved.
+	UnsampledColumns []int `json:"unsampledColumns,omitempty"`
 }
 
 // FileInfo holds metadata, detected entities, and preview rows for an inspected file.
@@ -58,6 +61,7 @@ type FileInfo struct {
 	PageCount              int                    `json:"pageCount"`
 	Entities               []EntityInfo           `json:"entities"`
 	TextHints              []ColumnTextHint       `json:"textHints,omitempty"`
+	UnsampledColumns       []int                  `json:"unsampledColumns,omitempty"`
 	Headers                []string               `json:"headers"`
 	PreviewRows            []PreviewRow           `json:"previewRows"`
 	Sheets                 []SheetInfo            `json:"sheets,omitempty"`

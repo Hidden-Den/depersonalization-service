@@ -304,6 +304,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 		PageCount:              1,
 		Entities:               entities,
 		TextHints:              toDomainHints(hints),
+		UnsampledColumns:       formats.UnsampledColumns(headers, colTypes, sample, bounds.DataStartIdx),
 		Headers:                headers,
 		PreviewRows:            previewRows,
 	}, nil
@@ -424,13 +425,14 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 			})
 		}
 		return &domain.SheetInfo{
-			Name:        sheetName,
-			Index:       sheetIndex,
-			RowCount:    rowCount,
-			Headers:     headers,
-			Entities:    entities,
-			PreviewRows: previewRows,
-			TextHints:   toDomainHints(hints),
+			Name:             sheetName,
+			Index:            sheetIndex,
+			RowCount:         rowCount,
+			Headers:          headers,
+			Entities:         entities,
+			PreviewRows:      previewRows,
+			TextHints:        toDomainHints(hints),
+			UnsampledColumns: formats.UnsampledColumns(headers, colTypes, sample, bounds.DataStartIdx),
 		}
 	}
 
@@ -602,6 +604,7 @@ func inspectXLSX(ctx context.Context, path string) (*domain.FileInfo, error) {
 		PageCount:              len(sheets),
 		Entities:               primarySheet.Entities,
 		TextHints:              primarySheet.TextHints,
+		UnsampledColumns:       primarySheet.UnsampledColumns,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -691,13 +694,14 @@ func buildSheetInfoFromRows(sheetName string, sheetIndex int, rowCount int, samp
 	}
 
 	return domain.SheetInfo{
-		Name:        sheetName,
-		Index:       sheetIndex,
-		RowCount:    rowCount,
-		Headers:     headers,
-		Entities:    entities,
-		PreviewRows: previewRows,
-		TextHints:   toDomainHints(hints),
+		Name:             sheetName,
+		Index:            sheetIndex,
+		RowCount:         rowCount,
+		Headers:          headers,
+		Entities:         entities,
+		PreviewRows:      previewRows,
+		TextHints:        toDomainHints(hints),
+		UnsampledColumns: formats.UnsampledColumns(headers, colTypes, sampleRows, bounds.DataStartIdx),
 	}
 }
 
@@ -773,6 +777,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
 		TextHints:              primarySheet.TextHints,
+		UnsampledColumns:       primarySheet.UnsampledColumns,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -829,6 +834,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
 		TextHints:              primarySheet.TextHints,
+		UnsampledColumns:       primarySheet.UnsampledColumns,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
@@ -885,6 +891,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 		PageCount:              len(allSheets),
 		Entities:               primarySheet.Entities,
 		TextHints:              primarySheet.TextHints,
+		UnsampledColumns:       primarySheet.UnsampledColumns,
 		Headers:                primarySheet.Headers,
 		PreviewRows:            primarySheet.PreviewRows,
 		Sheets:                 allSheets,
