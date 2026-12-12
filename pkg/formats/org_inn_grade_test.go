@@ -1,0 +1,70 @@
+package formats
+
+import (
+	"testing"
+
+	"dep_service/pkg/detector"
+)
+
+func repeatTo(n int, vals ...string) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = vals[i%len(vals)]
+	}
+	return out
+}
+
+// A column titled ИНН is an ИНН column, never a passport one, whatever the check digits.
+func TestINNHeaderColumn(t *testing.T) {
+	cases := []struct {
+		header string
+		vals   []string
+		want   ColumnType
+	}{
+		{"ИНН", []string{"7704876543", "7710982341"}, ColINN}, // check digit wrong: was PASSPORT
+		{"ИНН организации", []string{"7704876543", "7814987650"}, ColINN},
+		{"ИНН организации", []string{"7707083893", "5123456787"}, ColINN}, // valid check digit
+		{"ИНН", []string{"500100732259", "770200445579"}, ColINN},
+		{"ИНН контрагента", []string{"7707083893", "500100732259"}, ColINN},
+		{"ИНН", []string{"", "7707083893"}, ColINN},
+		// Not an ИНН header: a ten-digit number is still a passport.
+		{"Документ", []string{"4510 123456", "4014 382910"}, ColPassport},
+	}
+	for _, c := range cases {
+		if got := DetectColumnTypeWithSamples(c.header, repeatTo(30, c.vals...)); got != c.want {
+			t.Errorf("%q %v = %v, want %v", c.header, c.vals, got, c.want)
+		}
+	}
+	// An empty ИНН column keeps its header type.
+	if got := DetectColumnTypeWithSamples("ИНН", nil); got != ColINN {
+		t.Errorf("empty ИНН column = %v, want INN", got)
+	}
+}
+
+// «грейд 15» in text is hidden like the grade column; a number without the label is not.
+func TestGradeInText(t *testing.T) {
+	cases := []struct {
+		text string
+		want string // "" when nothing is found
+	}{
+		{"Сотруднику присвоен грейд 15 с 1 января.", "15"},
+		{"Грейд: G7, оклад по вилке.", "G7"},
+		{"грейд должности — 12+", "12+"},
+		{"Перевести на грейд E-3.", "E-3"},
+		{"Обсудили грейды от 12 до 15.", ""},
+		{"Грейдер 15 на объекте.", ""},
+		{"Грейд 2026 года утверждён.", ""},
+		{"В отделе 15 человек.", ""},
+	}
+	for _, c := range cases {
+		var got string
+		for _, m := range FindDocumentTextMatches(c.text, nil, detector.NewPersonIndex()) {
+			if m.EntityType == detector.EntityGrade {
+				got = m.Value
+			}
+		}
+		if got != c.want {
+			t.Errorf("%q: grade %q, want %q", c.text, got, c.want)
+		}
+	}
+}

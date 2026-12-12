@@ -869,6 +869,39 @@ func DetectColumnTypeWithSamples(header string, samples []string) ColumnType {
 
 // detectColumnType is DetectColumnTypeWithSamples with the detector pass over the samples
 // shared through scan, so the caller can reuse it for the free-text hint.
+// innHeaderColumnType keeps a column whose header names an ИНН and whose values are mostly
+// bare ten- or twelve-digit numbers ColINN, whatever their check digits: a ten-digit number
+// with a wrong check digit fits a passport's 4+6 digits and used to make it ColPassport.
+// Organizations' ИНН in such a column are hidden too (WRK-171), unlike in text. ok is false
+// when the header is not an ИНН or the values are something else ("7707083893/770701001"):
+// the usual rules decide then.
+func innHeaderColumnType(header string, samples []string) (ct ColumnType, ok bool) {
+	if DetectColumnType(header) != ColINN {
+		return ColUnknown, false
+	}
+	n10, n12, nonEmpty := 0, 0, 0
+	for _, s := range samples {
+		v := strings.TrimSpace(s)
+		if v == "" {
+			continue
+		}
+		nonEmpty++
+		if !isPureNumber(v) {
+			continue
+		}
+		switch len(detector.CleanDigits(v)) {
+		case 10:
+			n10++
+		case 12:
+			n12++
+		}
+	}
+	if nonEmpty == 0 || (n10+n12)*2 <= nonEmpty {
+		return ColUnknown, false
+	}
+	return ColINN, true
+}
+
 func detectColumnType(header string, samples []string, scan *sampleScan) ColumnType {
 	// Open-text columns (comments, complaints, notes) are left untouched by default:
 	// typing them by their samples would replace whole comments with one token.
@@ -884,6 +917,11 @@ func detectColumnType(header string, samples []string, scan *sampleScan) ColumnT
 			return ct
 		}
 		return ColUnknown
+	}
+
+	// A column titled ИНН holds taxpayer numbers, never passports.
+	if ct, ok := innHeaderColumnType(header, samples); ok {
+		return ct
 	}
 
 	// 1. Data-First Analysis: inspect data samples for high-confidence structured PII patterns

@@ -9,6 +9,15 @@ var reCanonicalRoman = regexp.MustCompile(`^(?:C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV
 
 // OMS policy and non-passport identity document (ID_DOC) regular expressions (M8).
 var (
+	// ReGradePrefixed matches a grade written after the word «грейд» (or «grade»), with
+	// «должности» allowed between: «грейд 15», «грейд: G7», «грейд должности — 12+». Only the
+	// value is captured. «Грейдер» (a road grader) and a lowercase word after the label
+	// («грейд от 12 до 15») do not match; a four-digit year does not fit two digits.
+	ReGradePrefixed = regexp.MustCompile(
+		`(?i:(?:^|[^\p{L}\p{N}_])(?:грейд(?:а|у|ом|е|ы|ов|ами|ах)?|grade)(?:\s+должност\p{L}*)?)` +
+			`[ \t]*[:№\-–—]?[ \t]*((?:\p{Lu}{1,2}-?)?\d{1,2}\+?)(?:[^\p{L}\p{N}_]|$)`,
+	)
+
 	// ReOMSPrefixed matches a 16-digit unified OMS policy number in any horizontal grouping
 	// only after an explicit policy cue ("полис", "полис ОМС", "ОМС", "ЕНП", "единый номер полиса").
 	// OSAGO/KASKO policies are excluded because only optional "ОМС" and number markers are allowed.
