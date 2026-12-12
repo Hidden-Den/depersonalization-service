@@ -113,7 +113,8 @@ func (c *lateColumnCheck) report(options map[string]interface{}) {
 			header = c.headers[i]
 		}
 		col := UncheckedColumn{Sheet: c.sheet, Column: i + 1, Header: header, Checked: len(vals)}
-		if ct := detectColumnType(header, vals, scan); ct != ColUnknown {
+		// A mixed column (ColFreeText) is described by what the search finds in it.
+		if ct := detectColumnType(header, vals, scan); ct != ColUnknown && ct != ColFreeText {
 			col.Cells = len(vals)
 			col.Categories = []string{ct.String()}
 		} else if hint, ok := scan.textHint(); ok {
