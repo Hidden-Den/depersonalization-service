@@ -111,6 +111,7 @@ type odsStreamSheet struct {
 	skip    bool
 	plan    *odsSheetPlan
 	sample  [][]string
+	fill    SampleFill
 	pending []odsStreamRow
 }
 
@@ -160,9 +161,10 @@ func (p *odsStreamPass) run(t *odsTokenizer) error {
 			}
 			r := odsStreamRow{idx: rowIdx, row: row, end: t.offset()}
 			if cur.plan == nil {
-				cur.sample = append(cur.sample, rowToStrings(*row))
+				values := rowToStrings(*row)
+				cur.sample = append(cur.sample, values)
 				cur.pending = append(cur.pending, r)
-				if len(cur.sample) < odsHeaderSampleRows {
+				if cur.fill.Add(values); !cur.fill.Full() {
 					return nil
 				}
 				return p.ready(cur)
@@ -186,6 +188,7 @@ func (p *odsStreamPass) run(t *odsTokenizer) error {
 			if err := sh.plan.batch.Flush(); err != nil {
 				return err
 			}
+			sh.plan.late.report(p.options)
 			if p.sheetEnd != nil {
 				return p.sheetEnd(sh)
 			}
@@ -224,6 +227,9 @@ func (p *odsStreamPass) ready(sh *odsStreamSheet) error {
 }
 
 func (p *odsStreamPass) handle(sh *odsStreamSheet, r odsStreamRow) error {
+	if sh.plan.late != nil && r.idx > sh.plan.headerRowIndex {
+		sh.plan.late.row(rowToStrings(*r.row))
+	}
 	return sh.plan.batch.Do(sh.plan.rowCells(r.row), func() error {
 		return p.row(sh, r)
 	})
@@ -282,6 +288,7 @@ func planODSFromSample(ctx context.Context, name string, sample [][]string, opti
 		return nil, err
 	}
 	plan.exclusions = FreeTextExclusions(name, options)
+	plan.late = newLateColumnCheck(name, plan.headers, plan.colTypes, plan.disabledMap, sample, plan.headerRowIndex+1, options)
 	if SheetNeedsPersonIndex(plan.colTypes, plan.disabledMap, plan.exclusions, options) {
 		plan.personIdx = detector.NewPersonIndex()
 	}

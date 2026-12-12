@@ -301,6 +301,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	isTableFormat := ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".xlsm" || ext == ".xltx" || ext == ".xltm" || ext == ".ods" || ext == ".xods" || ext == ".xlsb" || ext == ".xls"
 	effectiveShuffle := opts.ShuffleRows && isTableFormat
 
+	unchecked := &formats.UncheckedColumns{}
 	options := map[string]interface{}{
 		"columns":                       opts.Columns,
 		"disabled_columns":              opts.DisabledCols,
@@ -311,6 +312,7 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 		"shuffle_rows":                  effectiveShuffle,
 		"salt":                          salt,
 		"input_path":                    opts.InputPath,
+		"unchecked_columns":             unchecked,
 	}
 
 	if ext == ".docx" || ext == ".odt" || ext == ".pdf" || ext == ".txt" || ext == ".text" {
@@ -617,6 +619,11 @@ func (p *Processor) Process(ctx context.Context, opts domain.ProcessOptions, rep
 	}
 	if keyCreated {
 		res.KeyPath = keyPath
+	}
+	for _, c := range unchecked.List() {
+		res.UncheckedColumns = append(res.UncheckedColumns, domain.UncheckedColumn{
+			Sheet: c.Sheet, Column: c.Column, Header: c.Header, Cells: c.Cells, Checked: c.Checked, Categories: c.Categories,
+		})
 	}
 
 	return res, nil

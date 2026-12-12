@@ -24,8 +24,6 @@ import (
 const defaultPreviewSalt = "preview-salt-152fz"
 
 const (
-	// xlsxInspectSampleRows is how many leading rows are read to detect the header block and type the columns.
-	xlsxInspectSampleRows = formats.SheetSampleRows
 	// xlsxPreviewRowLimit is the number of before/after rows shown on the inspection screen.
 	xlsxPreviewRowLimit = 10
 )
@@ -173,7 +171,8 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 	}
 
 	var sample [][]string
-	for len(sample) < formats.SheetSampleRows {
+	var fill formats.SampleFill
+	for !fill.Full() {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -185,6 +184,7 @@ func inspectCSV(ctx context.Context, path string) (*domain.FileInfo, error) {
 			break
 		}
 		sample = append(sample, rec)
+		fill.Add(rec)
 	}
 
 	if len(sample) == 0 {
@@ -314,13 +314,14 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 		return nil, ctx.Err()
 	}
 
-	// Sample up to formats.SheetSampleRows rows to find the header row (skipping preamble metadata if present)
+	// Sample the leading rows (see formats.SampleFill) to find the header row (skipping preamble metadata if present)
 	sampleIter, err := xl.Rows(sheetName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read rows from sheet %s: %w", sheetName, err)
 	}
 	var sample [][]string
-	for len(sample) < xlsxInspectSampleRows && sampleIter.Next() {
+	var fill formats.SampleFill
+	for !fill.Full() && sampleIter.Next() {
 		if ctx != nil && ctx.Err() != nil {
 			_ = sampleIter.Close()
 			return nil, ctx.Err()
@@ -331,6 +332,7 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 			return nil, fmt.Errorf("failed to read row %d of sheet %s: %w", len(sample)+1, sheetName, err)
 		}
 		sample = append(sample, cols)
+		fill.Add(cols)
 	}
 	// A short sample must mean the sheet really ended, not that reading failed.
 	if err := sampleIter.Error(); err != nil {
@@ -451,8 +453,8 @@ func inspectSingleSheet(ctx context.Context, path string, xl *formats.XLSXFile, 
 	}
 	rowCount := sampleDataRows
 
-	// The sample stopped before the limit: the whole sheet is already read.
-	if len(sample) < xlsxInspectSampleRows {
+	// The sample stopped before it was full: the whole sheet is already read.
+	if !fill.Full() {
 		return sheetInfo(rowCount), nil
 	}
 
@@ -734,7 +736,7 @@ func inspectODS(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewODSHandler(anon)
-	sheets, samples, err := handler.InspectRows(file, stat.Size(), formats.SheetSampleRows)
+	sheets, samples, err := handler.InspectRows(file, stat.Size(), 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect ods file: %w", err)
 	}
@@ -790,7 +792,7 @@ func inspectXLSB(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewXLSBHandler(anon)
-	sheets, samples, err := handler.InspectRows(path, formats.SheetSampleRows)
+	sheets, samples, err := handler.InspectRows(path, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect xlsb file: %w", err)
 	}
@@ -846,7 +848,7 @@ func inspectXLS(ctx context.Context, path string) (*domain.FileInfo, error) {
 
 	anon := anonymizer.New(defaultPreviewSalt)
 	handler := formats.NewXLSHandler(anon)
-	sheets, samples, err := handler.InspectRows(path, formats.SheetSampleRows)
+	sheets, samples, err := handler.InspectRows(path, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect xls file: %w", err)
 	}

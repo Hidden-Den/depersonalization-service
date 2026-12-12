@@ -415,15 +415,14 @@ func (s *xlsbSheet) CountRows() int {
 	return count
 }
 
-// sample returns up to limit leading rows.
+// sample returns the leading rows: limit of them when limit > 0, otherwise the sample the
+// columns are typed from (see SampleFill).
 func (s *xlsbSheet) sample(limit int) ([][]string, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
 	var rows [][]string
+	cut := sampleCut{limit: limit}
 	for row := range s.Rows {
 		rows = append(rows, row)
-		if len(rows) >= limit {
+		if cut.Add(row); cut.Done() {
 			break
 		}
 	}

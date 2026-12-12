@@ -34,21 +34,18 @@ func (h *XLSBHandler) SupportedExtensions() []string {
 
 // Inspect examines the sheets in the .xlsb workbook, detecting column headers and row counts.
 func (h *XLSBHandler) Inspect(path string) ([]SheetInfo, error) {
-	sheets, _, err := h.InspectRows(path, SheetSampleRows)
+	sheets, _, err := h.InspectRows(path, 0)
 	return sheets, err
 }
 
-// InspectRows returns sheet metadata and up to sampleLimit rows per sheet.
+// InspectRows returns sheet metadata and the leading rows of each sheet: sampleLimit of them
+// when sampleLimit > 0, otherwise the sample the columns are typed from (see SampleFill).
 func (h *XLSBHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map[string][][]string, error) {
 	wb, err := openXLSB(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open xlsb: %w", err)
 	}
 	defer wb.Close()
-
-	if sampleLimit <= 0 {
-		sampleLimit = SheetSampleRows
-	}
 
 	type result struct {
 		sample [][]string
@@ -79,7 +76,7 @@ func (h *XLSBHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, ma
 			return res
 		}
 		res.rows = len(res.sample)
-		if res.rows == sampleLimit {
+		if res.rows >= SheetSampleRows || (sampleLimit > 0 && res.rows == sampleLimit) {
 			res.rows = sheet.CountRows()
 			res.err = sheet.Err()
 		}
@@ -133,6 +130,9 @@ func (h *XLSBHandler) SampleSheet(path, sheetName string, limit int) (string, []
 	sheet, err := wb.SheetByName(name)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to open sheet %s: %w", name, err)
+	}
+	if limit <= 0 {
+		return name, nil, nil
 	}
 	rows, err := sheet.sample(limit)
 	if err != nil {
@@ -250,7 +250,7 @@ func (h *XLSBHandler) ProcessToXLSX(ctx context.Context, path string, w io.Write
 		}
 
 		// Sample leading rows to locate the header row
-		sample, err := sheet.sample(SheetSampleRows)
+		sample, err := sheet.sample(0)
 		if err != nil {
 			return nil, fmt.Errorf("error reading sheet %s: %w", sheetName, err)
 		}
@@ -323,14 +323,16 @@ func (h *XLSBHandler) ForEachColumnValue(ctx context.Context, path, sheetName st
 	}
 
 	var sample [][]string
+	var fill SampleFill
 	col0 := colIndex - 1
 	boundsResolved := false
 	for cols := range sheet.Rows {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if len(sample) < SheetSampleRows {
+		if !fill.Full() {
 			sample = append(sample, cols)
+			fill.Add(cols)
 			continue
 		}
 		if !boundsResolved {
@@ -413,6 +415,7 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 	}
 
 	var sample [][]string
+	var fill SampleFill
 	var dataStartIdx int
 	boundsResolved := false
 	resolveHeader := func() error {
@@ -437,8 +440,9 @@ func (h *XLSBHandler) ForEachSheetDataRow(
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if len(sample) < SheetSampleRows {
+		if !fill.Full() {
 			sample = append(sample, cols)
+			fill.Add(cols)
 			continue
 		}
 		if !boundsResolved {

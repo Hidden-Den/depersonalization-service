@@ -122,12 +122,7 @@ func (h *XLSHandler) Inspect(path string) ([]SheetInfo, error) {
 			sheetRows = int(sheet.MaxRow) + 1
 		}
 
-		var sample [][]string
-		for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
-			row := safeGetXLSRow(sheet, r)
-			cols := getXLSRowValues(row)
-			sample = append(sample, cols)
-		}
+		sample := newXLSSheetSource(sheet).sample(0)
 
 		_, headers := FindHeaderRow(sample)
 		if len(headers) > 0 {
@@ -146,7 +141,8 @@ func (h *XLSHandler) Inspect(path string) ([]SheetInfo, error) {
 	return sheets, nil
 }
 
-// InspectRows returns sheet metadata and up to sampleLimit rows per sheet.
+// InspectRows returns sheet metadata and the leading rows of each sheet: sampleLimit of them
+// when sampleLimit > 0, otherwise the sample the columns are typed from (see SampleFill).
 func (h *XLSHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map[string][][]string, error) {
 	f, err := openXLSReader(path)
 	if err != nil {
@@ -159,10 +155,6 @@ func (h *XLSHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map
 	}
 	if wb == nil {
 		return nil, nil, fmt.Errorf("failed to parse xls workbook: %s", path)
-	}
-
-	if sampleLimit <= 0 {
-		sampleLimit = SheetSampleRows
 	}
 
 	numSheets := wb.NumSheets()
@@ -180,12 +172,7 @@ func (h *XLSHandler) InspectRows(path string, sampleLimit int) ([]SheetInfo, map
 			sheetRows = int(sheet.MaxRow) + 1
 		}
 
-		var sample [][]string
-		for r := 0; r < sheetRows && len(sample) < sampleLimit; r++ {
-			row := safeGetXLSRow(sheet, r)
-			cols := getXLSRowValues(row)
-			sample = append(sample, cols)
-		}
+		sample := newXLSSheetSource(sheet).sample(sampleLimit)
 
 		samples[sheet.Name] = sample
 		_, headers := FindHeaderRow(sample)
@@ -326,7 +313,7 @@ func (h *XLSHandler) ProcessToXLSX(ctx context.Context, path string, w io.Writer
 		}
 
 		src := newXLSSheetSource(sheet)
-		sample := src.sample(SheetSampleRows)
+		sample := src.sample(0)
 		headerRowIndex, headers := FindHeaderRow(sample)
 		if len(headers) > 0 {
 			headers[0] = strings.TrimPrefix(headers[0], "\ufeff")
@@ -409,11 +396,14 @@ func (h *XLSHandler) ForEachColumnValue(ctx context.Context, path, sheetName str
 	}
 
 	var sample [][]string
-	for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
+	var fill SampleFill
+	for r := 0; r < sheetRows && !fill.Full(); r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sample = append(sample, getXLSRowValues(safeGetXLSRow(target, r)))
+		row := getXLSRowValues(safeGetXLSRow(target, r))
+		sample = append(sample, row)
+		fill.Add(row)
 	}
 	if len(sample) == 0 {
 		return nil
@@ -487,11 +477,14 @@ func (h *XLSHandler) ForEachSheetDataRow(
 		sheetRows = int(target.MaxRow) + 1
 	}
 	var sample [][]string
-	for r := 0; r < sheetRows && len(sample) < SheetSampleRows; r++ {
+	var fill SampleFill
+	for r := 0; r < sheetRows && !fill.Full(); r++ {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sample = append(sample, getXLSRowValues(safeGetXLSRow(target, r)))
+		row := getXLSRowValues(safeGetXLSRow(target, r))
+		sample = append(sample, row)
+		fill.Add(row)
 	}
 	if len(sample) == 0 {
 		return nil

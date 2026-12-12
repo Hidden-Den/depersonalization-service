@@ -32,11 +32,15 @@ func (s *xlsSheetSource) row(r int) []string {
 	return getXLSRowValues(safeGetXLSRow(s.sheet, r))
 }
 
-// sample returns up to n leading rows.
+// sample returns the leading rows: n of them when n > 0, otherwise the sample the columns
+// are typed from (see SampleFill).
 func (s *xlsSheetSource) sample(n int) [][]string {
-	out := make([][]string, 0, min(n, s.rows))
-	for r := 0; r < s.rows && len(out) < n; r++ {
-		out = append(out, s.row(r))
+	var out [][]string
+	cut := sampleCut{limit: n}
+	for r := 0; r < s.rows && !cut.Done(); r++ {
+		row := s.row(r)
+		out = append(out, row)
+		cut.Add(row)
 	}
 	return out
 }

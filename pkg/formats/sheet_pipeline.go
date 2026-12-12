@@ -3,6 +3,7 @@ package formats
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/xuri/excelize/v2"
 
@@ -27,7 +28,7 @@ type sheetSource interface {
 type sheetJob struct {
 	src     sheetSource
 	name    string
-	sample  [][]string // leading rows, up to SheetSampleRows
+	sample  [][]string // leading rows, see SampleFill
 	headers []string
 	// dataStart is the number of leading rows (title, header) before the data: they are
 	// searched as free text, see AnonymizeLeadingRow.
@@ -44,11 +45,85 @@ type sheetJob struct {
 	onRow  func()         // may be nil
 }
 
-// SheetSampleRows is how many leading rows of a sheet are read when it is opened: the
-// header is looked for in the first headerSearchRows of them, and the data rows after it
-// are the sample the column types and the free-text hints are found from. With PII in 2 %
+// SheetSampleRows is how many filled cells of each column the column types and the
+// free-text hints are found from (at least this many leading rows are read; see SampleFill).
+// The header is looked for in the first headerSearchRows rows. With PII in 2 %
 // of a column's rows, a 40-row sample misses the column in 45 % of files, 200 rows in 2 %.
 const SheetSampleRows = 200
+
+// SheetSampleMaxRows caps the leading sample of a sheet. Reading goes on past
+// SheetSampleRows while some column still has fewer than SheetSampleRows filled cells, so a
+// column whose data starts below the first rows is still typed (and hinted) from its content.
+const SheetSampleMaxRows = 5000
+
+// SampleFill tracks the leading sample of a sheet as it is read: Add each row, stop once Full.
+// Every reader (open, preview, save) uses it, so the columns are typed from the same rows.
+type SampleFill struct {
+	rows   int
+	filled []int // filled cells per column
+}
+
+// Add counts the filled cells of the next sample row.
+func (f *SampleFill) Add(row []string) {
+	f.rows++
+	for i, v := range row {
+		if i >= len(f.filled) {
+			f.filled = append(f.filled, make([]int, i+1-len(f.filled))...)
+		}
+		if f.filled[i] < SheetSampleRows && strings.TrimSpace(v) != "" {
+			f.filled[i]++
+		}
+	}
+}
+
+// Full reports whether the sample is complete: SheetSampleMaxRows rows, or at least
+// SheetSampleRows rows with SheetSampleRows filled cells in every column seen so far.
+func (f *SampleFill) Full() bool {
+	if f.rows >= SheetSampleMaxRows {
+		return true
+	}
+	if f.rows < SheetSampleRows {
+		return false
+	}
+	for _, n := range f.filled {
+		if n < SheetSampleRows {
+			return false
+		}
+	}
+	return true
+}
+
+// sampleCut ends a sample being read: after limit rows when limit > 0, otherwise by the
+// SampleFill rule.
+type sampleCut struct {
+	limit int
+	rows  int
+	fill  SampleFill
+}
+
+func (c *sampleCut) Add(row []string) {
+	c.rows++
+	if c.limit <= 0 {
+		c.fill.Add(row)
+	}
+}
+
+func (c *sampleCut) Done() bool {
+	if c.limit > 0 {
+		return c.rows >= c.limit
+	}
+	return c.fill.Full()
+}
+
+// SampleFull reports whether rows already form a complete sample (see SampleFill). It rescans
+// rows, so a reader adding one row at a time should keep a SampleFill instead.
+func SampleFull(rows [][]string) bool {
+	var f SampleFill
+	for _, r := range rows {
+		f.Add(r)
+	}
+	return f.Full()
+}
 
 func (j *sheetJob) run(ctx context.Context) error {
 	disabled := BuildDisabledMap(j.name, j.options)
@@ -61,6 +136,7 @@ func (j *sheetJob) run(ctx context.Context) error {
 		return err
 	}
 	exclusions := FreeTextExclusions(j.name, j.options)
+	late := newLateColumnCheck(j.name, j.headers, colTypes, disabled, j.sample, j.dataStart, j.options)
 
 	// Without people to look for the index still caches what each repeated text contains.
 	people := detector.NewPersonIndex()
@@ -119,7 +195,7 @@ func (j *sheetJob) run(ctx context.Context) error {
 	// Two pipelines run at once here, decoding and compression: share the cores.
 	half := (workload.Workers() + 1) / 2
 	j.src.SetWorkers(half)
-	return j.out.writeSheet(j.part, half, j.merges, func(add func(int, []string) error) error {
+	err = j.out.writeSheet(j.part, half, j.merges, func(add func(int, []string) error) error {
 		var pending [][]string
 		n := 0
 		for row := range j.src.RowsPrepared(nil, prepare) {
@@ -128,6 +204,7 @@ func (j *sheetJob) run(ctx context.Context) error {
 			}
 			n++
 			if n > j.dataStart {
+				late.row(row)
 				anonymizeRow(row)
 				if shuffle {
 					pending = append(pending, row)
@@ -158,6 +235,10 @@ func (j *sheetJob) run(ctx context.Context) error {
 		}
 		return nil
 	})
+	if err == nil {
+		late.report(j.options)
+	}
+	return err
 }
 
 // addOutputSheet creates sheet number index in f, a new workbook.

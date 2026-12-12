@@ -3,6 +3,7 @@
   import { OpenContainingFolder, OpenResultFile } from '../../api/wails';
   import { copyToClipboard } from '../../services/clipboard';
   import { splitPath } from '../../utils/path';
+  import { formatCategoryList } from '../../utils/tokens';
 
   import Modal from '../ui/Modal.svelte';
   import ModalHeader from '../ui/ModalHeader.svelte';
@@ -94,6 +95,17 @@
       appState.showToast(`Не удалось скопировать ${label.toLowerCase()}`, 'error');
     }
   }
+
+  const uncheckedColumns = $derived.by(() => {
+    const res = appState.successResult;
+    if (!res || isRestore || !('uncheckedColumns' in res)) return [];
+    return res.uncheckedColumns ?? [];
+  });
+
+  const columnLabel = (c: { sheet: string; column: number; header: string }) => {
+    const name = c.header.trim() ? `«${c.header.trim()}»` : `столбец ${c.column}`;
+    return c.sheet ? `${c.sheet}: ${name}` : name;
+  };
 
   const formattedDuration = $derived.by(() => {
     return formatDuration(appState.successResult?.durationMs || 0);
@@ -229,6 +241,23 @@
           {/if}
         </div>
       {/each}
+
+      {#if uncheckedColumns.length > 0}
+        <div id="unchecked-columns" role="alert" class="border border-amber-200 bg-amber-50 rounded-lg p-3 space-y-1.5">
+          <div class="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+            <Icon name="warning" class="w-3.5 h-3.5 shrink-0 text-amber-600" />
+            <span>В файле остались ПДн</span>
+          </div>
+          <ul class="space-y-0.5 text-[0.6875rem] text-[#1C1917]">
+            {#each uncheckedColumns as c (`${c.sheet}:${c.column}`)}
+              <li><span class="font-medium">{columnLabel(c)}</span> — {formatCategoryList(c.categories)}</li>
+            {/each}
+          </ul>
+          <div class="text-[0.6875rem] text-[#78716C] leading-normal">
+            Эти столбцы пусты в первых строках, по которым определяется тип, поэтому не были обработаны. Откройте файл снова, включите для них «Текст» или «Скрыть целиком» и сохраните ещё раз.
+          </div>
+        </div>
+      {/if}
 
       {#if statsCount || formattedDuration}
         <div class="flex items-center justify-between text-xs text-[#78716C] pt-0.5 font-sans">

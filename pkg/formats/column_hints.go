@@ -104,10 +104,13 @@ func (s *sampleScan) textHint() (ColumnTextHint, bool) {
 	return h, true
 }
 
-// columnSamples returns the trimmed non-empty values of column i in rows.
+// columnSamples returns the first SheetSampleRows trimmed non-empty values of column i in rows.
 func columnSamples(rows [][]string, i int) []string {
 	var samples []string
 	for _, row := range rows {
+		if len(samples) >= SheetSampleRows {
+			break
+		}
 		if i < len(row) {
 			if v := strings.TrimSpace(row[i]); v != "" {
 				samples = append(samples, v)
