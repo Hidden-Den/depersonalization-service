@@ -172,6 +172,17 @@ export interface ProcessResult {
   archivePath?: string;
   archivePassword?: string;
   archivePasswordGenerated?: boolean;
+  uncheckedColumns?: UncheckedColumn[];
+}
+
+/** A column left as it was: empty in all the rows its type is found from, PII below them. */
+export interface UncheckedColumn {
+  sheet: string;
+  column: number; // 1-based
+  header: string;
+  cells: number;
+  checked: number;
+  categories: string[];
 }
 
 export interface AuditRecord {

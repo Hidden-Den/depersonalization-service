@@ -147,11 +147,13 @@ func (h *ExcelHandler) Process(ctx context.Context, r io.Reader, w io.Writer, op
 
 		// Sample leading rows to locate the header row (skipping preamble metadata if present)
 		var sample [][]string
+		var fill SampleFill
 		for row := range sheet.RowsPrepared(nil, nil) {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if sample = append(sample, row); len(sample) >= SheetSampleRows {
+			sample = append(sample, row)
+			if fill.Add(row); fill.Full() {
 				break
 			}
 		}

@@ -110,7 +110,8 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 
 	// Buffer up to 40 leading rows to locate the header row (supporting leading metadata/preambles)
 	var initialRows [][]string
-	for len(initialRows) < SheetSampleRows {
+	var fill SampleFill
+	for !fill.Full() {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -125,6 +126,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 			return fmt.Errorf("failed to read csv rows: %w", err)
 		}
 		initialRows = append(initialRows, rec)
+		fill.Add(rec)
 	}
 
 	if len(initialRows) == 0 {
@@ -159,6 +161,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 		return err
 	}
 	exclusions := FreeTextExclusions("", options)
+	late := newLateColumnCheck("", headers, colTypes, disabledMap, initialRows, headerIdx+1, options)
 
 	// Write any preamble rows before the header. They and the header itself may hold PII
 	// (a report title, or a data row taken for the header when the file has none).
@@ -181,6 +184,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	needsPersonIdx := SheetNeedsPersonIndex(colTypes, disabledMap, exclusions, options)
 
 	transformRow := func(record []string, idx *detector.PersonIndex) []string {
+		late.row(record)
 		outRow := make([]string, len(record))
 		for i, val := range record {
 			var ct ColumnType
@@ -427,6 +431,7 @@ func (h *CSVHandler) Process(ctx context.Context, r io.Reader, w io.Writer, opti
 	if err := bufWriter.Flush(); err != nil {
 		return fmt.Errorf("bufio writer flush error: %w", err)
 	}
+	late.report(options)
 
 	return nil
 }

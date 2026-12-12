@@ -14,35 +14,31 @@ import (
 	"dep_service/pkg/detector"
 )
 
-// odsHeaderSampleRows is how many leading rows of a sheet are used to find its header
-// and type its columns.
-const odsHeaderSampleRows = SheetSampleRows
-
 // Inspect examines the sheets in the ODS document, detecting headers and row counts.
 func (h *ODSHandler) Inspect(r io.ReaderAt, size int64) ([]ODSSheetInfo, error) {
-	sheets, _, err := h.InspectRows(r, size, odsHeaderSampleRows)
+	sheets, _, err := h.InspectRows(r, size, 0)
 	return sheets, err
 }
 
-// InspectRows returns sheet metadata and up to sampleLimit rows per sheet.
+// InspectRows returns sheet metadata and the leading rows of each sheet: sampleLimit of them
+// when sampleLimit > 0, otherwise the sample the columns are typed from (see SampleFill).
 // content.xml is streamed once; only the sampled rows stay in memory.
 func (h *ODSHandler) InspectRows(r io.ReaderAt, size int64, sampleLimit int) ([]ODSSheetInfo, map[string][][]string, error) {
-	if sampleLimit <= 0 {
-		sampleLimit = odsHeaderSampleRows
-	}
-
 	var sheets []ODSSheetInfo
 	samples := make(map[string][][]string)
 	var cur [][]string
+	var cut sampleCut
 
 	err := streamODSSheets(r, size, odsScanVisitor{
 		onSheet: func(_ int, _ string) error {
 			cur = nil
+			cut = sampleCut{limit: sampleLimit}
 			return nil
 		},
 		onRow: func(_ int, _ string, _ int, row *odsRow) error {
-			cur = append(cur, rowToStrings(*row))
-			if len(cur) >= sampleLimit {
+			values := rowToStrings(*row)
+			cur = append(cur, values)
+			if cut.Add(values); cut.Done() {
 				return errCountODSRows // the rest of the sheet only needs counting
 			}
 			return nil
@@ -83,6 +79,7 @@ func streamODSSheetRows(
 
 	found := false
 	var sample [][]string
+	var fill SampleFill
 	var sampleRows []*odsRow
 	dataStart := -1
 
@@ -134,7 +131,7 @@ func streamODSSheetRows(
 			if dataStart < 0 {
 				sample = append(sample, values)
 				sampleRows = append(sampleRows, row)
-				if len(sample) < odsHeaderSampleRows {
+				if fill.Add(values); !fill.Full() {
 					return nil
 				}
 				if err := resolve(); err != nil {
@@ -217,6 +214,7 @@ type odsSheetPlan struct {
 	exclusions     map[int]map[string]bool
 	personIdx      *detector.PersonIndex
 	batch          *FreeTextBatch
+	late           *lateColumnCheck
 }
 
 // leading returns the plan for a row above the data (title or header): every cell is

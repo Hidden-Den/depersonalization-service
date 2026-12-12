@@ -16,6 +16,19 @@ type ProcessResult struct {
 	ArchivePath              string `json:"archivePath,omitempty"`
 	ArchivePassword          string `json:"archivePassword,omitempty"`
 	ArchivePasswordGenerated bool   `json:"archivePasswordGenerated,omitempty"`
+	// UncheckedColumns are columns left as they were because they were empty in all the
+	// rows their type is found from, while their later cells hold personal data.
+	UncheckedColumns []UncheckedColumn `json:"uncheckedColumns,omitempty"`
+}
+
+// UncheckedColumn is one entry of ProcessResult.UncheckedColumns: no values, only counts.
+type UncheckedColumn struct {
+	Sheet      string   `json:"sheet"`
+	Column     int      `json:"column"` // 1-based
+	Header     string   `json:"header"`
+	Cells      int      `json:"cells"`   // checked cells with PII
+	Checked    int      `json:"checked"` // non-empty cells checked
+	Categories []string `json:"categories"`
 }
 
 // KeyFileInfo holds metadata and validation status of a .depmap key container.
