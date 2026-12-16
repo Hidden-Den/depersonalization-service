@@ -1156,6 +1156,13 @@ func detectColumnType(header string, samples []string, scan *sampleScan) ColumnT
 		}
 	}
 
+	// «Должность /профессия (разряд, категория)» holds job titles; it is a grade
+	// column only when the titles carry the rank («Слесарь 4 разряда»).
+	if ct == ColGrade && isJobTitleRankHeader(strings.ToLower(strings.TrimSpace(header))) &&
+		!keepJobTitleGrade(samples) {
+		ct = ColUnknown
+	}
+
 	if ct == ColUnknown {
 		leaf := headerLeafLower(header)
 		if (strings.Contains(strings.ToLower(header), "код подразделения") || strings.Contains(leaf, "код подразделения")) &&

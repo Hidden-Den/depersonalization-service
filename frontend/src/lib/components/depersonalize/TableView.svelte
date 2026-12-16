@@ -252,7 +252,10 @@
       .sort((a, b) => Number(a) - Number(b))
       .map((colKey) => `${colKey}:${[...(excl[Number(colKey)] || [])].sort().join('+')}`)
       .join(';');
-    return `${ft}|${exclPart}|${hidden}`;
+    // Rows loaded while a column is off carry its original values, so turning it
+    // back on must reload them too.
+    const off = [...(tableState.disabledColumnsBySheet[sheet] || [])].sort((a, b) => a - b).join(',');
+    return `${ft}|${exclPart}|${hidden}|${off}`;
   }
 
   $effect(() => {
@@ -266,7 +269,7 @@
       loadAttemptCompleted = false;
       tableState.setIsLoadingRows(false);
       // Switching sheets restores the inspector's rows, which ignore manual modes/exclusions: reapply them.
-      if (currentKey !== '||' && appState.currentFilePath) {
+      if (currentKey !== '|||' && appState.currentFilePath) {
         untrack(() => {
           refreshPreviewRows();
         });
