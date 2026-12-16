@@ -265,7 +265,9 @@
       }
     }
 
-    function onScrollOrResize() {
+    function onScrollOrResize(e: Event) {
+      // Scrolling the menu's own category list must not close it.
+      if (e.target instanceof Node && menuEl?.contains(e.target)) return;
       if (untrack(() => tourState.active)) {
         updatePosition();
         return;
