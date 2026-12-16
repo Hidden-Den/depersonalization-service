@@ -7,17 +7,20 @@
   import type { CategoryCount, ColumnMode, ColumnTextHint } from '../../types/domain';
   import { COLUMN_TYPE_NAMES, formatCategoryList, sortCategoryCounts } from '../../utils/tokens';
   import { formatHint } from '../../utils/textHints';
+  import { portal } from '../../utils/portal';
   import Icon from '../ui/Icon.svelte';
 
   interface Props {
     sheetName: string;
     col: number;
+    /** Table instance the badge belongs to: the inline preview or the expanded one. */
+    table?: string;
     detectedType: string | null;
     /** PII found in the sample of this unrecognized column, if any. */
     hint?: ColumnTextHint | null;
   }
 
-  const { sheetName, col, detectedType, hint = null }: Props = $props();
+  const { sheetName, col, table = 'preview-table', detectedType, hint = null }: Props = $props();
 
   let triggerWrapEl: HTMLDivElement | undefined = $state();
   let buttonEl: HTMLButtonElement | undefined = $state();
@@ -30,7 +33,9 @@
   let categoriesLoadedForKey = $state('');
 
   const open = $derived(
-    tableState.openColumnMenu?.sheet === sheetName && tableState.openColumnMenu?.col === col
+    tableState.openColumnMenu?.sheet === sheetName &&
+      tableState.openColumnMenu?.col === col &&
+      (tableState.openColumnMenu?.table ?? 'preview-table') === table
   );
 
   const mode = $derived(tableState.getColumnMode(sheetName, col));
@@ -156,7 +161,7 @@
       tableState.setOpenColumnMenu(null);
     } else {
       updatePosition();
-      tableState.setOpenColumnMenu({ sheet: sheetName, col });
+      tableState.setOpenColumnMenu({ sheet: sheetName, col, table });
     }
   }
 
@@ -185,6 +190,14 @@
         focusItem(checked >= 0 ? checked : 0);
       }
     }
+  });
+
+  // A toggled category adds or removes the "Не заменяются" line on the column's
+  // card above the table, which moves the badge: keep the open menu attached to it.
+  $effect(() => {
+    void excludedList.length;
+    if (!open) return;
+    tick().then(() => updatePosition());
   });
 
   $effect(() => {
@@ -307,6 +320,7 @@
 {#if open}
   <div
     bind:this={menuEl}
+    use:portal
     role="menu"
     tabindex="-1"
     aria-label="Режим обработки столбца"

@@ -430,6 +430,7 @@
               <ColumnModeMenu
                 {sheetName}
                 col={col1Based}
+                table={tableId}
                 detectedType={detectedEntity?.type ?? null}
                 hint={detectedEntity ? null : hintFor(col1Based)}
               />
