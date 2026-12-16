@@ -80,3 +80,38 @@ func TestGradeInText(t *testing.T) {
 		}
 	}
 }
+
+// «Должность /профессия (разряд, категория)» from a 1C staffing table holds job
+// titles: a grade only when a value carries the rank.
+func TestJobTitleRankHeader(t *testing.T) {
+	const h = "Должность /профессия (разряд, категория)"
+	cases := []struct {
+		header string
+		vals   []string
+		want   ColumnType
+	}{
+		{h, []string{"Руководитель группы", "Ведущий специалист", "Начальник отдела"}, ColUnknown},
+		{h, []string{"Программист 1С", "Ведущий специалист"}, ColUnknown},
+		{h, []string{"Ведущий специалист", "Слесарь 4 разряда"}, ColGrade},
+		{h, []string{"Инженер II категории", "Начальник отдела"}, ColGrade},
+		{"Профессия", []string{"Токарь", "Слесарь"}, ColUnknown},
+		// Explicit grade headers stay grades whatever the values.
+		{"Грейд должности", []string{"Ведущий", "Старший"}, ColGrade},
+		{"Разряд должности", []string{"Руководитель группы"}, ColGrade},
+		{"Разряд", []string{"Руководитель группы"}, ColGrade},
+		// Rank columns that mention the job title keep any rank value hidden.
+		{"Разряд по должности", []string{"4-й", "5-й", "высший"}, ColGrade},
+		{"Разряд (профессия)", []string{"четвёртый"}, ColGrade},
+		{"Должность / Разряд", []string{"5р", "высший"}, ColGrade},
+		{h, []string{"Ведущий специалист", "Слесарь, 4-й"}, ColGrade},
+		{h, []string{"Ведущий специалист", "Токарь 5р"}, ColGrade},
+	}
+	for _, c := range cases {
+		if got := DetectColumnTypeWithSamples(c.header, repeatTo(30, c.vals...)); got != c.want {
+			t.Errorf("%q %v = %v, want %v", c.header, c.vals, got, c.want)
+		}
+	}
+	if got := DetectColumnTypeWithSamples(h, nil); got != ColGrade {
+		t.Errorf("empty job-title rank column = %v, want GRADE", got)
+	}
+}
