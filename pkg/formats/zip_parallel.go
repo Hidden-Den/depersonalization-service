@@ -37,7 +37,9 @@ type parallelDeflateWriter struct {
 // createParallelDeflate adds the entry name to zw and returns its writer. Close
 // must be called before the next entry is created.
 func createParallelDeflate(zw *zip.Writer, name string) (*parallelDeflateWriter, error) {
-	fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: 0x8}
+	// CreateRaw leaves the versions at 0; state 2.0 (deflate) as Create does.
+	fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: 0x8,
+		CreatorVersion: zipVersion20, ReaderVersion: zipVersion20}
 	raw, err := zw.CreateRaw(fh)
 	if err != nil {
 		return nil, err
