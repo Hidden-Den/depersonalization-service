@@ -33,6 +33,7 @@ const (
 	xlsxDeflateLevel   = 5
 	xlsxMaxCellChars   = 32767
 	zipLocalHeaderSize = 30
+	zipVersion20       = 20
 	zipVersion45       = 45
 )
 
@@ -186,7 +187,10 @@ var xlsxDeflaters = sync.Pool{New: func() any {
 // cells are text values and empty ones are left blank. merges are ranges of merged cells. Rendering and compression run in
 // parallel: independently compressed blocks, concatenated, form one valid deflate stream.
 func (z *xlsxZip) writeSheet(name string, workers int, merges []string, feed func(add func(num int, cells []string) error) error) error {
-	fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: 0x8}
+	// CreateRaw, unlike Create, leaves both versions at 0, and Excel then offers to repair the
+	// workbook. Create states 2.0 (deflate); Close raises it to 4.5 for a part above 4 GiB.
+	fh := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: 0x8,
+		CreatorVersion: zipVersion20, ReaderVersion: zipVersion20}
 	w, err := z.zw.CreateRaw(fh)
 	if err != nil {
 		return err
