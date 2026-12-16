@@ -99,6 +99,12 @@ func TestJobTitleRankHeader(t *testing.T) {
 		{"Грейд должности", []string{"Ведущий", "Старший"}, ColGrade},
 		{"Разряд должности", []string{"Руководитель группы"}, ColGrade},
 		{"Разряд", []string{"Руководитель группы"}, ColGrade},
+		// Rank columns that mention the job title keep any rank value hidden.
+		{"Разряд по должности", []string{"4-й", "5-й", "высший"}, ColGrade},
+		{"Разряд (профессия)", []string{"четвёртый"}, ColGrade},
+		{"Должность / Разряд", []string{"5р", "высший"}, ColGrade},
+		{h, []string{"Ведущий специалист", "Слесарь, 4-й"}, ColGrade},
+		{h, []string{"Ведущий специалист", "Токарь 5р"}, ColGrade},
 	}
 	for _, c := range cases {
 		if got := DetectColumnTypeWithSamples(c.header, repeatTo(30, c.vals...)); got != c.want {
