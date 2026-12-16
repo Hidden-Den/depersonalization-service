@@ -7,7 +7,12 @@ class TableState {
   disabledColumnsBySheet = $state<Record<string, number[]>>({});
   columnModesBySheet = $state<Record<string, Record<number, ColumnMode>>>({});
   freeTextExclusionsBySheet = $state<Record<string, Record<number, string[]>>>({});
-  openColumnMenu = $state<{ sheet: string; col: number } | null>(null);
+  /**
+   * Column menu that is open. `table` names the table instance (the inline
+   * preview or the expanded one) so only that instance's menu opens; without it
+   * the inline preview's menu opens.
+   */
+  openColumnMenu = $state<{ sheet: string; col: number; table?: string } | null>(null);
   private freeTextCategoriesCache = new Map<string, CategoryCount[]>();
   columnWidths = $state<number[]>([]);
   isBefore = $state<boolean>(false);
@@ -188,7 +193,7 @@ class TableState {
     }
   }
 
-  setOpenColumnMenu(target: { sheet: string; col: number } | null): void {
+  setOpenColumnMenu(target: { sheet: string; col: number; table?: string } | null): void {
     this.openColumnMenu = target;
   }
 
