@@ -339,6 +339,40 @@ func appendXLSXColumn(buf []byte, col int) []byte {
 // reXLSXEscape matches text that a spreadsheet would read as an escaped character.
 var reXLSXEscape = regexp.MustCompile(`_x[0-9A-Fa-f]{4}_`)
 
+// escapeXLSXText prefixes every _xHHHH_ sequence with _x005F, the escaped underscore, so that a
+// spreadsheet reads the text as it is. Sequences may share an underscore ("_x0041_x0042_" holds
+// "_x0041_" and "_x0042_"), so every position is checked, not only non-overlapping matches.
+func escapeXLSXText(v string) string {
+	var b strings.Builder
+	last := 0
+	for i := strings.Index(v, "_x"); i >= 0 && i < len(v); i++ {
+		if !isXLSXEscapeAt(v, i) {
+			continue
+		}
+		b.WriteString(v[last:i])
+		b.WriteString("_x005F")
+		last = i
+	}
+	if last == 0 && b.Len() == 0 {
+		return v
+	}
+	b.WriteString(v[last:])
+	return b.String()
+}
+
+// isXLSXEscapeAt reports whether v[i:] starts with _xHHHH_.
+func isXLSXEscapeAt(v string, i int) bool {
+	if len(v)-i < 7 || v[i] != '_' || v[i+1] != 'x' || v[i+6] != '_' {
+		return false
+	}
+	for _, c := range []byte(v[i+2 : i+6]) {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 func appendXLSXText(buf []byte, v string) []byte {
 	if len(v) > xlsxMaxCellChars {
 		v = truncateUTF16(v, xlsxMaxCellChars)
@@ -353,8 +387,8 @@ func appendXLSXText(buf []byte, v string) []byte {
 			plain = false
 		}
 	}
-	if underscore && reXLSXEscape.MatchString(v) {
-		v = reXLSXEscape.ReplaceAllString(v, "_x005F${0}")
+	if underscore {
+		v = escapeXLSXText(v)
 	}
 	if plain && utf8.ValidString(v) {
 		return append(buf, v...)

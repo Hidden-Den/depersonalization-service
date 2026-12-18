@@ -414,3 +414,128 @@ func TestXLSXStreamLongTexts(t *testing.T) {
 		}
 	}
 }
+
+// xlsbSheetRows writes one sheet row of raw cell records and reads it back with the stream reader.
+func xlsbSheetRows(t *testing.T, cells func(cell func(id, col int, style uint32, value []byte))) [][]string {
+	t.Helper()
+	var ws bytes.Buffer
+	dim := append(biff12Le32(0), biff12Le32(0)...)
+	dim = append(dim, biff12Le32(0)...)
+	dim = append(dim, biff12Le32(3)...)
+	biff12WriteRec(&ws, 0x0194, dim)
+	biff12WriteRec(&ws, 0x0191, nil)
+	biff12WriteRec(&ws, 0x0000, biff12Le32(0))
+	cells(func(id, col int, style uint32, value []byte) {
+		p := append(biff12Le32(uint32(col)), biff12Le32(style)...)
+		biff12WriteRec(&ws, id, append(p, value...))
+	})
+	biff12WriteRec(&ws, 0x0192, nil)
+	wb, err := openXLSB(writeXLSBParts(t, ws.Bytes(), xlsbTestStrings("общая"), xlsbTestStyles()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wb.Close()
+	sheet, err := wb.SheetByName("Лист")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for row := range sheet.Rows {
+		rows = append(rows, row)
+	}
+	if err := sheet.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// MS-XLSB 2.5.9 Cell: iStyleRef is bits 0-23, fPhShow is bit 24 and bits 25-31 are reserved.
+func TestXLSBStyleIgnoresPhoneticFlag(t *testing.T) {
+	date := binary.LittleEndian.AppendUint64(nil, math.Float64bits(45000.5))
+	rows := xlsbSheetRows(t, func(cell func(int, int, uint32, []byte)) {
+		cell(0x0005, 0, 1, date)                // date style
+		cell(0x0005, 1, 1|1<<24, date)          // the same with fPhShow set
+		cell(0x0005, 2, 1|0xFE<<24, date)       // reserved bits set
+		cell(0x0007, 3, 2|1<<24, biff12Le32(0)) // shared string, text section of style 2
+	})
+	want := []string{"15.03.2023 12:00", "15.03.2023 12:00", "15.03.2023 12:00", "<общая>"}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q\nwant %q", rows, want)
+	}
+}
+
+// MS-XLSB 2.4.317 BrtCellSt (0x0006): a cell with an inline XLWideString value.
+func TestXLSBInlineStringCell(t *testing.T) {
+	rows := xlsbSheetRows(t, func(cell func(int, int, uint32, []byte)) {
+		cell(0x0006, 0, 0, biff12EncStr("Иванов Иван Иванович"))
+		cell(0x0006, 1, 2, biff12EncStr("ivanov@example.com"))
+		cell(0x0006, 2, 0, biff12EncStr(""))
+		cell(0x0006, 3, 0, []byte{9, 0, 0, 0, 'a', 0}) // length beyond the record
+	})
+	want := []string{"Иванов Иван Иванович", "<ivanov@example.com>", "", "#VALUE!"}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q\nwant %q", rows, want)
+	}
+}
+
+// MS-XLSB 2.4.316 BrtCellRString (0x003E): Cell + RichStr, whose XLWideString follows one flag byte;
+// formatting runs and phonetic data come after the string.
+func TestXLSBRichStringCell(t *testing.T) {
+	rich := func(flags byte, s string, tail ...byte) []byte {
+		return append(append([]byte{flags}, biff12EncStr(s)...), tail...)
+	}
+	rows := xlsbSheetRows(t, func(cell func(int, int, uint32, []byte)) {
+		cell(0x003E, 0, 0, rich(0, "Петров Пётр"))
+		cell(0x003E, 1, 2, rich(1, "petrov@example.com", 1, 0, 0, 0, 2, 0, 1, 0)) // one formatting run
+		cell(0x003E, 2, 0, rich(2, "Сидоров", 0, 0, 0, 0))                        // phonetic data
+		cell(0x003E, 3, 0, []byte{0})                                             // string missing
+	})
+	want := []string{"Петров Пётр", "<petrov@example.com>", "Сидоров", "#VALUE!"}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q\nwant %q", rows, want)
+	}
+}
+
+// MS-XLSB 2.4.727 BrtSSTItem holds a RichStr: the string follows the flag byte, and formatting
+// runs (fRichStr) or phonetic data (fExtStr) come after it.
+func TestXLSBRichSharedStrings(t *testing.T) {
+	var sst bytes.Buffer
+	item := func(flags byte, s string, tail ...byte) {
+		biff12WriteRec(&sst, 0x0013, append(append([]byte{flags}, biff12EncStr(s)...), tail...))
+	}
+	item(0, "простая")
+	item(1, "Иванов Иван", 1, 0, 0, 0, 0, 0, 1, 0)
+	item(2, "Сато", 0, 0, 0, 0, 0, 0, 0, 0)
+	item(3, "Ким Юна", 1, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0)
+
+	var ws bytes.Buffer
+	dim := append(biff12Le32(0), biff12Le32(0)...)
+	dim = append(dim, biff12Le32(0)...)
+	dim = append(dim, biff12Le32(4)...)
+	biff12WriteRec(&ws, 0x0194, dim)
+	biff12WriteRec(&ws, 0x0191, nil)
+	biff12WriteRec(&ws, 0x0000, biff12Le32(0))
+	for i := range 5 {
+		p := append(biff12Le32(uint32(i)), biff12Le32(0)...)
+		biff12WriteRec(&ws, 0x0007, append(p, biff12Le32(uint32(i))...))
+	}
+	biff12WriteRec(&ws, 0x0192, nil)
+
+	wb, err := openXLSB(writeXLSBParts(t, ws.Bytes(), sst.Bytes(), xlsbTestStyles()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wb.Close()
+	sheet, err := wb.SheetByName("Лист")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for row := range sheet.Rows {
+		rows = append(rows, row)
+	}
+	want := []string{"простая", "Иванов Иван", "Сато", "Ким Юна", "<4>"}
+	if sheet.Err() != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q, %v\nwant %q", rows, sheet.Err(), want)
+	}
+}

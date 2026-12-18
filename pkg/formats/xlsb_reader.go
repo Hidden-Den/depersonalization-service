@@ -18,7 +18,6 @@ import (
 	"github.com/TsubasaBE/go-xlsb/biff12"
 	"github.com/TsubasaBE/go-xlsb/numfmt"
 	"github.com/TsubasaBE/go-xlsb/record"
-	"github.com/TsubasaBE/go-xlsb/stringtable"
 	"github.com/TsubasaBE/go-xlsb/styles"
 
 	"dep_service/pkg/workload"
@@ -34,6 +33,12 @@ const (
 	xlsbMaxCol         = 0x3FFF
 	// xlsbFormatCacheSize caps the cache of formatted numbers kept per worker.
 	xlsbFormatCacheSize = 50000
+	// xlsbCellSt is BrtCellSt (MS-XLSB 2.4.317), a cell with an inline XLWideString value. go-xlsb
+	// has no constant for it and skips it.
+	xlsbCellSt = 0x0006
+	// xlsbCellRString is BrtCellRString (MS-XLSB 2.4.316), a cell with an inline RichStr value
+	// (formatting runs or phonetic data). go-xlsb skips it too.
+	xlsbCellRString = 0x003E
 )
 
 // xlsbBook reads .xlsb workbooks sheet by sheet as a stream. go-xlsb loads a whole sheet into
@@ -43,7 +48,7 @@ type xlsbBook struct {
 	zr       *zip.ReadCloser
 	files    map[string]*zip.File
 	sheets   []xlsbSheetRef
-	strings  *stringtable.StringTable
+	strings  []string
 	styles   []xlsbStyle
 	date1904 bool
 }
@@ -201,11 +206,45 @@ func (b *xlsbBook) loadStrings() error {
 	if !ok {
 		return nil
 	}
-	b.strings, err = stringtable.New(bytes.NewReader(data))
+	// go-xlsb reads the run count and phonetic size before the string, so it loses every
+	// formatted or phonetic shared string. Each BrtSSTItem is a RichStr (MS-XLSB 2.5.121): one
+	// flag byte, the XLWideString, then runs and phonetic data, which are not needed here.
+	var u16 []uint16
+	err = eachRecord(data, func(id int, p []byte) error {
+		if id != biff12.Si {
+			return nil
+		}
+		s := ""
+		if len(p) > 0 {
+			var ok bool
+			if u16, ok = readXLWideString(p[1:], u16[:0]); ok {
+				s = string(utf16.Decode(u16))
+			}
+		}
+		b.strings = append(b.strings, s)
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("parse shared strings: %w", err)
 	}
 	return nil
+}
+
+// readXLWideString decodes an XLWideString (MS-XLSB 2.5.168: a 4-byte character count, then
+// UTF-16LE) at the start of p into buf.
+func readXLWideString(p []byte, buf []uint16) ([]uint16, bool) {
+	if len(p) < 4 {
+		return buf, false
+	}
+	n := uint64(binary.LittleEndian.Uint32(p)) * 2
+	p = p[4:]
+	if uint64(len(p)) < n {
+		return buf, false
+	}
+	for i := 0; i < int(n); i += 2 {
+		buf = append(buf, binary.LittleEndian.Uint16(p[i:]))
+	}
+	return buf, true
 }
 
 func (b *xlsbBook) loadStyles() error {
@@ -295,7 +334,7 @@ func (s *xlsbSheet) scan(onStart func(width int), onRow func(index int, raw []by
 			return fmt.Errorf("corrupt sheet stream: %w", err)
 		}
 		isRow := inData && id == biff12.Row
-		isCell := inData && id >= biff12.Blank && id <= biff12.FormulaBoolErr
+		isCell := inData && (id >= biff12.Blank && id <= biff12.FormulaBoolErr || id == xlsbCellRString)
 		if !isRow && !isCell && id != biff12.Dimension {
 			raw = head
 			if _, err := br.Discard(n); err != nil {
@@ -584,7 +623,8 @@ func (d *xlsbDecoder) cell(id int, p []byte) string {
 	if len(p) < 8 || id == biff12.Blank {
 		return ""
 	}
-	style := int(min(binary.LittleEndian.Uint32(p[4:]), math.MaxInt32))
+	// MS-XLSB 2.5.9 Cell: iStyleRef is the low 24 bits, then fPhShow and reserved bits.
+	style := int(binary.LittleEndian.Uint32(p[4:]) & 0x00FFFFFF)
 	v := p[8:]
 	const malformed = "#VALUE!"
 	switch id {
@@ -613,22 +653,20 @@ func (d *xlsbDecoder) cell(id int, p []byte) string {
 			return d.text(malformed, style)
 		}
 		idx := binary.LittleEndian.Uint32(v)
-		if st := d.book.strings; st != nil && uint64(idx) < uint64(st.Len()) {
-			return d.text(st.Get(int(idx)), style)
+		if st := d.book.strings; uint64(idx) < uint64(len(st)) {
+			return d.text(st[idx], style)
 		}
 		return d.text(fmt.Sprintf("<%d>", idx), style)
-	case biff12.FormulaString:
-		if len(v) < 4 {
-			return d.text(malformed, style)
+	case xlsbCellRString, xlsbCellSt, biff12.FormulaString:
+		if id == xlsbCellRString {
+			if len(v) < 1 {
+				return d.text(malformed, style)
+			}
+			v = v[1:] // RichStr flags; runs and phonetic data follow the string
 		}
-		n := uint64(binary.LittleEndian.Uint32(v)) * 2
-		v = v[4:]
-		if uint64(len(v)) < n {
+		var ok bool
+		if d.u16, ok = readXLWideString(v, d.u16[:0]); !ok {
 			return d.text(malformed, style)
-		}
-		d.u16 = d.u16[:0]
-		for i := 0; i < int(n); i += 2 {
-			d.u16 = append(d.u16, binary.LittleEndian.Uint16(v[i:]))
 		}
 		return d.text(string(utf16.Decode(d.u16)), style)
 	case biff12.Bool, biff12.FormulaBool:
