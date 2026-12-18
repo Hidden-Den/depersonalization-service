@@ -1,0 +1,29 @@
+pkg/formats/xlsb_stream_test.go
+  s_510b9a7111e701::t_3bf53081cb92ac 480-541
+pkg/formats/xlsb_reader.go
+  s_510b9a7111e701::t_18ffb5ebaabb92 39-41,51,209-226,233-249,337,656-657,660-665,667-668
+docs/ARCHITECTURE.md
+  s_510b9a7111e701::t_f2985fd00bf9d6 209
+pkg/formats/xlsx_stream_test.go
+  s_510b9a7111e701::t_3bf53081cb92ac 95-97
+CHANGELOG.md
+  s_510b9a7111e701::t_f2985fd00bf9d6 13-14,16
+pkg/formats/xlsx_reader.go
+  s_510b9a7111e701::t_18ffb5ebaabb92 1177-1184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7e0b39ba6f784c1a86f1fa0185e17b62e67b47dc",
+  "prompts": {},
+  "sessions": {
+    "s_510b9a7111e701": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9288ca5b-e66c-41f8-9516-0578755f0a82",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nuter <nuter@Nuter.local>"
+    }
+  }
+}
