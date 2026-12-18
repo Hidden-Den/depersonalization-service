@@ -1174,9 +1174,14 @@ func (d *xlsxDecoder) formatted(style int, text bool, value string) string {
 	}
 	cell := "A" + strconv.Itoa(style+1)
 	var err error
-	if text {
-		// excelize unescapes text when it reads the cell back.
-		err = d.format.SetCellStr(xlsxFormatSheet, cell, escapeXLSXText(value))
+	if escaped := escapeXLSXText(value); text && escaped != value {
+		// excelize unescapes text when it reads the cell back. SetCellStr would keep the escaped
+		// text as a shared string under its re-escaped key, so a later value equal to that key would
+		// read back this one, and it cuts text at the cell limit; an inline string has neither
+		// problem. The escaped text holds "_", so SetCellDefault never takes it for a number.
+		err = d.format.SetCellDefault(xlsxFormatSheet, cell, escaped)
+	} else if text {
+		err = d.format.SetCellStr(xlsxFormatSheet, cell, value)
 	} else {
 		err = d.format.SetCellDefault(xlsxFormatSheet, cell, value)
 	}

@@ -92,8 +92,9 @@ func checkZipVersions(t *testing.T, data []byte) {
 // Text that a spreadsheet reads as _xHHHH_ escapes must come back unchanged, also when two such
 // sequences share an underscore: "_x0041_x0042_" contains "_x0041_" and "_x0042_".
 var xlsxEscapeCases = []string{
-	"_x0041_", "_x0041_x0042_", "_x0041_x0042_x0043_", "a_x005F_x0041_b", "_x005F_", "__x0041__",
-	"_x0041_ и _x0042_", "_x004_", "_xZZZZ_", "Иванов_x0020_Иван",
+	"_x0041_", "_x005F_x0041_", "_x0041_x0042_", "_x0041_x0042_x0043_", "a_x005F_x0041_b", "_x005F_",
+	"__x0041__", "_x0041_ и _x0042_", "_x004_", "_xZZZZ_", "Иванов_x0020_Иван",
+	strings.Repeat("_x0041_", xlsxMaxCellChars/7), // escaping makes it longer than Excel's cell limit
 }
 
 func TestXLSXStreamEscapesOverlappingSequences(t *testing.T) {
