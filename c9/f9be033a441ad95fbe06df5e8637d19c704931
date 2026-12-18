@@ -1,0 +1,21 @@
+AGENTS.md
+  s_35207424e12f5d::t_5bab638ab0861f 58-59,61,72,75,84,89,91-93,95-96,101-102
+README.md
+  s_35207424e12f5d::t_aaea435f3a468b 192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c9f9be033a441ad95fbe06df5e8637d19c704931",
+  "prompts": {},
+  "sessions": {
+    "s_35207424e12f5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "71f3e49f-068b-4e04-a07b-f9526a45fb5e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nuter <nuter@Nuter.local>"
+    }
+  }
+}
