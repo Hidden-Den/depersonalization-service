@@ -1,0 +1,19 @@
+AGENTS.md
+  s_35207424e12f5d::t_ea4d53380370f0 61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77acb3b359a098eab5415cf0998719813143fd4e",
+  "prompts": {},
+  "sessions": {
+    "s_35207424e12f5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "71f3e49f-068b-4e04-a07b-f9526a45fb5e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nuter <nuter@Nuter.local>"
+    }
+  }
+}
