@@ -1176,7 +1176,7 @@ func (d *xlsxDecoder) formatted(style int, text bool, value string) string {
 	var err error
 	if text {
 		// excelize unescapes text when it reads the cell back.
-		err = d.format.SetCellStr(xlsxFormatSheet, cell, reXLSXEscape.ReplaceAllString(value, "_x005F${0}"))
+		err = d.format.SetCellStr(xlsxFormatSheet, cell, escapeXLSXText(value))
 	} else {
 		err = d.format.SetCellDefault(xlsxFormatSheet, cell, value)
 	}

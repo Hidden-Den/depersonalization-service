@@ -34,6 +34,9 @@ const (
 	xlsbMaxCol         = 0x3FFF
 	// xlsbFormatCacheSize caps the cache of formatted numbers kept per worker.
 	xlsbFormatCacheSize = 50000
+	// xlsbCellSt is BrtCellSt (MS-XLSB 2.4.317), a cell with an inline XLWideString value. go-xlsb
+	// has no constant for it and skips it.
+	xlsbCellSt = 0x0006
 )
 
 // xlsbBook reads .xlsb workbooks sheet by sheet as a stream. go-xlsb loads a whole sheet into
@@ -584,7 +587,8 @@ func (d *xlsbDecoder) cell(id int, p []byte) string {
 	if len(p) < 8 || id == biff12.Blank {
 		return ""
 	}
-	style := int(min(binary.LittleEndian.Uint32(p[4:]), math.MaxInt32))
+	// MS-XLSB 2.5.9 Cell: iStyleRef is the low 24 bits, then fPhShow and reserved bits.
+	style := int(binary.LittleEndian.Uint32(p[4:]) & 0x00FFFFFF)
 	v := p[8:]
 	const malformed = "#VALUE!"
 	switch id {
@@ -617,7 +621,7 @@ func (d *xlsbDecoder) cell(id int, p []byte) string {
 			return d.text(st.Get(int(idx)), style)
 		}
 		return d.text(fmt.Sprintf("<%d>", idx), style)
-	case biff12.FormulaString:
+	case xlsbCellSt, biff12.FormulaString:
 		if len(v) < 4 {
 			return d.text(malformed, style)
 		}

@@ -414,3 +414,66 @@ func TestXLSXStreamLongTexts(t *testing.T) {
 		}
 	}
 }
+
+// xlsbSheetRows writes one sheet row of raw cell records and reads it back with the stream reader.
+func xlsbSheetRows(t *testing.T, cells func(cell func(id, col int, style uint32, value []byte))) [][]string {
+	t.Helper()
+	var ws bytes.Buffer
+	dim := append(biff12Le32(0), biff12Le32(0)...)
+	dim = append(dim, biff12Le32(0)...)
+	dim = append(dim, biff12Le32(3)...)
+	biff12WriteRec(&ws, 0x0194, dim)
+	biff12WriteRec(&ws, 0x0191, nil)
+	biff12WriteRec(&ws, 0x0000, biff12Le32(0))
+	cells(func(id, col int, style uint32, value []byte) {
+		p := append(biff12Le32(uint32(col)), biff12Le32(style)...)
+		biff12WriteRec(&ws, id, append(p, value...))
+	})
+	biff12WriteRec(&ws, 0x0192, nil)
+	wb, err := openXLSB(writeXLSBParts(t, ws.Bytes(), xlsbTestStrings("общая"), xlsbTestStyles()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wb.Close()
+	sheet, err := wb.SheetByName("Лист")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for row := range sheet.Rows {
+		rows = append(rows, row)
+	}
+	if err := sheet.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// MS-XLSB 2.5.9 Cell: iStyleRef is bits 0-23, fPhShow is bit 24 and bits 25-31 are reserved.
+func TestXLSBStyleIgnoresPhoneticFlag(t *testing.T) {
+	date := binary.LittleEndian.AppendUint64(nil, math.Float64bits(45000.5))
+	rows := xlsbSheetRows(t, func(cell func(int, int, uint32, []byte)) {
+		cell(0x0005, 0, 1, date)                // date style
+		cell(0x0005, 1, 1|1<<24, date)          // the same with fPhShow set
+		cell(0x0005, 2, 1|0xFE<<24, date)       // reserved bits set
+		cell(0x0007, 3, 2|1<<24, biff12Le32(0)) // shared string, text section of style 2
+	})
+	want := []string{"15.03.2023 12:00", "15.03.2023 12:00", "15.03.2023 12:00", "<общая>"}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q\nwant %q", rows, want)
+	}
+}
+
+// MS-XLSB 2.4.317 BrtCellSt (0x0006): a cell with an inline XLWideString value.
+func TestXLSBInlineStringCell(t *testing.T) {
+	rows := xlsbSheetRows(t, func(cell func(int, int, uint32, []byte)) {
+		cell(0x0006, 0, 0, biff12EncStr("Иванов Иван Иванович"))
+		cell(0x0006, 1, 2, biff12EncStr("ivanov@example.com"))
+		cell(0x0006, 2, 0, biff12EncStr(""))
+		cell(0x0006, 3, 0, []byte{9, 0, 0, 0, 'a', 0}) // length beyond the record
+	})
+	want := []string{"Иванов Иван Иванович", "<ivanov@example.com>", "", "#VALUE!"}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("got  %q\nwant %q", rows, want)
+	}
+}
